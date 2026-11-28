@@ -483,6 +483,8 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
         : undefined,
     walletEncryptionSalt: value.walletEncryptionSalt,
     walletEncryptionIterations: value.walletEncryptionIterations as number | undefined,
+    encryptedAccountVault: typeof value.encryptedAccountVault === "string" ? value.encryptedAccountVault : undefined,
+    accountVaultRevision: typeof value.accountVaultRevision === "number" && Number.isSafeInteger(value.accountVaultRevision) ? value.accountVaultRevision : 0,
     seedSource: value.seedSource === "mnemonic" ? "mnemonic" : "privateKey",
     mnemonicWordCount:
       typeof value.mnemonicWordCount === "number" ? value.mnemonicWordCount : undefined,
@@ -607,7 +609,11 @@ export async function saveWalletState(
         nextIterations !== currentIterations)) {
       throw new Error("stale wallet encryption state");
     }
-    return { ...envelope, wallet: state };
+    const current = envelope.wallet;
+    const wallet = !options?.replace && current && (current.accountVaultRevision ?? 0) > (state.accountVaultRevision ?? 0)
+      ? { ...state, encryptedAccountVault: current.encryptedAccountVault, accountVaultRevision: current.accountVaultRevision }
+      : state;
+    return { ...envelope, wallet };
   });
 }
 

@@ -22,6 +22,7 @@ export async function reencryptWalletState(
       walletEncryptionSalt: material.walletEncryptionSalt,
       walletEncryptionIterations: material.walletEncryptionIterations,
       encryptedPrivateKey: await reencrypt(state.encryptedPrivateKey),
+      encryptedAccountVault: state.encryptedAccountVault ? await reencrypt(state.encryptedAccountVault) : undefined,
       encryptedMnemonic: state.encryptedMnemonic ? await reencrypt(state.encryptedMnemonic) : undefined,
       accounts: await Promise.all((state.accounts ?? []).map(async account => ({
         ...account, encryptedPrivateKey: await reencrypt(account.encryptedPrivateKey)

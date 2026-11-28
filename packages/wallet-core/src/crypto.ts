@@ -1,6 +1,6 @@
 import { generateMnemonic, mnemonicToSeed, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { Ed25519Signer, isValidEd25519Key } from "@xian-tech/client";
+import { decodeRuntime, Ed25519Signer, isValidEd25519Key } from "@xian-tech/client";
 
 import type {
   EncryptedWalletBackup,
@@ -465,7 +465,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isEncryptedWalletBackup(value: unknown): value is EncryptedWalletBackup {
   return (
     isRecord(value) &&
-    value.version === 2 &&
+    (value.version === 2 || value.version === 3) &&
     value.kind === "xian-wallet-backup" &&
     isRecord(value.encryption) &&
     value.encryption.algorithm === "AES-256-GCM" &&
@@ -492,7 +492,9 @@ export async function encryptWalletBackupPayload(
   password: string
 ): Promise<EncryptedWalletBackup> {
   const encrypted = JSON.parse(
-    await encryptText(JSON.stringify(backup), password)
+    await encryptText(JSON.stringify(backup, (_name, value) =>
+      typeof value === "bigint" ? { __big_int__: value.toString() } : value
+    ), password)
   ) as {
     algorithm: string;
     iterations: number;
@@ -501,7 +503,7 @@ export async function encryptWalletBackupPayload(
     ciphertext: string;
   };
   return {
-    version: 2,
+    version: backup.accountVault ? 3 : 2,
     kind: "xian-wallet-backup",
     encryption: {
       algorithm: "AES-256-GCM",
@@ -534,9 +536,11 @@ export async function decryptWalletBackup(
     ciphertext: backup.ciphertext
   });
   try {
-    return assertWalletBackupPayload(
-      JSON.parse(await decryptText(encryptedText, password))
+    const payload = assertWalletBackupPayload(
+      decodeRuntime(await decryptText(encryptedText, password))
     );
+    if ((backup.version === 3) !== Boolean(payload.accountVault)) throw new Error("wallet backup version does not match account custody data");
+    return payload;
   } catch (error) {
     if (error instanceof Error && error.message === "invalid password") {
       throw error;

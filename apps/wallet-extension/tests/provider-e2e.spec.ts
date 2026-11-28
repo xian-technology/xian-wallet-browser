@@ -550,6 +550,8 @@ test("reconciles a stale open popup to the locked screen when the session change
 });
 
 test("keeps home and receive views inside the compact wallet width", async () => {
+  const rpc = await startMockRpcServer();
+  const strict = await startMockRpcServer({ accountRegistry: "strict" });
   const { context, extensionId, userDataDir } = await launchExtension();
 
   try {
@@ -557,6 +559,11 @@ test("keeps home and receive views inside the compact wallet width", async () =>
     await popup.setViewportSize({ width: 360, height: 600 });
     await createWalletInPopup(popup, "correct horse battery");
 
+    await sendRuntimeMessage(popup, {
+      type: "wallet_update_settings", networkName: "Receive fixture",
+      expectedChainId: rpc.chainId, rpcUrl: rpc.url, dashboardUrl: rpc.url
+    });
+    await popup.reload();
     await popup.getByRole("button", { name: "Home" }).click();
     await expect(popup.locator("[data-go-send]")).toBeVisible();
     await expectNoHorizontalOverflow(popup);
@@ -564,8 +571,19 @@ test("keeps home and receive views inside the compact wallet width", async () =>
     await popup.locator("[data-show-receive]").click();
     await expect(popup.getByText("Your Xian address")).toBeVisible();
     await expectNoHorizontalOverflow(popup);
+
+    await sendRuntimeMessage(popup, {
+      type: "wallet_update_settings", networkName: "Strict network",
+      expectedChainId: strict.chainId, rpcUrl: strict.url, dashboardUrl: strict.url
+    });
+    await popup.reload();
+    await popup.locator("[data-show-receive]").click();
+    await expect(popup.getByText(/activate a registered hybrid account/i)).toBeVisible();
+    await expect(popup.getByText("Your Xian address")).toHaveCount(0);
   } finally {
     await cleanupExtension(context, userDataDir);
+    await rpc.close();
+    await strict.close();
   }
 });
 
@@ -1520,4 +1538,38 @@ test("pushes chainChanged events to connected pages when the active network pres
     await testRpc.close();
     await localRpc.close();
   }
+});
+
+
+test("requires one exported master backup to be reopened before enrollment", async ({}, testInfo) => {
+  test.setTimeout(120000);
+  const rpc = await startMockRpcServer({ accountRegistry: true });
+  const { context, extensionId, userDataDir } = await launchExtension();
+  try {
+    const popup = await openExtensionPage(context, extensionId, "popup.html");
+    await createWalletInPopup(popup, "correct horse battery");
+    await sendRuntimeMessage(popup, { type: "wallet_update_settings", networkName: "Registry test", expectedChainId: rpc.chainId, rpcUrl: rpc.url, dashboardUrl: rpc.url });
+    await popup.getByRole("button", { name: "Settings", exact: true }).click();
+    await popup.locator("#account-operation").selectOption("enroll");
+    await popup.locator('[data-account-action="begin"]').click();
+    await expect(popup.locator("#account-result")).toHaveText("Backup step complete.");
+    const submit = popup.locator('[data-account-action="submit"]');
+    await expect(submit).toBeDisabled();
+    const downloadEvent = popup.waitForEvent("download");
+    await popup.locator('[data-account-action="export"]').click();
+    const download = await downloadEvent;
+    const file = testInfo.outputPath("account-master.json");
+    await download.saveAs(file);
+    await expect(submit).toBeDisabled();
+    await popup.locator("#account-master").setInputFiles(file);
+    await popup.locator('[data-account-action="verify"]').click();
+    await expect(popup.locator("#account-result")).toHaveText("Backup step complete.");
+    await expect(submit).toBeEnabled();
+    await expectNoHorizontalOverflow(popup);
+    await popup.locator('[data-account-action="begin"]').scrollIntoViewIfNeeded();
+    await popup.screenshot({ path: testInfo.outputPath("hybrid-account-settings.png") });
+    await submit.click();
+    await expect(popup.locator("#account-result")).toContainText("Check the committed account");
+    expect(rpc.requests.filter(r => r === "JSON-RPC broadcast_tx_sync")).toHaveLength(1);
+  } finally { await cleanupExtension(context, userDataDir); await rpc.close(); }
 });
