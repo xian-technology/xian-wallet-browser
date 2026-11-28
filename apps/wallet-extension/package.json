@@ -10,9 +10,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@xian-tech/client": "0.3.4",
-    "@xian-tech/dex": "0.3.4",
-    "@xian-tech/provider": "0.3.4",
+    "@xian-tech/client": "0.4.0",
+    "@xian-tech/dex": "0.4.0",
+    "@xian-tech/provider": "0.4.0",
     "@xian-tech/wallet-core": "0.4.5",
     "uqr": "^0.1.3"
   },

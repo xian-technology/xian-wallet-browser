@@ -11,6 +11,7 @@ import type { MessageSender } from "./message-sender";
 // call it makes and the exact response it sends.
 
 const CONTROLLER_METHODS = [
+  "accountSecurity",
   "addAccount",
   "attachApprovalWindow",
   "createOrImportWallet",
@@ -302,6 +303,7 @@ const CONTROLLER_PASSTHROUGH = {
     ["policy-1"]
   ],
   wallet_remove_asset: [{ type: "wallet_remove_asset", contract: "con_token" }, "removeWatchedAsset", ["con_token"]],
+  wallet_account_security: [{ type: "wallet_account_security", input: { action: "status" } }, "accountSecurity", [{ action: "status" }]],
   wallet_add_account: [{ type: "wallet_add_account" }, "addAccount", []],
   wallet_switch_account: [{ type: "wallet_switch_account", index: 2 }, "switchAccount", [2]],
   wallet_rename_account: [
@@ -367,7 +369,7 @@ describe("background runtime message listener", () => {
     expect(everyTypePinned).toBe(true);
     const passthrough = Object.keys(CONTROLLER_PASSTHROUGH);
     expect(passthrough.filter((type) => (DEDICATED as readonly string[]).includes(type))).toEqual([]);
-    expect(passthrough.length + DEDICATED.length).toBe(46);
+    expect(passthrough.length + DEDICATED.length).toBe(47);
   });
 
   it.each(Object.entries(CONTROLLER_PASSTHROUGH))(

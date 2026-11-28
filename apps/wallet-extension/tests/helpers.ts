@@ -52,6 +52,12 @@ export async function launchExtension(): Promise<{
     serviceWorker = await context.waitForEvent("serviceworker");
   }
 
+  // Chromium may report a dormant MV3 worker before its first extension event.
+  // An empty profile has no wallet, so this local UI request needs no node.
+  const startupPage = await context.newPage();
+  await startupPage.goto(new URL("popup.html", serviceWorker.url()).href);
+  await startupPage.evaluate(() => chrome.runtime.sendMessage({ type: "wallet_get_popup_state" }));
+
   // A developer may already have a real node at the product's default address.
   // Fixtures must use their own mock RPC even during wallet setup and screenshots.
   await serviceWorker.evaluate(() => {
@@ -78,6 +84,7 @@ export async function launchExtension(): Promise<{
     };
   });
 
+  await startupPage.close();
   return {
     context,
     extensionId: new URL(serviceWorker.url()).host,
@@ -247,6 +254,7 @@ function simulationValue(
 }
 
 export async function startMockRpcServer(options?: {
+  accountRegistry?: true | "strict";
   chainId?: string;
   contractIrs?: Record<string, string | null>;
   contractMethods?: Record<
@@ -278,6 +286,19 @@ export async function startMockRpcServer(options?: {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     requests.push(`${request.method ?? "GET"} ${url.pathname}${url.search}`);
 
+    if (url.pathname === "/" && request.method === "POST") {
+      let body = "";
+      request.on("data", chunk => { body += chunk; });
+      request.on("end", () => {
+        const rpc = JSON.parse(body);
+        if (rpc.method === "broadcast_tx_sync") {
+          requests.push("JSON-RPC broadcast_tx_sync");
+          json(response, 200, { jsonrpc: "2.0", id: rpc.id, result: { code: 0, hash: txHash } });
+        } else json(response, 400, { error: "unsupported method" });
+      });
+      return;
+    }
+
     switch (url.pathname) {
       case "/genesis":
         json(response, 200, {
@@ -300,6 +321,13 @@ export async function startMockRpcServer(options?: {
       case "/abci_query": {
         const rawPath = url.searchParams.get("path") ?? "\"\"";
         const queryPath = rawPath.replace(/^"/, "").replace(/"$/, "");
+        if (options?.accountRegistry && queryPath === "/get/_accounts.policy") {
+          const policy = options.accountRegistry === "strict"
+            ? { version: 2, transition_chi: 1000 }
+            : { version: 1, enrollment_open: true, transition_chi: 1000 };
+          json(response, 200, { result: { response: { code: 0, value: base64(JSON.stringify(policy)) } } });
+          return;
+        }
         if (queryPath.startsWith("/get_next_nonce/")) {
           json(response, 200, {
             result: {
