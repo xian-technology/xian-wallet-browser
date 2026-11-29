@@ -5445,7 +5445,8 @@ function bindUnlockedEvents(state: PopupRuntimeState): void {
   root
     .querySelector<HTMLElement>("[data-refresh]")
     ?.addEventListener("click", async () => {
-      await refresh({ tone: "success", message: "Data refreshed." });
+      await refresh();
+      setFlash("Data refreshed.", "success");
     });
 
   root
