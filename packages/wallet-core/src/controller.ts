@@ -1,3 +1,5 @@
+import { PrivateWalletProduct, parsePrivateProfiles, privatePaymentReceipt, recoverPrivatePayment,
+  type PrivateWalletCommand, type PrivateWalletPlatform } from "@xian-tech/client/matrict-product";
 import { AccountVault, MasterAccountTransitionDraft, canonicalAccountJson, decodeRuntime, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
@@ -7,7 +9,8 @@ import {
   prepareTransaction,
   type PreparedTransaction,
   Ed25519Signer,
-  shieldedSyncHintFromViewingPrivateKey,
+  archivedShieldedSyncHint,
+  sameArchivedShieldedOwner,
   type XianShieldedWalletHistoryResult,
   XianClient
 } from "@xian-tech/client";
@@ -138,6 +141,7 @@ const DEX_REQUIRED_SWAP_EXPORTS = new Set([
 ]);
 
 export interface WalletNetworkClient {
+  getTx?(hash:string):Promise<import("@xian-tech/client").TransactionReceipt>;
   getChainId(): Promise<string>;
   getChiRate?(): Promise<number | string | bigint | null>;
   getState?(contract: string, variable: string, keys?: string[]): Promise<unknown>;
@@ -229,6 +233,7 @@ export interface WalletNetworkClient {
 }
 
 export interface WalletControllerOptions {
+  privateEngine?: Pick<PrivateWalletPlatform,"execute"|"history">;
   wallet: XianWalletDescriptor;
   version: string;
   store: WalletControllerStore;
@@ -972,7 +977,7 @@ function removeAssetNetworkStateFromWallet(
 interface ParsedShieldedWalletSnapshot {
   normalizedSnapshot: string;
   assetId: string;
-  syncHint: string;
+  syncHint: string | null;
   noteCount: number;
   commitmentCount: number;
   lastScannedIndex: number;
@@ -1001,14 +1006,7 @@ function parseShieldedWalletSnapshot(
   if (typeof record.owner_secret !== "string" || record.owner_secret.length === 0) {
     throw new Error("shielded wallet snapshot must contain owner_secret");
   }
-  if (
-    typeof record.viewing_private_key !== "string" ||
-    record.viewing_private_key.length === 0
-  ) {
-    throw new Error(
-      "shielded wallet snapshot must contain viewing_private_key"
-    );
-  }
+  const syncHint = archivedShieldedSyncHint(record);
 
   const notes = record.notes ?? [];
   if (!Array.isArray(notes)) {
@@ -1033,7 +1031,7 @@ function parseShieldedWalletSnapshot(
   return {
     normalizedSnapshot: JSON.stringify(record),
     assetId,
-    syncHint: shieldedSyncHintFromViewingPrivateKey(record.viewing_private_key),
+    syncHint,
     noteCount: notes.length,
     commitmentCount: commitments.length,
     lastScannedIndex,
@@ -1118,6 +1116,121 @@ export class WalletController {
       name: "Error",
       message: String(error)
     };
+  }
+
+  private privateProduct?: PrivateWalletProduct;
+
+  async privatePayments(command: PrivateWalletCommand) {
+    if (!this.privateProduct) {
+      const current = async () => {
+        const state = this.requireStoredWallet(await this.loadWalletState());
+        await this.requireUnlockedSessionKey();
+        return state;
+      };
+      this.privateProduct = new PrivateWalletProduct({
+        identity: async () => {
+          const state = await current(),
+            preset = this.activeNetworkPreset(state);
+          return {
+            network: preset.id,
+            rpcUrl: state.rpcUrl,
+            expectedChain: preset.chainId,
+            sender: state.publicKey,
+            lease: JSON.stringify([
+              this.sessionGeneration,
+              this.accountContext(state),
+            ]),
+          };
+        },
+        read: async (network) =>
+          (await current()).privateProfiles?.find(
+            (p) => p.network === network,
+          ) ?? null,
+        save: async (network, previous, next) => {
+          const state = await current();
+          const profiles = state.privateProfiles ?? [];
+          if (
+            state.activeNetworkId !== network ||
+            JSON.stringify(
+              profiles.find((p) => p.network === network) ?? null,
+            ) !== JSON.stringify(previous)
+          )
+            throw Error("Private wallet changed before saving");
+          const saved = {
+            ...state,
+            privateProfiles: [
+              ...profiles.filter((p) => p.network !== network),
+              next,
+            ],
+            privateRevision: (state.privateRevision ?? 0) + 1,
+          };
+          if (
+            !this.store.replaceState ||
+            !(await this.store.replaceState(state, saved))
+          )
+            throw Error("Private wallet changed before saving");
+        },
+        history: async (pin) => {
+          if (!this.options.privateEngine)
+            throw Error("Private engine unavailable");
+          return this.options.privateEngine.history(pin);
+        },
+        execute: async (req) => {
+          if (!this.options.privateEngine)
+            throw Error("Private engine unavailable");
+          return this.options.privateEngine.execute(req);
+        },
+        recover: async (pending, pin, sender, guard) => {
+          const client = this.currentClient(await current());
+          if (!client.getTx)
+            throw Error("Current RPC cannot look up pending receipts");
+          return recoverPrivatePayment(
+            pending,
+            pin,
+            sender,
+            guard,
+            (hash) => client.getTx!(hash),
+            (tx) =>
+              client.broadcastTx(tx, { mode: "checktx", waitForTx: true }),
+          );
+        },
+        send: async (call, chi, guardReview, persist) => {
+          await guardReview();
+          const state = await current();
+          const pin = state.privateProfiles?.find(
+            (p) => p.network === state.activeNetworkId,
+          )?.pin;
+          if (!pin) throw Error("Private pool is disabled");
+          const guard = this.sessionGeneration;
+          const result = await this.sendCallTransaction(
+            state,
+            { ...call, chainId: pin.chain_id, chiSupplied: chi },
+            {
+              mode: "checktx",
+              waitForTx: true,
+              onPreparedTransaction: async (prepared) => {
+                await guardReview();
+                const latest = await current();
+                if (
+                  guard !== this.sessionGeneration ||
+                  this.accountContext(latest) !== this.accountContext(state) ||
+                  JSON.stringify(pin) !==
+                    JSON.stringify(
+                      latest.privateProfiles?.find(
+                        (p) => p.network === latest.activeNetworkId,
+                      )?.pin,
+                    )
+                )
+                  throw Error("Wallet changed before broadcast");
+                await persist(prepared);
+              },
+            },
+          );
+          return privatePaymentReceipt(result);
+        },
+      });
+    }
+    return this.privateProduct.run(command);
   }
 
   private sessionGeneration = 0;
@@ -3800,6 +3913,7 @@ export class WalletController {
     }
 
     const backup: WalletBackupPayload = {
+      privateProfiles: state.privateProfiles,
       version: 1,
       type: state.seedSource,
       accounts: await Promise.all(accounts.map(async a => ({ index: a.index, name: a.name, publicKey: a.publicKey, privateKey: await decryptPrivateKeyWithSessionKey(a.encryptedPrivateKey, sessionKey) }))),
@@ -3948,6 +4062,7 @@ export class WalletController {
       networkPresets: presets,
       watchedAssets,
       assetNetworkStates: decryptedBackup.assetNetworkStates,
+      privateProfiles: parsePrivateProfiles(decryptedBackup.privateProfiles),
       shieldedWalletSnapshots,
       trustedDappPolicies: [],
       connectedDappMetadata: {},
@@ -3966,10 +4081,15 @@ export class WalletController {
     const sessionKey = await this.requireUnlockedSessionKey();
     const parsed = parseShieldedWalletSnapshot(stateSnapshot);
     const resolvedLabel = trimOptionalString(label) ?? parsed.assetId;
-    const existing = this.storedShieldedWalletSnapshots(state).find(
-      (record) =>
-        record.assetId === parsed.assetId && record.label === resolvedLabel
-    );
+    let existing: StoredShieldedWalletSnapshot | undefined;
+    for (const record of this.storedShieldedWalletSnapshots(state)) {
+      if (record.assetId !== parsed.assetId || record.label !== resolvedLabel) continue;
+      const previous = await decryptSecretTextWithSessionKey(record.encryptedStateSnapshot, sessionKey);
+      if (sameArchivedShieldedOwner(previous, parsed.normalizedSnapshot)) {
+        existing = record;
+        break;
+      }
+    }
     const updatedAt = new Date().toISOString();
     const nextRecord: StoredShieldedWalletSnapshot = {
       id: existing?.id ?? this.createId(),
@@ -4048,7 +4168,7 @@ export class WalletController {
     }
 
     const client = this.currentClient(state);
-    if (typeof client.getShieldedWalletHistory !== "function") {
+    if (record.syncHint === null || typeof client.getShieldedWalletHistory !== "function") {
       return {
         snapshotId: record.id,
         label: record.label,

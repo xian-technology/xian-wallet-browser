@@ -1,0 +1,40 @@
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg-0, #111);
+  color: var(--fg, #eee);
+}
+main {
+  max-width: 42rem;
+  margin: auto;
+  padding: 2rem 1.25rem;
+}
+label,
+details,
+fieldset,
+section {
+  display: block;
+  margin: 1rem 0;
+}
+input,
+textarea,
+select {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 0.4rem;
+}
+textarea {
+  min-height: 5rem;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+button {
+  margin: 0.3rem 0.3rem 0.3rem 0;
+}
+[hidden] {
+  display: none !important;
+}

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Private XIAN · Xian Wallet</title>
+    <link rel="stylesheet" href="base.css" />
+    <link rel="stylesheet" href="private-payments.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Private XIAN</h1>
+      <p id="status" role="status">Checking wallet…</p>
+      <details id="setup">
+        <summary>Validating node profile</summary>
+        <label
+          >Trusted network profile JSON<textarea
+            id="pin"
+            spellcheck="false"
+            autocomplete="off"
+          ></textarea>
+        </label>
+        <p>
+          Import this profile from your node operator through a trusted channel.
+          The wallet relies on this validating node for finalized pool history.
+        </p>
+        <button id="configure">Verify and enable</button>
+        <label
+          >Offline recovery password<input
+            id="offline-password"
+            type="password"
+            autocomplete="off"
+        /></label>
+        <label
+          >Encrypted backup<input
+            id="offline-file"
+            type="file"
+            accept=".json,application/json"
+        /></label>
+        <button id="offline-restore">Restore offline with this profile</button>
+      </details>
+      <fieldset id="wallet" disabled>
+        <legend>Private wallet</legend>
+        <label
+          >Private wallet password<input
+            id="password"
+            type="password"
+            autocomplete="off"
+        /></label>
+        <div id="onboard">
+          <button id="create">Create private wallet</button>
+          <label
+            >Restore encrypted private backup<input
+              id="restore-file"
+              type="file"
+              accept=".json,application/json" /></label
+          ><button id="restore">Restore wallet</button>
+        </div>
+        <div id="available" hidden>
+          <button id="sync">Check finalized balance</button>
+          <button id="invoice">New one-time invoice</button>
+          <button id="export">Save encrypted backup</button>
+          <label id="invoice-box" hidden
+            >Receive invoice<textarea id="invoice-result" readonly></textarea>
+          </label>
+          <section id="pending" hidden>
+            <h2>Approved transaction</h2>
+            <p id="pending-hash"></p>
+            <button id="resume">Check or resubmit approved transaction</button>
+          </section>
+          <hr />
+          <h2>Payment</h2>
+          <p>
+            Before depositing, set a public allowance for that exact amount and
+            wait for its receipt. Enter zero to revoke unused allowance.
+          </p>
+          <label
+            >Action<select id="operation">
+              <option value="deposit">Deposit public XIAN</option>
+              <option value="allowance">Set exact deposit allowance</option>
+              <option value="transfer">Pay privately</option>
+              <option value="withdraw">Withdraw to public account</option>
+            </select></label
+          >
+          <label
+            >Amount in XIAN<input
+              id="amount"
+              inputmode="decimal"
+              autocomplete="off"
+          /></label>
+          <label id="destination-label"
+            ><span id="destination-title"
+              >Private invoice (optional for a deposit to yourself)</span
+            ><textarea
+              id="recipient"
+              spellcheck="false"
+              autocomplete="off"
+            ></textarea>
+          </label>
+          <label
+            >Maximum fee budget in chi<input id="chi" inputmode="numeric"
+          /></label>
+          <button id="prepare">Review payment</button>
+        </div>
+      </fieldset>
+      <section id="review" hidden>
+        <h2>Review payment</h2>
+        <pre id="review-text"></pre>
+        <button id="approve">Confirm and submit</button>
+        <button id="cancel">Cancel</button>
+      </section>
+    </main>
+    <script type="module" src="private-payments.js"></script>
+  </body>
+</html>

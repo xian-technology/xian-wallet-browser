@@ -1,6 +1,6 @@
 {
   "name": "xian-wallet-extension",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,10 +10,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@xian-tech/client": "0.4.0",
-    "@xian-tech/dex": "0.4.0",
-    "@xian-tech/provider": "0.4.0",
-    "@xian-tech/wallet-core": "0.4.5",
+    "@xian-tech/client": "0.5.0",
+    "@xian-tech/dex": "0.5.0",
+    "@xian-tech/provider": "0.5.0",
+    "@xian-tech/wallet-core": "0.5.0",
     "uqr": "^0.1.3"
   },
   "devDependencies": {

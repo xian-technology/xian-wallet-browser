@@ -2648,7 +2648,18 @@ def private_helper():
     expect(store.currentSession()).toHaveProperty("sessionKey", expect.any(String));
   });
 
-  it("stores shielded snapshots, includes them in wallet backups, and restores them on import", async () => {
+  it.each([
+    ["indexed", SHIELDED_STATE_SNAPSHOT],
+    ["full-scan", JSON.stringify({
+      asset_id: "0x" + "01".repeat(32),
+      chain_id: "local",
+      owner_secret: "0x" + "00".repeat(31) + "01",
+      delivery_version: 3,
+      ml_kem_768_seed: "27".repeat(64),
+      commitments: [],
+      notes: []
+    })]
+  ])("restores a %s shielded snapshot through an encrypted wallet backup", async (mode, snapshot) => {
     const store = createStore();
     const createId = vi
       .fn()
@@ -2673,14 +2684,15 @@ def private_helper():
     });
 
     const saved = await controller.saveShieldedWalletSnapshot(
-      SHIELDED_STATE_SNAPSHOT,
+      snapshot,
       "Treasury shielded"
     );
     expect(saved.shieldedWalletSnapshots).toEqual([
       expect.objectContaining({
         id: "snapshot-1",
         label: "Treasury shielded",
-        assetId: "con_private",
+        assetId: JSON.parse(snapshot).asset_id,
+        syncHint: mode === "full-scan" ? null : expect.any(String),
         noteCount: 0,
         commitmentCount: 0
       })
@@ -2689,7 +2701,7 @@ def private_helper():
     const backup = await controller.exportWallet("backup-pass");
     expect(backup.version).toBe(2);
     expect(JSON.stringify(backup)).not.toContain(PRIVATE_KEY);
-    expect(JSON.stringify(backup)).not.toContain(SHIELDED_STATE_SNAPSHOT);
+    expect(JSON.stringify(backup)).not.toContain(snapshot);
     await expect(decryptWalletBackup(backup, "wrong-pass")).rejects.toThrow(
       "invalid password"
     );
@@ -2698,7 +2710,7 @@ def private_helper():
     expect(decryptedBackup.shieldedStateSnapshots).toEqual([
       {
         label: "Treasury shielded",
-        stateSnapshot: JSON.stringify(JSON.parse(SHIELDED_STATE_SNAPSHOT))
+        stateSnapshot: JSON.stringify(JSON.parse(snapshot))
       }
     ]);
 
@@ -2721,7 +2733,8 @@ def private_helper():
       expect.objectContaining({
         id: "imported-snapshot-1",
         label: "Treasury shielded",
-        assetId: "con_private"
+        assetId: JSON.parse(snapshot).asset_id,
+        syncHint: mode === "full-scan" ? null : expect.any(String)
       })
     ]);
 
@@ -2732,7 +2745,7 @@ def private_helper():
       );
     expect(exportedSnapshot).toEqual({
       label: "Treasury shielded",
-      stateSnapshot: JSON.stringify(JSON.parse(SHIELDED_STATE_SNAPSHOT))
+      stateSnapshot: JSON.stringify(JSON.parse(snapshot))
     });
 
     const afterRemoval =
@@ -4246,3 +4259,12 @@ it("creates a strict native account with a verified backup and activates its add
   expect(store.current()!.publicKey).toBe(sender);
   await expect(controller.accountSecurity({ action: "receive" })).resolves.toBe(sender);
 }, 60_000);
+
+it("keeps private payments disabled until an operator profile is explicitly bound and rechecks lock",async()=>{
+  const controller=new WalletController({wallet:{id:"xian-wallet",name:"Xian Wallet",rdns:"org.xian.wallet"},version:"test",store:createStore(),createClient:()=>createClient()});
+  await controller.createOrImportWallet({password:"secret",privateKey:PRIVATE_KEY});
+  expect(await controller.privatePayments({action:"status"})).toMatchObject({configured:false,exists:false});
+  await expect(controller.privatePayments({action:"invoice",password:"test"})).rejects.toThrow(/disabled/i);
+  await controller.lockWallet();
+  await expect(controller.privatePayments({action:"status"})).rejects.toThrow(/locked/i);
+});

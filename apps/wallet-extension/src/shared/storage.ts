@@ -1,3 +1,4 @@
+import {parsePrivateProfiles} from "@xian-tech/client/matrict-product";
 import {
   DEFAULT_NETWORK_PRESETS,
   LEGACY_WALLET_KDF_ITERATIONS,
@@ -383,7 +384,7 @@ function normalizeShieldedWalletSnapshots(
       typeof entry.id !== "string" ||
       typeof entry.label !== "string" ||
       typeof entry.assetId !== "string" ||
-      typeof entry.syncHint !== "string" ||
+      (entry.syncHint !== null && typeof entry.syncHint !== "string") ||
       typeof entry.encryptedStateSnapshot !== "string" ||
       typeof entry.noteCount !== "number" ||
       typeof entry.commitmentCount !== "number" ||
@@ -483,6 +484,8 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
         : undefined,
     walletEncryptionSalt: value.walletEncryptionSalt,
     walletEncryptionIterations: value.walletEncryptionIterations as number | undefined,
+    privateProfiles: parsePrivateProfiles(value.privateProfiles),
+    privateRevision: Number.isSafeInteger(value.privateRevision) ? Number(value.privateRevision) : 0,
     encryptedAccountVault: typeof value.encryptedAccountVault === "string" ? value.encryptedAccountVault : undefined,
     accountVaultRevision: typeof value.accountVaultRevision === "number" && Number.isSafeInteger(value.accountVaultRevision) ? value.accountVaultRevision : 0,
     seedSource: value.seedSource === "mnemonic" ? "mnemonic" : "privateKey",
@@ -613,7 +616,9 @@ export async function saveWalletState(
     const wallet = !options?.replace && current && (current.accountVaultRevision ?? 0) > (state.accountVaultRevision ?? 0)
       ? { ...state, encryptedAccountVault: current.encryptedAccountVault, accountVaultRevision: current.accountVaultRevision }
       : state;
-    return { ...envelope, wallet };
+    const preserved=!options?.replace && current && (current.privateRevision??0)>(wallet.privateRevision??0)
+      ? {...wallet,privateProfiles:current.privateProfiles,privateRevision:current.privateRevision} : wallet;
+    return { ...envelope, wallet:preserved };
   });
 }
 

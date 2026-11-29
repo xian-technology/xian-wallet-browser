@@ -12,6 +12,8 @@ and allowances exactly, and displays the minimum amount included in the swap.
 Dapps can pass tagged numeric arguments on all supported browsers. Native
 `bigint` in extension messages uses structured cloning on Chromium 148 and newer.
 
+Open **Home → Private XIAN** to enable the native pool with an explicitly trusted validating-node profile. The wallet proves locally, supports encrypted offline recovery, and submits reviewed transactions through the selected account. Before a first deposit, approve the exact public XIAN allowance for the pool. See the [private wallet workflow](../xian-docs-web/tools/xian-wallet-browser.md#private-xian).
+
 ## Product Shape
 
 ```mermaid

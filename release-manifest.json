@@ -3,28 +3,28 @@
   "components": {
     "xian-js": {
       "repository": "xian-technology/xian-js",
-      "ref": "9d0db1102f46020b9987dc92322a304ef7bf2a94",
+      "ref": "c916435350dc231ad1845e019e7bea6e061cc843",
       "packages": {
         "@xian-tech/client": {
-          "version": "0.4.0",
+          "version": "0.5.0",
           "path": "packages/client/package.json"
         },
         "@xian-tech/dex": {
-          "version": "0.4.0",
+          "version": "0.5.0",
           "path": "packages/dex/package.json"
         },
         "@xian-tech/provider": {
-          "version": "0.4.0",
+          "version": "0.5.0",
           "path": "packages/provider/package.json"
         }
       }
     },
     "xian-contracting": {
       "repository": "xian-technology/xian-contracting",
-      "ref": "15dc52f1ce07fb223e23cc89dbb6da61fd3bb07f",
+      "ref": "1944732fbf0d78b4c81b2f779b77b35815467e9b",
       "packages": {
         "@xian-tech/compiler": {
-          "version": "0.2.2",
+          "version": "0.3.0",
           "path": "packages/xian-compiler-core/npm/package.json"
         }
       }

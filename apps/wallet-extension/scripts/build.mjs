@@ -1,5 +1,6 @@
 import { mkdir, cp, rm } from "node:fs/promises";
 import path from "node:path";
+import {createRequire} from "node:module";
 import { fileURLToPath } from "node:url";
 
 import * as esbuild from "esbuild";
@@ -12,6 +13,9 @@ const publicDir = path.join(rootDir, "public");
 await rm(outdir, { recursive: true, force: true });
 await mkdir(outdir, { recursive: true });
 await cp(publicDir, outdir, { recursive: true });
+const proverPath=createRequire(import.meta.url).resolve("@xian-tech/client/matrict/prover.wasm");
+await cp(proverPath,path.join(outdir,"matrict-prover.wasm"));
+await cp(path.join(path.dirname(proverPath),"NOTICE.txt"),path.join(outdir,"matrict-NOTICE.txt"));
 
 await esbuild.build({
   absWorkingDir: rootDir,
@@ -21,6 +25,7 @@ await esbuild.build({
   },
   entryNames: "[name]",
   entryPoints: {
+    "private-payments": "src/private/index.ts",
     approval: "src/approval/index.ts",
     background: "src/background/index.ts",
     content: "src/content/index.ts",

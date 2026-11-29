@@ -1,3 +1,4 @@
+import {privateEngine} from "./private-engine";
 import { WalletController, type PersistedApproval } from "@xian-tech/wallet-core";
 
 import { unlockedSessionExpiry } from "./auto-lock";
@@ -182,6 +183,7 @@ async function publishProviderTransaction(
 }
 
 const controller = new WalletController({
+  privateEngine,
   wallet: WALLET_METADATA,
   version: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.1.0",
   store: {
@@ -353,7 +355,7 @@ chrome.runtime.onMessage.addListener(
     void (async () => {
       try {
         message = authorizeRuntimeMessage(message, sender, chrome.runtime.id);
-        if (countsAsWalletActivity(message.type)) {
+        if (countsAsWalletActivity(message.type) && !(message.type==="wallet_private_payments" && message.input.action==="status")) {
           await controller.touchUnlockedSession();
         }
         if (

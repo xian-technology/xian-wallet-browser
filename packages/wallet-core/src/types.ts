@@ -1,3 +1,4 @@
+import type {StoredPrivateProfile} from "@xian-tech/client/matrict-product";
 import type {
   XianDappPolicy,
   XianDappPolicyArgumentScope,
@@ -29,7 +30,7 @@ export interface StoredShieldedWalletSnapshot {
   id: string;
   label: string;
   assetId: string;
-  syncHint: string;
+  syncHint: string | null;
   encryptedStateSnapshot: string;
   noteCount: number;
   commitmentCount: number;
@@ -41,7 +42,7 @@ export interface ShieldedWalletSnapshotSummary {
   id: string;
   label: string;
   assetId: string;
-  syncHint: string;
+  syncHint: string | null;
   noteCount: number;
   commitmentCount: number;
   lastScannedIndex: number;
@@ -69,6 +70,8 @@ export interface ShieldedWalletHistoryStatus {
 }
 
 export interface StoredWalletState {
+  privateProfiles?: StoredPrivateProfile[];
+  privateRevision?: number;
   encryptedAccountVault?: string;
   accountVaultRevision?: number;
   publicKey: string;
@@ -354,6 +357,7 @@ export interface WalletCreateResult {
 }
 
 export interface WalletBackupPayload {
+  privateProfiles?: StoredPrivateProfile[];
   accountVault?: import("@xian-tech/client").AccountVaultState;
   version: 1;
   type: WalletSeedSource;

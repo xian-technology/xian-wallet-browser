@@ -2208,6 +2208,8 @@ function renderHomeTab(state: PopupRuntimeState): string {
       </button>
     </div>
 
+    <a href="private-payments.html" target="_blank" rel="noopener" class="secondary">Private XIAN</a>
+
     ${pendingHtml}
 
     <div class="section-hd">
@@ -4846,7 +4848,9 @@ function renderShieldedSnapshotItem(
         ${historyHtml}
       </div>
       <div style="display: flex; gap: 8px; flex-shrink: 0">
-        <button class="ghost-sm" data-check-shielded-history="${escapeAttribute(snapshot.id)}">Check history</button>
+        ${snapshot.syncHint === null
+          ? '<span class="muted text-sm">History requires a full output scan.</span>'
+          : `<button class="ghost-sm" data-check-shielded-history="${escapeAttribute(snapshot.id)}">Check history</button>`}
         <button class="ghost-sm" data-export-shielded-snapshot="${escapeAttribute(snapshot.id)}">Export</button>
         <button class="ghost-sm" data-remove-shielded-snapshot="${escapeAttribute(snapshot.id)}">Remove</button>
       </div>

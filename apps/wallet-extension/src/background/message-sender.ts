@@ -10,6 +10,8 @@ export interface MessageSender {
 export function authorizeRuntimeMessage(message: RuntimeMessage, sender: MessageSender, extensionId: string): RuntimeMessage {
   if (!sender || sender.id !== extensionId) throw new Error("untrusted runtime sender");
   const url = new URL(sender.url ?? "");
+  if (url.protocol==="chrome-extension:" && url.hostname===extensionId &&
+      url.pathname==="/private-payments.html" && message.type==="wallet_private_payments") return message;
   if (isWalletPage(url, extensionId)) return message;
   if (message.type !== "provider_request" && message.type !== "provider_request_status") {
     throw new Error("wallet commands require a packaged wallet page");
