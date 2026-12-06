@@ -112,6 +112,9 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
     await page.locator("#configure").click();
     await expect(page.locator("#status")).toContainText("enabled");
     const password = "private-test-password";
+    await page.locator("#password").fill("short");
+    await page.locator("#create").click();
+    await expect(page.locator("#status")).toContainText("at least 12 characters");
     await page.locator("#password").fill(password);
     await page.locator("#create").click();
     await expect(page.locator("#status")).toContainText("created", {
@@ -175,6 +178,7 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
     await expect(page.locator("#recipient")).toHaveValue(invoice);
     await page.locator("#manage-link").click();
     await page.getByRole("link", { name: "Add XIAN" }).click();
+    await expect(page.locator("#prepare")).toBeVisible();
     await page.locator("#password").fill(password);
     const allowanceSims = () =>
       rpc.requests.flatMap((request) => {
@@ -216,9 +220,11 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
       kwargs: { to: "con_native_shielded_pool" },
     });
     await page.locator("#cancel").click();
+    await expect(page.locator("#status")).toContainText("Nothing submitted");
 
     await page.locator("#manage-link").click();
     await page.getByRole("link", { name: "Receive privately" }).click();
+    await expect(page.locator("#invoice")).toBeVisible();
     await page.locator("#password").fill(password);
     await page.locator("#invoice").click();
     await expect(page.locator("#invoice-result")).toHaveValue(/^xmi1:/);
