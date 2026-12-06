@@ -158,9 +158,16 @@ describe("@xian-tech/wallet-core crypto helpers", () => {
 
 
 describe("bounded wallet KDF parameters", () => {
-  it.each([0, 249_999, 2_000_001, 1.5, NaN, Infinity])("rejects work factor %s", async (iterations) => {
+  it.each([0, 250_000, 599_999, 2_000_001, 1.5, NaN, Infinity])("rejects work factor %s", async (iterations) => {
     await expect(deriveWalletSessionKey("password", btoa("s".repeat(16)), iterations)).rejects.toThrow("invalid wallet encryption parameters");
   });
+  it("requires explicit work-factor metadata before decrypting a password-protected key", async () => {
+    const password = "password";
+    const payload = JSON.parse(await encryptPrivateKey("11".repeat(32), password));
+    delete payload.iterations;
+    await expect(decryptPrivateKey(JSON.stringify(payload), password)).rejects.toThrow("invalid wallet encryption parameters");
+  });
+
   it("exports at the current work factor and rejects excessive backup work", async () => {
     const backup = await encryptWalletBackupPayload({ version: 1, type: "privateKey", privateKey: "11".repeat(32) }, "password");
     expect(backup.encryption.iterations).toBe(600_000);
@@ -170,18 +177,18 @@ describe("bounded wallet KDF parameters", () => {
 });
 
 
-describe("wallet backup compatibility", () => {
-  it("imports an independently encrypted 250,000-iteration v2 backup", async () => {
+describe("wallet backup validation", () => {
+  it("imports an independently encrypted 600,000-iteration v2 backup", async () => {
     const salt = Buffer.alloc(16, 7), iv = Buffer.alloc(12, 9);
-    const key = pbkdf2Sync("old-password", salt, 250_000, 32, "sha256");
+    const key = pbkdf2Sync("password", salt, 600_000, 32, "sha256");
     const plaintext = { version: 1 as const, type: "privateKey" as const, privateKey: "11".repeat(32) };
     const cipher = createCipheriv("aes-256-gcm", key, iv);
     const ciphertext = Buffer.concat([cipher.update(JSON.stringify(plaintext)), cipher.final(), cipher.getAuthTag()]);
     const backup = { version: 2 as const, kind: "xian-wallet-backup" as const,
       encryption: { algorithm: "AES-256-GCM" as const, kdf: "PBKDF2-SHA256" as const,
-        iterations: 250_000, salt: salt.toString("base64"), iv: iv.toString("base64") },
+        iterations: 600_000, salt: salt.toString("base64"), iv: iv.toString("base64") },
       ciphertext: ciphertext.toString("base64") };
-    expect(await decryptWalletBackup(backup, "old-password")).toEqual(plaintext);
+    expect(await decryptWalletBackup(backup, "password")).toEqual(plaintext);
   });
 
   it.each(["salt", "iv", "ciphertext"] as const)("rejects malformed %s before password derivation", async field => {
@@ -195,7 +202,7 @@ describe("wallet backup compatibility", () => {
     } finally { derive.mockRestore(); }
   });
 
-  it.each([250_000, 2_000_000])("accepts the bounded work factor %s", async iterations => {
+  it.each([600_000, 2_000_000])("accepts the bounded work factor %s", async iterations => {
     await expect(deriveWalletSessionKey("password", btoa("s".repeat(16)), iterations)).resolves.toHaveLength(44);
   });
 });

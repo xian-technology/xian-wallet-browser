@@ -1,7 +1,6 @@
 import {parsePrivateProfiles} from "@xian-tech/client/matrict-product";
 import {
   DEFAULT_NETWORK_PRESETS,
-  LEGACY_WALLET_KDF_ITERATIONS,
   isValidWalletKdfIterations,
   DEFAULT_DASHBOARD_URL,
   DEFAULT_RPC_URL,
@@ -418,8 +417,7 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
     typeof value.publicKey !== "string" ||
     typeof value.encryptedPrivateKey !== "string" ||
     typeof value.walletEncryptionSalt !== "string" ||
-    (value.walletEncryptionIterations !== undefined &&
-      !isValidWalletKdfIterations(value.walletEncryptionIterations))
+    !isValidWalletKdfIterations(value.walletEncryptionIterations)
   ) {
     return null;
   }
@@ -483,7 +481,7 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
         ? value.encryptedMnemonic
         : undefined,
     walletEncryptionSalt: value.walletEncryptionSalt,
-    walletEncryptionIterations: value.walletEncryptionIterations as number | undefined,
+    walletEncryptionIterations: value.walletEncryptionIterations,
     privateProfiles: parsePrivateProfiles(value.privateProfiles),
     privateRevision: Number.isSafeInteger(value.privateRevision) ? Number(value.privateRevision) : 0,
     encryptedAccountVault: typeof value.encryptedAccountVault === "string" ? value.encryptedAccountVault : undefined,
@@ -603,13 +601,11 @@ export async function saveWalletState(
   options?: { replace?: boolean }
 ): Promise<void> {
   await updateEnvelope(envelope => {
-    const currentIterations = envelope.wallet?.walletEncryptionIterations ?? LEGACY_WALLET_KDF_ITERATIONS;
-    const nextIterations = state.walletEncryptionIterations ?? LEGACY_WALLET_KDF_ITERATIONS;
     // Ordinary saves belong to one encryption context; only explicit setup
     // and import may replace it or recreate a removed wallet.
     if (!options?.replace && (!envelope.wallet ||
         state.walletEncryptionSalt !== envelope.wallet.walletEncryptionSalt ||
-        nextIterations !== currentIterations)) {
+        state.walletEncryptionIterations !== envelope.wallet.walletEncryptionIterations)) {
       throw new Error("stale wallet encryption state");
     }
     const current = envelope.wallet;

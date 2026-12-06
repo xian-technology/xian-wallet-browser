@@ -79,7 +79,7 @@ export interface StoredWalletState {
   encryptedMnemonic?: string;
   walletEncryptionSalt: string;
   /** Absent in older wallets, which use 250,000 iterations. */
-  walletEncryptionIterations?: number;
+  walletEncryptionIterations: number;
   seedSource: WalletSeedSource;
   mnemonicWordCount?: number;
   accounts?: WalletAccount[];

@@ -196,19 +196,19 @@ describe("wallet-extension storage", () => {
   it("replaces only the expected normalized wallet record", async () => {
     storage[STORAGE_KEY] = {
       version: STORAGE_SCHEMA_VERSION,
-      wallet: { publicKey: "a".repeat(64), encryptedPrivateKey: "ciphertext", walletEncryptionSalt: "salt" }
+      wallet: { publicKey: "a".repeat(64), encryptedPrivateKey: "ciphertext", walletEncryptionSalt: "salt", walletEncryptionIterations: 600_000 }
     };
     const original = (await loadWalletState())!;
-    const upgraded = { ...original, walletEncryptionIterations: 600_000 };
-    expect(await replaceWalletState(original, upgraded)).toBe(true);
+    const replacement = { ...original, walletEncryptionSalt: "new-salt" };
+    expect(await replaceWalletState(original, replacement)).toBe(true);
     await expect(saveWalletState(original)).rejects.toThrow("stale wallet encryption state");
-    expect((await loadWalletState())!.walletEncryptionIterations).toBe(600_000);
-    const settings = { ...upgraded, createdAt: "new-settings-revision" };
+    expect((await loadWalletState())!.walletEncryptionSalt).toBe("new-salt");
+    const settings = { ...replacement, createdAt: "new-settings-revision" };
     await saveWalletState(settings);
-    expect(await replaceWalletState(upgraded, original)).toBe(false);
+    expect(await replaceWalletState(replacement, original)).toBe(false);
     expect((await loadWalletState())!.createdAt).toBe(settings.createdAt);
     await clearWalletState();
-    expect(await replaceWalletState(settings, upgraded)).toBe(false);
+    expect(await replaceWalletState(settings, replacement)).toBe(false);
     expect(await loadWalletState()).toBeNull();
   });
 
@@ -240,7 +240,7 @@ describe("wallet-extension storage", () => {
     expect((await loadWalletState())!.walletEncryptionSalt).toBe("new-salt");
   });
 
-  it.each([250_000, 600_000, undefined, 2_000_001, "600000"])("preserves or rejects stored work factor %s", async (iterations) => {
+  it.each([250_000, 600_000, 2_000_000, undefined, 2_000_001, "600000"])("preserves or rejects stored work factor %s", async (iterations) => {
     storage[STORAGE_KEY] = {
       version: STORAGE_SCHEMA_VERSION,
       wallet: {
@@ -249,7 +249,7 @@ describe("wallet-extension storage", () => {
       }, providerRequests: {}, approvals: {}
     };
     const state = await loadWalletState();
-    if (iterations === 2_000_001 || typeof iterations === "string") {
+    if (iterations !== 600_000 && iterations !== 2_000_000) {
       expect(state).toBeNull();
     } else {
       expect(state).not.toBeNull();

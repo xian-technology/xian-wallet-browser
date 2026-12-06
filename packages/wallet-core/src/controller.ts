@@ -49,11 +49,8 @@ import {
   UNLOCKED_SESSION_TIMEOUT_MS
 } from "./constants.js";
 import { assertRpcTransportAllowed } from "./network.js";
-import { reencryptWalletState } from "./wallet-encryption.js";
 import {
   createWalletSessionKey,
-  WALLET_KDF_ITERATIONS,
-  LEGACY_WALLET_KDF_ITERATIONS,
   decryptSecretTextWithSessionKey,
   createWalletSecret,
   decryptMnemonicWithSessionKey,
@@ -3836,31 +3833,10 @@ export class WalletController {
     };
   }
 
-  private async upgradeWalletEncryption(
-    state: StoredWalletState,
-    password: string,
-    sessionKey: string,
-    generation: number
-  ): Promise<{ state: StoredWalletState; sessionKey: string; generation: number }> {
-    const iterations = state.walletEncryptionIterations ?? LEGACY_WALLET_KDF_ITERATIONS;
-    if (iterations >= WALLET_KDF_ITERATIONS || !this.store.replaceState) {
-      return { state, sessionKey, generation };
-    }
-    const upgraded = await reencryptWalletState(state, password, sessionKey);
-    if (generation !== this.sessionGeneration) throw new Error("wallet locked during unlock");
-    generation++;
-    await this.clearUnlockedSession();
-    if (generation !== this.sessionGeneration) throw new Error("wallet locked during unlock");
-    if (!await this.store.replaceState(state, upgraded.state)) {
-      throw new Error("wallet changed during unlock; please retry");
-    }
-    return { ...upgraded, generation };
-  }
-
   async unlockWallet(password: string): Promise<PopupState> {
-    let generation = this.sessionGeneration;
-    let state = this.requireStoredWallet(await this.loadWalletState());
-    let sessionKey = await this.sessionKeyForState(state, password);
+    const generation = this.sessionGeneration;
+    const state = this.requireStoredWallet(await this.loadWalletState());
+    const sessionKey = await this.sessionKeyForState(state, password);
     const privateKey = await decryptPrivateKeyWithSessionKey(
       state.encryptedPrivateKey,
       sessionKey
@@ -3869,10 +3845,6 @@ export class WalletController {
     if (signer.address !== state.publicKey) {
       throw new Error("decrypted private key does not match stored wallet");
     }
-
-    ({ state, sessionKey, generation } = await this.upgradeWalletEncryption(
-      state, password, sessionKey, generation
-    ));
 
     // Decrypt mnemonic into session for account switching
     let mnemonic: string | null = null;

@@ -35,16 +35,11 @@ flowchart LR
 
 ## Wallet encryption and session persistence
 
-New wallets and version-2 encrypted backups use PBKDF2-SHA256 at 600,000
-iterations with AES-256-GCM. Wallets lacking stored iteration metadata use the
-original 250,000 iterations. Password unlock prepares every account key,
-mnemonic and shielded snapshot before replacing a legacy encrypted record.
-
-Custom `WalletStateStore` implementations can enable migration with
-`replaceState(expected, next)`, which must compare and replace atomically with
-respect to ordinary saves and deletion. Return `false` if the expected record
-changed. Stores without this capability keep legacy wallets readable at their
-existing work factor. Ordinary writers must reject changed encryption contexts and removed records.
+Vaults and version-2 encrypted backups use AES-256-GCM and PBKDF2-SHA256 at
+600,000 iterations. Readers require explicit iteration metadata and accept
+600,000 through 2,000,000 iterations. Ordinary writes reject changed
+encryption contexts and removed records. Atomic `replaceState(expected, next)`
+protects account updates against concurrent changes.
 The controller marks explicit setup/import with `saveState(state, { replace: true })`
 so a deliberate wallet replacement remains possible.
 

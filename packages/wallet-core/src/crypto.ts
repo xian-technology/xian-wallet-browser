@@ -12,13 +12,12 @@ import type {
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
 export const WALLET_KDF_ITERATIONS = 600_000;
-export const LEGACY_WALLET_KDF_ITERATIONS = 250_000;
 export const MAX_WALLET_KDF_ITERATIONS = 2_000_000;
 const ITERATIONS = WALLET_KDF_ITERATIONS;
 
 export function isValidWalletKdfIterations(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) &&
-    value >= LEGACY_WALLET_KDF_ITERATIONS && value <= MAX_WALLET_KDF_ITERATIONS;
+    value >= WALLET_KDF_ITERATIONS && value <= MAX_WALLET_KDF_ITERATIONS;
 }
 
 export function assertWalletKdfIterations(iterations: number): void {
@@ -168,22 +167,19 @@ async function encryptText(value: string, password: string): Promise<string> {
 
 async function decryptText(payload: string, password: string): Promise<string> {
   const parsed = JSON.parse(payload) as {
-    iterations?: number;
+    iterations: number;
     salt: string;
     iv: string;
     ciphertext: string;
   };
-  // Metadata-free payloads were written with the original work factor.
-  const iterations = parsed.iterations === undefined
-    ? LEGACY_WALLET_KDF_ITERATIONS
-    : parsed.iterations;
+  assertWalletKdfIterations(parsed.iterations);
   const salt = decodeWalletSalt(parsed.salt);
   const iv = base64ToBytes(parsed.iv);
   const ciphertext = base64ToBytes(parsed.ciphertext);
   if (iv.length !== 12 || ciphertext.length < 16) {
     throw new Error("invalid wallet encryption parameters");
   }
-  const key = await deriveKey(password, salt, iterations);
+  const key = await deriveKey(password, salt, parsed.iterations);
   try {
     const plaintext = await getWebCrypto().subtle.decrypt(
       { name: "AES-GCM", iv: toArrayBuffer(iv) },
@@ -388,7 +384,7 @@ export async function createWalletSessionKey(password: string): Promise<{
 export async function deriveWalletSessionKey(
   password: string,
   walletEncryptionSalt: string,
-  iterations: number = LEGACY_WALLET_KDF_ITERATIONS
+  iterations: number
 ): Promise<string> {
   const sessionKeyBytes = await deriveSessionKeyBytes(
     password,
