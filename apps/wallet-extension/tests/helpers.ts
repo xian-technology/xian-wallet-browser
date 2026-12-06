@@ -247,7 +247,7 @@ function simulationValue(
   return base64(
     JSON.stringify(
       options.simulationFailure === undefined
-        ? { chi_used: options.chiEstimate }
+        ? { status: 0, chi_used: options.chiEstimate }
         : { status: 1, chi_used: options.chiEstimate, result: options.simulationFailure }
     )
   );

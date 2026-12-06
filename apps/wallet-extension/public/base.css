@@ -2711,3 +2711,24 @@ textarea {
 .contact-edit-row:last-child {
   border-bottom: none;
 }
+
+.privacy-choice {
+  display: flex;
+  width: 100%;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+}
+.privacy-choice > * {
+  flex: 1;
+  padding: 9px 5px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+.privacy-choice span { background: var(--bg-3); }
+.privacy-choice a, .private-manage-link { color: var(--accent); }
+.privacy-choice a { text-decoration: none; }
+.privacy-choice a:hover, .privacy-choice a:focus-visible { background: var(--accent-soft); }

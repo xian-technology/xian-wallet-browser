@@ -42,7 +42,7 @@ import {
   clearUnlockedSession,
   clearWalletState,
   loadAutoLock,
-  saveLocalActivityTx
+  saveLocalActivityTx, loadLocalActivityTxs
 } from "../shared/storage";
 
 const WALLET_METADATA = {
@@ -184,6 +184,17 @@ async function publishProviderTransaction(
 
 const controller = new WalletController({
   privateEngine,
+  async recordPrivateReceipt(scope, receipt, call) {
+    const key = `${scope.activeNetworkId ?? scope.rpcUrl}|${scope.rpcUrl}|${scope.publicKey}`;
+    const previous = (await loadLocalActivityTxs(key)).find(row => row.tx_hash.toUpperCase() === receipt.hash.toUpperCase());
+    if (!call && !previous) return;
+    await saveLocalActivityTx(key, {
+      ...(previous ?? {sender: scope.publicKey, contract: call!.contract, function: call!.function,
+        payload: { kwargs: call!.kwargs }, created_at: new Date().toISOString()}),
+      tx_hash: receipt.hash, success: receipt.finalized && !receipt.failed, local: true,
+      local_status: receipt.finalized ? "finalized" : "pending"
+    });
+  },
   wallet: WALLET_METADATA,
   version: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.1.0",
   store: {

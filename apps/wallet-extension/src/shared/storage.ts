@@ -67,6 +67,24 @@ export function walletStorageSigningContextChanged(change: unknown): boolean {
   return previous !== undefined && previous !== signingContextKey(change.newValue);
 }
 
+// A context change invalidates private reviews even if the user switches back.
+function withPrivateContextRevision(previous: StoredWalletState | null, next: StoredWalletState): StoredWalletState {
+  const num = previous?.privateContextRevision ?? 0;
+  if (!previous) return { ...next, privateContextRevision: num };
+  const oldPin = previous.privateProfiles?.find(p => p.network === previous.activeNetworkId)?.pin;
+  const newPin = next.privateProfiles?.find(p => p.network === next.activeNetworkId)?.pin;
+  const changed = signingContextKey({wallet: previous}) !== signingContextKey({wallet: next})
+    || previous.walletEncryptionSalt !== next.walletEncryptionSalt
+    || (!!oldPin && JSON.stringify(oldPin) !== JSON.stringify(newPin));
+  return { ...next, privateContextRevision: changed ? num + 1 : num };
+}
+
+export function walletStoragePrivateContextChanged(change: unknown): boolean {
+  if (!isRecord(change) || !isRecord(change.oldValue) || !isRecord(change.oldValue.wallet)) return false;
+  if (!isRecord(change.newValue) || !isRecord(change.newValue.wallet)) return true;
+  return (change.oldValue.wallet.privateContextRevision ?? 0) !== (change.newValue.wallet.privateContextRevision ?? 0);
+}
+
 function normalizeAssetNetworkStates(value: unknown): WalletAssetNetworkStates {
   if (!isRecord(value)) {
     return {};
@@ -443,6 +461,7 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
     walletEncryptionSalt: value.walletEncryptionSalt,
     walletEncryptionIterations: value.walletEncryptionIterations,
     privateProfiles: parsePrivateProfiles(value.privateProfiles),
+    privateContextRevision: Number.isSafeInteger(value.privateContextRevision) ? Number(value.privateContextRevision) : 0,
     privateRevision: Number.isSafeInteger(value.privateRevision) ? Number(value.privateRevision) : 0,
     encryptedAccountVault: typeof value.encryptedAccountVault === "string" ? value.encryptedAccountVault : undefined,
     accountVaultRevision: typeof value.accountVaultRevision === "number" && Number.isSafeInteger(value.accountVaultRevision) ? value.accountVaultRevision : 0,
@@ -571,7 +590,7 @@ export async function saveWalletState(
       : state;
     const preserved=!options?.replace && current && (current.privateRevision??0)>(wallet.privateRevision??0)
       ? {...wallet,privateProfiles:current.privateProfiles,privateRevision:current.privateRevision} : wallet;
-    return { ...envelope, wallet:preserved };
+    return { ...envelope, wallet:withPrivateContextRevision(current, preserved) };
   });
 }
 
@@ -583,7 +602,7 @@ export async function replaceWalletState(
   await updateEnvelope(envelope => {
     if (JSON.stringify(envelope.wallet) !== JSON.stringify(expected)) return envelope;
     replaced = true;
-    return { ...envelope, wallet: next };
+    return { ...envelope, wallet: withPrivateContextRevision(envelope.wallet, next) };
   });
   return replaced;
 }

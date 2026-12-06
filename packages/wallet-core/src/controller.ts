@@ -1,5 +1,5 @@
-import { PrivateWalletProduct, parsePrivateProfiles, privatePaymentReceipt, recoverPrivatePayment,
-  type PrivateWalletCommand, type PrivateWalletPlatform } from "@xian-tech/client/matrict-product";
+import { PrivateWalletProduct, estimatePrivatePaymentChi, parsePrivateXianAmount, parsePrivateProfiles, privatePaymentReceipt, recoverPrivatePayment,
+  type PrivateWalletCommand, type PrivatePaymentReceipt, type PrivateWalletPlatform } from "@xian-tech/client/matrict-product";
 import { AccountVault, MasterAccountTransitionDraft, canonicalAccountJson, decodeRuntime, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
@@ -217,6 +217,8 @@ export interface WalletNetworkClient {
 
 export interface WalletControllerOptions {
   privateEngine?: Pick<PrivateWalletPlatform,"execute"|"history">;
+  recordPrivateReceipt?(scope: Pick<StoredWalletState, "activeNetworkId" | "rpcUrl" | "publicKey">,
+    receipt: PrivatePaymentReceipt, call?: { contract: string; function: string; kwargs: Record<string, unknown> }): Promise<void>;
   wallet: XianWalletDescriptor;
   version: string;
   store: WalletControllerStore;
@@ -1024,7 +1026,25 @@ export class WalletController {
 
   private privateProduct?: PrivateWalletProduct;
 
-  async privatePayments(command: PrivateWalletCommand) {
+  async privatePayments(command: PrivateWalletCommand | { action: "depositAllowance" }) {
+    if (command.action === "depositAllowance") {
+      const current = async () => {
+        await this.requireUnlockedSessionKey();
+        const state = this.requireStoredWallet(await this.loadWalletState());
+        const pin = state.privateProfiles?.find(p => p.network === state.activeNetworkId)?.pin;
+        const preset = this.activeNetworkPreset(state);
+        if (!pin || new URL(state.rpcUrl).href !== pin.rpc_url || (preset.chainId && preset.chainId !== pin.chain_id)) throw Error("Verify the current private network profile.");
+        return { state, pin, lease: JSON.stringify([this.sessionGeneration, state.privateContextRevision, this.accountContext(state), pin]) };
+      };
+      const { state, pin, lease } = await current();
+      const client = this.currentClient(state);
+      if (!client.getState || !this.options.privateEngine) throw Error("Cannot verify the public allowance.");
+      await this.options.privateEngine.history(pin);
+      const raw = await client.getState("currency", "approvals", [state.publicKey, "con_native_shielded_pool"]);
+      if (lease !== (await current()).lease) throw Error("Wallet changed while checking allowance.");
+      const decimal = raw == null ? "0" : fixedValueText(raw) ?? (typeof raw === "bigint" || typeof raw === "string" || (typeof raw === "number" && Number.isSafeInteger(raw)) ? String(raw) : "");
+      return { allowance: parsePrivateXianAmount(decimal, 8, true) };
+    }
     if (!this.privateProduct) {
       const current = async () => {
         const state = this.requireStoredWallet(await this.loadWalletState());
@@ -1042,6 +1062,7 @@ export class WalletController {
             sender: state.publicKey,
             lease: JSON.stringify([
               this.sessionGeneration,
+              state.privateContextRevision ?? 0,
               this.accountContext(state),
             ]),
           };
@@ -1084,11 +1105,21 @@ export class WalletController {
             throw Error("Private engine unavailable");
           return this.options.privateEngine.execute(req);
         },
+        estimateChi: async (sender, call, pin, guard) => {
+          const state = await current();
+          if (state.publicKey !== sender || new URL(state.rpcUrl).href !== pin.rpc_url) {
+            throw Error("Wallet changed before fee estimation.");
+          }
+          const client = this.currentClient(state);
+          await guard();
+          return estimatePrivatePaymentChi(client, sender, call);
+        },
         recover: async (pending, pin, sender, guard) => {
-          const client = this.currentClient(await current());
+          const state = await current();
+          const client = this.currentClient(state);
           if (!client.getTx)
             throw Error("Current RPC cannot look up pending receipts");
-          return recoverPrivatePayment(
+          const receipt = await recoverPrivatePayment(
             pending,
             pin,
             sender,
@@ -1097,6 +1128,8 @@ export class WalletController {
             (tx) =>
               client.broadcastTx(tx, { mode: "checktx", waitForTx: true }),
           );
+          await this.options.recordPrivateReceipt?.(state, receipt).catch(() => {});
+          return receipt;
         },
         send: async (call, chi, guardReview, persist) => {
           await guardReview();
@@ -1106,6 +1139,11 @@ export class WalletController {
           )?.pin;
           if (!pin) throw Error("Private pool is disabled");
           const guard = this.sessionGeneration;
+          // Device activity retains only the public operation and any public allowance.
+          const activity = {
+            contract: call.contract, function: call.function,
+            kwargs: call.contract === "currency" && call.function === "approve" ? {to: call.kwargs.to, amount: call.kwargs.amount} : {}
+          };
           const result = await this.sendCallTransaction(
             state,
             { ...call, chainId: pin.chain_id, chiSupplied: chi },
@@ -1127,10 +1165,14 @@ export class WalletController {
                 )
                   throw Error("Wallet changed before broadcast");
                 await persist(prepared);
+                await this.options.recordPrivateReceipt?.(state, {hash: prepared.txHash, finalized: false}, activity).catch(() => {});
+                await guardReview();
               },
             },
           );
-          return privatePaymentReceipt(result);
+          const receipt = privatePaymentReceipt(result);
+          await this.options.recordPrivateReceipt?.(state, receipt, activity).catch(() => {});
+          return receipt;
         },
       });
     }

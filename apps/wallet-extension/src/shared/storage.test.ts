@@ -163,6 +163,27 @@ describe("wallet-extension storage", () => {
     });
   });
 
+  it("advances the private signing context across actor round trips and preserves pending work", async () => {
+    storage[STORAGE_KEY] = {version: STORAGE_SCHEMA_VERSION, wallet: {
+      publicKey: "a".repeat(64), encryptedPrivateKey: "encrypted", walletEncryptionSalt: "salt", walletEncryptionIterations: 600_000,
+    }};
+    const initial = (await loadWalletState())!;
+    const profile = { version: 1 as const, trust: "validating-node" as const, rpc_url: "http://localhost:26657/",
+      chain_id: "fixture", first_block_hash: "a".repeat(64), pool_id: "b".repeat(64) };
+    const pending = {hash:"A".repeat(64), wire: "AA=="};
+    const configured = { ...initial, privateRevision: 1, privateProfiles: [{network:initial.activeNetworkId, pin:profile, backup:"encrypted", pending}] };
+    await replaceWalletState(initial, configured);
+    const saved = (await loadWalletState())!;
+    expect(saved.privateContextRevision).toBe(0);
+    await saveWalletState({...saved,publicKey:"b".repeat(64)});
+    await saveWalletState(saved);
+    const returned = (await loadWalletState())!;
+    expect(returned.privateContextRevision).toBe(2);
+    expect(returned.privateProfiles?.[0]?.pending).toEqual(pending);
+    await saveWalletState({...returned, privateRevision: 2});
+    expect((await loadWalletState())!.privateContextRevision).toBe(2);
+  });
+
   it("replaces only the expected normalized wallet record", async () => {
     storage[STORAGE_KEY] = {
       version: STORAGE_SCHEMA_VERSION,

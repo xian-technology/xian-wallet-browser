@@ -9,10 +9,19 @@
   </head>
   <body>
     <main>
-      <h1>Private XIAN</h1>
-      <p id="status" role="status">Checking wallet…</p>
-      <details id="setup">
-        <summary>Validating node profile</summary>
+      <header>
+        <span>Xian Wallet</span
+        ><a id="manage-link" href="#manage">Manage private XIAN</a>
+      </header>
+      <h1 id="title">Private XIAN</h1>
+      <p id="description"></p>
+      <p id="status" role="status" aria-live="polite">Checking wallet…</p>
+      <section id="setup" hidden>
+        <h2>Enable private XIAN</h2>
+        <p>
+          Get a profile from a node operator you trust. Your wallet uses this
+          validating node to check finalized payments.
+        </p>
         <label
           >Trusted network profile JSON<textarea
             id="pin"
@@ -20,94 +29,176 @@
             autocomplete="off"
           ></textarea>
         </label>
-        <p>
-          Import this profile from your node operator through a trusted channel.
-          The wallet relies on this validating node for finalized pool history.
-        </p>
         <button id="configure">Verify and enable</button>
-        <label
-          >Offline recovery password<input
-            id="offline-password"
-            type="password"
-            autocomplete="off"
-        /></label>
-        <label
-          >Encrypted backup<input
-            id="offline-file"
-            type="file"
-            accept=".json,application/json"
-        /></label>
-        <button id="offline-restore">Restore offline with this profile</button>
-      </details>
-      <fieldset id="wallet" disabled>
-        <legend>Private wallet</legend>
-        <label
+        <details>
+          <summary>Restore an encrypted backup offline</summary>
+          <label
+            >Offline recovery password<input
+              id="offline-password"
+              type="password"
+              autocomplete="off"
+          /></label>
+          <label
+            >Encrypted backup<input
+              id="offline-file"
+              type="file"
+              accept=".json,application/json"
+          /></label>
+          <button id="offline-restore" class="secondary">
+            Restore offline with this profile
+          </button>
+        </details>
+      </section>
+      <fieldset id="wallet" disabled hidden>
+        <legend class="sr-only">Private wallet</legend>
+        <div id="onboard" hidden>
+          <h2>Create or restore your private wallet</h2>
+          <p>
+            Use a separate private wallet password. Save the encrypted backup
+            and keep that password for recovery.
+          </p>
+        </div>
+        <section id="pending" hidden>
+          <h2>Waiting for finality</h2>
+          <p>
+            An approved transaction is saved on this device. Use its original
+            fee-paying account to check the receipt before starting another
+            payment.
+          </p>
+          <p id="pending-hash" class="identifier"></p>
+          <button id="resume">Check or resubmit approved transaction</button>
+        </section>
+        <div id="available" hidden>
+          <nav id="actions" aria-label="Private XIAN actions" hidden>
+            <a href="#send">Send privately</a
+            ><a href="#receive">Receive privately</a>
+            <a href="#deposit">Add XIAN</a><a href="#withdraw">Withdraw XIAN</a>
+          </nav>
+          <div id="payment" hidden>
+            <p id="deposit-progress" hidden></p>
+            <button id="check-allowance" class="secondary" hidden>
+              Use existing exact allowance
+            </button>
+            <label
+              >Amount in XIAN<input
+                id="amount"
+                inputmode="decimal"
+                placeholder="0.00"
+                autocomplete="off"
+            /></label>
+            <label id="destination-label"
+              ><span id="destination-title">One-time invoice</span
+              ><textarea
+                id="recipient"
+                spellcheck="false"
+                autocomplete="off"
+              ></textarea>
+            </label>
+            <label id="invoice-file-label"
+              >Open invoice (.xmi)<input
+                id="invoice-file"
+                type="file"
+                accept=".xmi,text/plain"
+            /></label>
+            <label id="fee-choice"
+              >Fee budget<select id="fee-mode">
+                <option value="manual">Manual budget</option>
+                <option value="estimate">Estimate with validating node</option>
+              </select></label
+            >
+            <p id="estimate-disclosure" hidden>
+              Reviewing with an estimate shares the prepared public call and fee
+              payer with your validating node before signing.
+            </p>
+            <p id="local-fee-help" hidden>
+              Use your network’s fee budget for this operation. The prepared
+              payment stays on this device until you confirm.
+            </p>
+            <label id="manual-budget"
+              >Maximum fee budget in chi<input
+                id="chi"
+                inputmode="numeric"
+                autocomplete="off"
+                placeholder="Enter a limit"
+            /></label>
+          </div>
+        </div>
+        <label id="password-label"
           >Private wallet password<input
             id="password"
             type="password"
             autocomplete="off"
         /></label>
-        <div id="onboard">
+        <div id="enroll" hidden>
           <button id="create">Create private wallet</button>
-          <label
-            >Restore encrypted private backup<input
-              id="restore-file"
-              type="file"
-              accept=".json,application/json" /></label
-          ><button id="restore">Restore wallet</button>
+          <details>
+            <summary>Restore an existing wallet</summary>
+            <label
+              >Encrypted backup<input
+                id="restore-file"
+                type="file"
+                accept=".json,application/json"
+            /></label>
+            <button id="restore" class="secondary">Restore wallet</button>
+          </details>
         </div>
-        <div id="available" hidden>
+        <div id="manage" hidden>
           <button id="sync">Check finalized balance</button>
-          <button id="invoice">New one-time invoice</button>
-          <button id="export">Save encrypted backup</button>
-          <label id="invoice-box" hidden
-            >Receive invoice<textarea id="invoice-result" readonly></textarea>
-          </label>
-          <section id="pending" hidden>
-            <h2>Approved transaction</h2>
-            <p id="pending-hash"></p>
-            <button id="resume">Check or resubmit approved transaction</button>
-          </section>
-          <hr />
-          <h2>Payment</h2>
+          <button id="export" class="secondary">Save encrypted backup</button>
           <p>
-            Before depositing, set a public allowance for that exact amount and
-            wait for its receipt. Enter zero to revoke unused allowance.
+            Keep this file and its password separately. Restore it on a fresh
+            installation with the same trusted profile.
           </p>
-          <label
-            >Action<select id="operation">
-              <option value="deposit">Deposit public XIAN</option>
-              <option value="allowance">Set exact deposit allowance</option>
-              <option value="transfer">Pay privately</option>
-              <option value="withdraw">Withdraw to public account</option>
-            </select></label
-          >
-          <label
-            >Amount in XIAN<input
-              id="amount"
-              inputmode="decimal"
-              autocomplete="off"
-          /></label>
-          <label id="destination-label"
-            ><span id="destination-title"
-              >Private invoice (optional for a deposit to yourself)</span
-            ><textarea
-              id="recipient"
-              spellcheck="false"
-              autocomplete="off"
-            ></textarea>
-          </label>
-          <label
-            >Maximum fee budget in chi<input id="chi" inputmode="numeric"
-          /></label>
-          <button id="prepare">Review payment</button>
         </div>
+        <div id="receive" hidden>
+          <button id="invoice">Create one-time invoice</button>
+          <div id="invoice-box" hidden>
+            <h2>Your one-time invoice</h2>
+            <p>
+              Share the complete file or text with one payer. Create a fresh
+              invoice for your next payment.
+            </p>
+            <label
+              >Invoice fingerprint<textarea
+                id="invoice-fingerprint"
+                class="identifier"
+                rows="2"
+                readonly
+              ></textarea>
+            </label>
+            <div class="action-row">
+              <button id="save-invoice">Save invoice (.xmi)</button
+              ><button class="secondary" id="copy-invoice">Copy invoice</button>
+            </div>
+            <details>
+              <summary>Show invoice text</summary>
+              <label
+                >Invoice text<textarea id="invoice-result" readonly></textarea>
+              </label>
+            </details>
+          </div>
+        </div>
+        <p id="fee-notice" hidden>
+          The network charges for half of unused chi. A higher limit can raise
+          your fee.
+        </p>
+        <button id="prepare" hidden>Review payment</button>
       </fieldset>
+      <button id="abort-prepare" class="secondary" hidden>
+        Cancel preparation
+      </button>
       <section id="review" hidden>
-        <h2>Review payment</h2>
-        <pre id="review-text"></pre>
-        <button id="approve">Confirm and submit</button>
-        <button id="cancel">Cancel</button>
+        <h2 id="review-title" tabindex="-1">Review payment</h2>
+        <p id="review-amount"></p>
+        <dl id="review-text"></dl>
+        <details id="review-network">
+          <summary>Network and finalized checkpoint</summary>
+          <dl id="review-checkpoint"></dl>
+        </details>
+        <div class="action-row">
+          <button id="approve">Confirm and submit</button
+          ><button class="secondary" id="cancel">Cancel</button>
+        </div>
       </section>
     </main>
     <script type="module" src="private-payments.js"></script>

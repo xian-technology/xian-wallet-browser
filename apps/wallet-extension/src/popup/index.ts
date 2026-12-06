@@ -2085,6 +2085,7 @@ function renderReceiveView(state: PopupRuntimeState): string {
       <button class="detail-back" data-close-receive style="align-self: flex-start">
         ${ICONS.chevronLeft} Back
       </button>
+      <div class="privacy-choice" aria-label="Receive method"><span>Public address</span><a href="private-payments.html#receive" target="_blank" rel="noopener">Receive privately</a></div>
       <div class="qr-frame">${generateQrSvg(address)}</div>
       <p class="muted text-sm" style="margin: 0">Your Xian address</p>
       <div class="receive-address">${
@@ -2191,8 +2192,6 @@ function renderHomeTab(state: PopupRuntimeState): string {
         <span>${tradeChecking ? "Checking" : "Swap"}</span>
       </button>
     </div>
-
-    <a href="private-payments.html" target="_blank" rel="noopener" class="secondary">Private XIAN</a>
 
     ${pendingHtml}
 
@@ -3031,6 +3030,10 @@ function renderTxDetail(tx: ActivityTx, state: PopupRuntimeState): string {
   };
 
   switch (cls.category) {
+    case "private_pool": {
+      addRow("Public fee payer", addressLink(tx.sender));
+      break;
+    }
     case "send":
     case "receive": {
       const amount = formatTxAmount(kwargs.amount);
@@ -3142,6 +3145,7 @@ function renderTxDetail(tx: ActivityTx, state: PopupRuntimeState): string {
     add_liquidity: ["tokenA", "tokenB", "amountADesired", "amountBDesired", "amountA", "amountB", "amountAMin", "amountBMin", "to", "deadline", "feeBps"],
     remove_liquidity: ["tokenA", "tokenB", "liquidity", "amountAMin", "amountBMin", "to", "deadline"],
     create_token: ["token_contract", "token_name", "token_symbol", "initial_supply", "token_logo_url", "token_logo_svg", "token_website", "initial_holder", "operator_address"],
+    private_pool: ["record"],
     contract: []
   };
   const extraKwargRows: string[] = [];
@@ -3161,8 +3165,10 @@ function renderTxDetail(tx: ActivityTx, state: PopupRuntimeState): string {
     }
   }
 
-  const resultMessage = failedActivityMessage(tx);
   const status = activityStatusLabel(tx);
+  const resultMessage = cls.category === "private_pool"
+    ? (status === "Failed" ? "The private pool transaction failed. The public receipt identifies this attempt." : null)
+    : failedActivityMessage(tx);
 
   return `
     <div class="settings-wrap">
@@ -3573,6 +3579,7 @@ function renderSimpleSend(state: PopupRuntimeState): string {
               }).join("")}
             </div>
           ` : ""}
+          ${simpleToken === "currency" ? `<div class="privacy-choice" aria-label="Send method"><span>Public address</span><a href="private-payments.html#send" target="_blank" rel="noopener">Send privately</a></div>` : ""}
           <label>
             Recipient
             <div class="input-with-icon">
@@ -3617,6 +3624,13 @@ async function reviewSimpleSend(
   simpleTo = normalizeXianRecipient(simpleTo);
   if (!simpleTo) {
     setFlash("Recipient address is required.", "warning");
+    render(activeState);
+    return;
+  }
+  if (/^xmi1:/i.test(simpleTo)) {
+    setFlash(simpleToken === "currency"
+      ? "This is a private XIAN invoice. Choose Send privately to pay it."
+      : "This invoice is for native XIAN. Select XIAN to send privately.", "warning");
     render(activeState);
     return;
   }
@@ -4771,6 +4785,10 @@ function renderSecurityTab(state: PopupRuntimeState): string {
 
   return `
     <div class="settings-wrap">
+      <section class="s-card">
+        <div class="s-card-head"><h3 class="s-card-title">Private XIAN</h3></div>
+        <div class="s-card-body"><a class="private-manage-link" href="private-payments.html#manage" target="_blank" rel="noopener">Manage private XIAN</a></div>
+      </section>
       ${networkWarnings.join("")}
       <div class="s-card">
         <div class="s-card-head"><div><h3 class="s-card-title">Hybrid account security</h3>

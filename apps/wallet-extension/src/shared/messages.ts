@@ -346,7 +346,7 @@ export type RuntimeMessage =
   | WalletSwitchAccountRuntimeMessage
   | WalletRenameAccountRuntimeMessage
   | WalletRemoveAccountRuntimeMessage
-  | {type:"wallet_private_payments";input:import("@xian-tech/client/matrict-product").PrivateWalletCommand}
+  | {type:"wallet_private_payments";input:import("@xian-tech/client/matrict-product").PrivateWalletCommand | {action:"depositAllowance"}}
   | WalletAccountSecurityMessage
   | WalletExportRuntimeMessage
   | WalletImportBackupRuntimeMessage

@@ -46,6 +46,7 @@ export type TxCategory =
   | "remove_liquidity"
   | "create_token"
   | "approve"
+  | "private_pool"
   | "contract";
 
 export type TxAccent = "success" | "danger" | "info" | "warning" | "accent" | "neutral";
@@ -100,6 +101,14 @@ export function classifyTx(tx: ActivityTx): TxClassification {
   const contract = tx.contract ?? "";
   const fn = tx.function ?? "";
   const kwargs = activityKwargs(tx);
+
+  if (contract === "con_native_shielded_pool" && (fn === "deposit" || fn === "pay" || fn === "withdraw")) {
+    const labels = { deposit: "Private XIAN deposit", pay: "Private XIAN payment", withdraw: "Private XIAN withdrawal" };
+    return { category: "private_pool", label: labels[fn], icon: ICONS.shieldCheck, accent: "info" };
+  }
+  if (contract === "currency" && fn === "approve" && kwargs.to === "con_native_shielded_pool") {
+    return { category: "approve", label: "Private XIAN deposit allowance", icon: ICONS.shieldCheck, accent: "warning" };
+  }
 
   if (contract === TOKEN_FACTORY_CONTRACT && fn === "create_token") {
     return { category: "create_token", label: "Create token", icon: ICONS.sparkles, accent: "accent" };

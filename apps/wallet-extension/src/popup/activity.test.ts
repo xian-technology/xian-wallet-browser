@@ -97,3 +97,16 @@ describe("failed activity message", () => {
     expect(failedActivityMessage(activityTx({ success: true, result: "Out of chi." }))).toBeNull();
   });
 });
+
+describe("native private pool activity", () => {
+  it("uses the exact contract, method and allowance spender", () => {
+    const tx = { success: true, sender: "fee-payer", tx_hash: "hash", contract: "con_native_shielded_pool", function: "pay" };
+    for (const [fn, label] of [["pay", "payment"], ["deposit", "deposit"], ["withdraw", "withdrawal"]]) {
+      expect(classifyTx({ ...tx, function: fn! })).toMatchObject({ category: "private_pool", label: "Private XIAN " + label });
+    }
+    const allowance = { ...tx, contract: "currency", function: "approve", payload: { kwargs: { to: tx.contract, amount: "1" } } };
+    expect(classifyTx(allowance).label).toBe("Private XIAN deposit allowance");
+    expect(classifyTx({ ...allowance, contract: "con_other" }).label).toBe("Approve");
+    expect(classifyTx({ ...tx, contract: "con_other" }).category).toBe("contract");
+  });
+});

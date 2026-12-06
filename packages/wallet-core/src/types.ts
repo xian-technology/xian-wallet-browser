@@ -29,6 +29,7 @@ export interface WalletAccount {
 export interface StoredWalletState {
   privateProfiles?: StoredPrivateProfile[];
   privateRevision?: number;
+  privateContextRevision?: number;
   encryptedAccountVault?: string;
   accountVaultRevision?: number;
   publicKey: string;

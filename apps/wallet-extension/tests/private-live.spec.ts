@@ -1,5 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
+import {
+  formatPrivateXianAmount,
+  parsePrivateXianAmount,
+} from "@xian-tech/client/matrict-product";
 import { expect, test, type Page } from "@playwright/test";
 import {
   cleanupExtension,
@@ -28,7 +32,20 @@ test("fund a private account, pay with change, restore on a clean installation a
   const active = await readFile(env.active_backup, "utf8"),
     password = (await readFile(env.password_file, "utf8")).trimEnd();
   const contexts: Array<Awaited<ReturnType<typeof launchExtension>>> = [];
-  const receipts: Array<{ op: string; amount: string; hash: string; height:string }> = [];
+  const receipts: Array<{
+    op: string;
+    amount: string;
+    hash: string;
+    height: string;
+    reviewed_chi: number;
+    fee_mode: string;
+  }> = [];
+  async function capture(page: Page, name: string) {
+    if (process.env.XIAN_PRIVATE_WALLET_SCREENSHOTS)
+      await page.screenshot({
+        path: process.env.XIAN_PRIVATE_WALLET_SCREENSHOTS + "/" + name + ".png",
+      });
+  }
   async function open(offline?: string) {
     const ext = await launchExtension();
     contexts.push(ext);
@@ -49,13 +66,17 @@ test("fund a private account, pay with change, restore on a clean installation a
       type: "wallet_account_security",
       input: { action: "restore", file: active, password },
     });
-    const page = await openExtensionPage(
-      ext.context,
-      ext.extensionId,
-      "private-payments.html",
-    );
+    await popup.reload();
+    await popup.getByRole("button", { name: "Home", exact: true }).click();
+    await popup.getByRole("button", { name: "Receive", exact: true }).click();
+    const opened = ext.context.waitForEvent("page");
+    await popup.getByRole("link", { name: "Receive privately" }).click();
+    const page = await opened;
     await page.locator("#pin").fill(JSON.stringify(pin));
     if (offline) {
+      await page
+        .getByText("Restore an encrypted backup offline", { exact: true })
+        .click();
       await page.locator("#offline-password").fill(secret);
       await page.locator("#offline-file").setInputFiles({
         name: "private.json",
@@ -79,40 +100,113 @@ test("fund a private account, pay with change, restore on a clean installation a
     }
     return page;
   }
+  async function view(page: Page, name: string) {
+    if (!page.url().endsWith("#manage"))
+      await page.locator("#manage-link").click();
+    if (name !== "Manage private XIAN")
+      await page.getByRole("link", { name, exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name, exact: true }),
+    ).toBeVisible();
+  }
   async function transfer(page: Page, op: string, amount: string, to: string) {
-    await page.locator("#operation").selectOption(op);
-    await page.locator("#amount").fill(amount);
-    if (op !== "allowance") await page.locator("#recipient").fill(to);
-    await page.locator("#chi").fill(String(env.max_chi ?? 200000));
+    if (op === "deposit") {
+      // A reopened tab must continue using the confirmed, exact on-chain allowance.
+      await page.reload();
+      await page.locator("#amount").fill(amount);
+      await page.locator("#check-allowance").click();
+      await expect(page.locator("#prepare")).toHaveText("Review deposit", {
+        timeout: 90_000,
+      });
+    } else {
+      await view(
+        page,
+        op === "allowance"
+          ? "Add XIAN"
+          : op === "withdraw"
+            ? "Withdraw XIAN"
+            : "Send privately",
+      );
+      await page.locator("#amount").fill(amount);
+    }
+    if (to) await page.locator("#recipient").fill(to);
+    const estimated = op === "allowance" && amount === "0.00000002";
+    const manual = op === "allowance" ? 420 : op === "deposit" ? 5600 : 44000;
+    if (estimated) await page.locator("#fee-mode").selectOption("estimate");
+    else
+      await page
+        .locator("#chi")
+        .fill(String(Math.min(manual, env.max_chi ?? 200000)));
     await page.locator("#password").fill(secret);
     await page.locator("#prepare").click();
     await expect(page.locator("#review")).toBeVisible({ timeout: 120_000 });
     await expect(page.locator("#review-text")).toContainText(env.sender);
+    await expect(page.locator("#review-amount")).toHaveText(
+      formatPrivateXianAmount(parsePrivateXianAmount(amount)) + " XIAN",
+    );
+    const budget = await page
+      .locator("#review-text dt")
+      .filter({ hasText: "Maximum fee budget" })
+      .locator("+ dd")
+      .innerText();
+    const reviewedChi = Number(budget.match(/^\d+/)![0]);
+    await capture(page, estimated ? "estimated-allowance" : op + "-review");
     await page.locator("#approve").click();
     await expect(page.locator("#status")).toHaveText(
       /^Finalized · [0-9a-f]+$/i,
       { timeout: 120_000 },
     );
     const hash = (await page.locator("#status").innerText()).split(" · ")[1]!;
-    const lookup=await fetch(env.rpc_url+"/tx?hash=0x"+hash);
-    const {result}=await lookup.json();
-    expect(result.hash).toBe(hash);expect(result.tx_result.code).toBe(0);
-    receipts.push({op,amount,hash,height:result.height});
+    const lookup = await fetch(env.rpc_url + "/tx?hash=0x" + hash);
+    const { result } = await lookup.json();
+    expect(result.hash).toBe(hash);
+    expect(result.tx_result.code).toBe(0);
+    if (op === "transfer") {
+      const popup = page
+        .context()
+        .pages()
+        .find((p) => p.url().endsWith("/popup.html"))!;
+      await popup
+        .getByRole("button", { name: "Activity", exact: true })
+        .click();
+      await popup
+        .locator(`[data-select-tx="${hash}"]`)
+        .click({ timeout: 60_000 });
+      await expect(
+        popup.getByRole("heading", { name: "Private XIAN payment" }),
+      ).toBeVisible();
+      await expect(popup.getByText("Public fee payer")).toBeVisible();
+      await expect(
+        popup.getByRole("heading", { name: "Arguments" }),
+      ).toBeHidden();
+      await capture(popup, "activity-receipt");
+    }
+    receipts.push({
+      op,
+      amount,
+      hash,
+      height: result.height,
+      reviewed_chi: reviewedChi,
+      fee_mode: estimated ? "estimate" : "manual",
+    });
     console.info(`Confirmed ${op} ${amount} at ${result.height}`);
   }
   async function invoice(page: Page) {
+    await view(page, "Receive privately");
     await page.locator("#password").fill(secret);
     await page.locator("#invoice").click();
-    await expect(page.locator("#status")).toContainText("one sender", {
+    await expect(page.locator("#status")).toContainText("one payer", {
       timeout: 60_000,
     });
+    await capture(page, "receive-invoice");
     return page.locator("#invoice-result").inputValue();
   }
   async function balance(page: Page, atoms: number) {
+    await view(page, "Manage private XIAN");
     await page.locator("#password").fill(secret);
     await page.locator("#sync").click();
     await expect(page.locator("#status")).toContainText(
-      `Finalized balance: ${atoms} atomic`,
+      `Finalized balance: ${formatPrivateXianAmount(String(atoms))} XIAN`,
       { timeout: 90_000 },
     );
   }
@@ -136,7 +230,9 @@ test("fund a private account, pay with change, restore on a clean installation a
     await cleanupExtension(contexts[1]!.context, contexts[1]!.userDataDir);
     contexts.splice(1, 1);
     const restored = await open(imported);
-    console.info("Clean wallet restored earlier encrypted private backup offline");
+    console.info(
+      "Clean wallet restored earlier encrypted private backup offline",
+    );
     await balance(restored, 102);
     await transfer(restored, "withdraw", "0.00000050", env.withdraw_to);
     await balance(restored, 52);
