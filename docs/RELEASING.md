@@ -53,8 +53,8 @@ normally through npm.
    pinned source and the lockfile that consumes it.
 5. Run `npm install` and commit the resulting `package-lock.json` update.
 6. Run `node scripts/release-context.mjs validate-manifest`.
-7. Run `npm ci`, `npm audit --audit-level=critical --omit=dev`, and
-   `npm run validate`.
+7. Run `npm ci`, `npm run audit:dependencies`, and `npm run validate`. CI and
+   tagged releases fail on any npm advisory, including for dev dependencies.
 8. Run `npm run test:browser --workspace xian-wallet-extension`.
 9. Run `npm run test:visual --workspace xian-wallet-extension`.
 10. Commit the release version and manifest changes from a clean tree.

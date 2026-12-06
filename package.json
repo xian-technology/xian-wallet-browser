@@ -23,6 +23,7 @@
     "@xian-tech/provider": "file:../xian-js/packages/provider"
   },
   "scripts": {
+    "audit:dependencies": "npm audit --include=dev --audit-level=info",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "vitest run",

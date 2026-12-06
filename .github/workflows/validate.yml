@@ -80,11 +80,17 @@ jobs:
           npm ci
           npm run build
 
-      - name: Install and validate xian-wallet-browser
+      - name: Install locked wallet dependencies
+        working-directory: xian-wallet-browser
+        run: npm ci
+
+      - name: Audit wallet dependencies
+        working-directory: xian-wallet-browser
+        run: npm run audit:dependencies
+
+      - name: Validate wallet workspace
         working-directory: xian-wallet-browser
         run: |
-          npm ci
-          npm audit --audit-level=critical --omit=dev
           node -e 'const actual = require("@playwright/test/package.json").version; if (actual !== process.env.PLAYWRIGHT_VERSION) throw new Error("Playwright " + actual + " does not match CI image " + process.env.PLAYWRIGHT_VERSION)'
           npm run validate
 
