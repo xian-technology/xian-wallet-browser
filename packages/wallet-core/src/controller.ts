@@ -1,5 +1,16 @@
-import { PrivateWalletProduct, estimatePrivatePaymentChi, parsePrivateXianAmount, parsePrivateProfiles, privatePaymentReceipt, recoverPrivatePayment,
-  type PrivateWalletCommand, type PrivatePaymentReceipt, type PrivateWalletPlatform } from "@xian-tech/client/matrict-product";
+import {
+  PrivateWalletProduct,
+  estimatePrivatePaymentChi,
+  isPrivatePaymentCall,
+  parsePrivateProfiles,
+  parsePrivateXianAmount,
+  privatePaymentReceipt,
+  recoverPrivatePayment,
+  requirePrivatePaymentChi,
+  type PrivatePaymentReceipt,
+  type PrivateWalletCommand,
+  type PrivateWalletPlatform
+} from "@xian-tech/client/matrict-product";
 import { AccountVault, MasterAccountTransitionDraft, canonicalAccountJson, decodeRuntime, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
@@ -216,7 +227,7 @@ export interface WalletNetworkClient {
 }
 
 export interface WalletControllerOptions {
-  privateEngine?: Pick<PrivateWalletPlatform,"execute"|"history">;
+  privateEngine?: Pick<PrivateWalletPlatform, "execute" | "history" | "feeCap">;
   recordPrivateReceipt?(scope: Pick<StoredWalletState, "activeNetworkId" | "rpcUrl" | "publicKey">,
     receipt: PrivatePaymentReceipt, call?: { contract: string; function: string; kwargs: Record<string, unknown> }): Promise<void>;
   wallet: XianWalletDescriptor;
@@ -1026,22 +1037,28 @@ export class WalletController {
 
   private privateProduct?: PrivateWalletProduct;
 
+  private async currentPrivateNetwork() {
+    await this.requireUnlockedSessionKey();
+    const state = this.requireStoredWallet(await this.loadWalletState());
+    const pin = state.privateProfiles?.find(p => p.network === state.activeNetworkId)?.pin;
+    const preset = this.activeNetworkPreset(state);
+    if (!pin || new URL(state.rpcUrl).href !== pin.rpc_url || (preset.chainId && preset.chainId !== pin.chain_id)) {
+      throw Error("Verify the current private network profile.");
+    }
+    const lease = JSON.stringify([
+      this.sessionGeneration, state.privateContextRevision, this.accountContext(state), pin
+    ]);
+    return { state, pin, lease };
+  }
+
   async privatePayments(command: PrivateWalletCommand | { action: "depositAllowance" }) {
     if (command.action === "depositAllowance") {
-      const current = async () => {
-        await this.requireUnlockedSessionKey();
-        const state = this.requireStoredWallet(await this.loadWalletState());
-        const pin = state.privateProfiles?.find(p => p.network === state.activeNetworkId)?.pin;
-        const preset = this.activeNetworkPreset(state);
-        if (!pin || new URL(state.rpcUrl).href !== pin.rpc_url || (preset.chainId && preset.chainId !== pin.chain_id)) throw Error("Verify the current private network profile.");
-        return { state, pin, lease: JSON.stringify([this.sessionGeneration, state.privateContextRevision, this.accountContext(state), pin]) };
-      };
-      const { state, pin, lease } = await current();
+      const { state, pin, lease } = await this.currentPrivateNetwork();
       const client = this.currentClient(state);
       if (!client.getState || !this.options.privateEngine) throw Error("Cannot verify the public allowance.");
       await this.options.privateEngine.history(pin);
       const raw = await client.getState("currency", "approvals", [state.publicKey, "con_native_shielded_pool"]);
-      if (lease !== (await current()).lease) throw Error("Wallet changed while checking allowance.");
+      if (lease !== (await this.currentPrivateNetwork()).lease) throw Error("Wallet changed while checking allowance.");
       const decimal = raw == null ? "0" : fixedValueText(raw) ?? (typeof raw === "bigint" || typeof raw === "string" || (typeof raw === "number" && Number.isSafeInteger(raw)) ? String(raw) : "");
       return { allowance: parsePrivateXianAmount(decimal, 8, true) };
     }
@@ -1105,14 +1122,18 @@ export class WalletController {
             throw Error("Private engine unavailable");
           return this.options.privateEngine.execute(req);
         },
-        estimateChi: async (sender, call, pin, guard) => {
+        feeCap: async (pin) => {
+          if (!this.options.privateEngine) throw Error("Private engine unavailable");
+          return this.options.privateEngine.feeCap(pin);
+        },
+        estimateChi: async (sender, call, pin, guard, maxTxChi) => {
           const state = await current();
           if (state.publicKey !== sender || new URL(state.rpcUrl).href !== pin.rpc_url) {
             throw Error("Wallet changed before fee estimation.");
           }
           const client = this.currentClient(state);
           await guard();
-          return estimatePrivatePaymentChi(client, sender, call);
+          return estimatePrivatePaymentChi(client, sender, call, maxTxChi);
         },
         recover: async (pending, pin, sender, guard) => {
           const state = await current();
@@ -2382,6 +2403,9 @@ export class WalletController {
         "wallet is connected to a different chain"
       );
     }
+    if (isPrivatePaymentCall(intent) && intent.chi == null && intent.chiSupplied == null) {
+      throw Error("Supply an explicit fee budget for this private XIAN transaction.");
+    }
     const request = {
       sender: signer.address,
       contract: intent.contract,
@@ -2427,7 +2451,22 @@ export class WalletController {
         "transaction chain does not match the active wallet chain"
       );
     }
-    return this.runAutomaticSendExclusive("hybrid-vault", async () => (await this.accountVault(state)).sign(tx, signer));
+    return this.runAutomaticSendExclusive("hybrid-vault", async () => {
+      if (isPrivatePaymentCall(tx.payload)) {
+        const { state: current, pin, lease } = await this.currentPrivateNetwork();
+        if (!this.options.privateEngine || pin.chain_id !== activeChainId ||
+            this.accountContext(current) !== this.accountContext(state)) {
+          throw Error("Verify the current private network profile.");
+        }
+        const cap = await this.options.privateEngine.feeCap(pin);
+        const chi = tx.payload.chi_supplied;
+        requirePrivatePaymentChi(typeof chi === "bigint" ? Number(chi) : chi, cap);
+        if ((await this.currentPrivateNetwork()).lease !== lease) {
+          throw Error("Wallet changed while checking the private fee budget.");
+        }
+      }
+      return (await this.accountVault(state)).sign(tx, signer);
+    });
   }
 
   private async sendPreparedTransaction(
@@ -2694,6 +2733,9 @@ export class WalletController {
       return request;
     }
     const kwargs = isRecord(target.intent.kwargs) ? target.intent.kwargs : {};
+    if (isPrivatePaymentCall({ ...target.intent, kwargs })) {
+      throw Error("Supply an explicit fee budget for this private XIAN transaction.");
+    }
     const estimate = await this.estimateSendCall(account, target.intent, kwargs);
     if (estimate === null) {
       return request;
@@ -2715,6 +2757,7 @@ export class WalletController {
       return null;
     }
     const kwargs = isRecord(target.intent.kwargs) ? target.intent.kwargs : {};
+    if (isPrivatePaymentCall({ ...target.intent, kwargs })) return null;
     const estimate = await this.estimateSendCall(account, target.intent, kwargs);
     return estimate?.estimated ?? null;
   }
@@ -3212,6 +3255,9 @@ export class WalletController {
     function: string;
     kwargs: Record<string, unknown>;
   }): Promise<{ estimated: number; supply: number }> {
+    if (isPrivatePaymentCall(request)) {
+      throw Error("Use the private XIAN wallet to review fees for this transaction.");
+    }
     const state = this.requireStoredWallet(await this.loadWalletState());
     const client = this.currentClient(state);
     const { estimated, simulation } = await client.estimateChi({

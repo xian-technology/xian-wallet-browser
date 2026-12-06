@@ -27,6 +27,13 @@ test("fund a private account, pay with change, restore on a clean installation a
     first_block_hash: env.first_block_hash,
     pool_id: env.pool_id,
   };
+  const policyQuery = new URL("/abci_query", env.rpc_url);
+  policyQuery.searchParams.set("path", JSON.stringify("/get/__fee_policy"));
+  const policyResponse = (await (await fetch(policyQuery)).json()).result.response;
+  expect(policyResponse.code).toBe(0);
+  const policy = JSON.parse(Buffer.from(policyResponse.value, "base64").toString("utf8"));
+  const maxTxChi = policy.max_tx_chi;
+  expect(Number.isSafeInteger(maxTxChi) && maxTxChi > 0).toBe(true);
   const secret = randomBytes(16).toString("hex"),
     outer = randomBytes(16).toString("hex");
   const active = await readFile(env.active_backup, "utf8"),
@@ -132,11 +139,18 @@ test("fund a private account, pay with change, restore on a clean installation a
     if (to) await page.locator("#recipient").fill(to);
     const estimated = op === "allowance" && amount === "0.00000002";
     const manual = op === "allowance" ? 420 : op === "deposit" ? 5600 : 44000;
+    if (op === "deposit" && amount === "0.00000002") {
+      await page.locator("#password").fill(secret);
+      await page.locator("#chi").fill(String(maxTxChi + 1));
+      await page.locator("#prepare").click();
+      await expect(page.locator("#status")).toContainText(`${maxTxChi} chi`);
+      await expect(page.locator("#review")).toBeHidden();
+    }
     if (estimated) await page.locator("#fee-mode").selectOption("estimate");
     else
       await page
         .locator("#chi")
-        .fill(String(Math.min(manual, env.max_chi ?? 200000)));
+        .fill(String(Math.min(manual, env.max_chi ?? maxTxChi, maxTxChi)));
     await page.locator("#password").fill(secret);
     await page.locator("#prepare").click();
     await expect(page.locator("#review")).toBeVisible({ timeout: 120_000 });
@@ -150,6 +164,7 @@ test("fund a private account, pay with change, restore on a clean installation a
       .locator("+ dd")
       .innerText();
     const reviewedChi = Number(budget.match(/^\d+/)![0]);
+    expect(reviewedChi).toBeLessThanOrEqual(maxTxChi);
     await capture(page, estimated ? "estimated-allowance" : op + "-review");
     await page.locator("#approve").click();
     await expect(page.locator("#status")).toHaveText(
@@ -247,6 +262,8 @@ test("fund a private account, pay with change, restore on a clean installation a
             spender: env.sender,
             withdraw_recipient: env.withdraw_to,
             receipts,
+            max_tx_chi: maxTxChi,
+            rejected_deposit_chi: maxTxChi + 1,
             final_private_balances_atomic: { sender: 200, recipient: 52 },
           },
           null,

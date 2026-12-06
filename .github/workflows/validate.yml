@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           repository: ${{ github.repository_owner }}/xian-js
-          ref: 73e74162cc9e1f9f052366e84c46ef56c463b807
+          ref: 0476680cc8c5e630fa0a81656da23331d3f755d1
           path: xian-js
 
       - name: Check out xian-contracting

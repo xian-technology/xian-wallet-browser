@@ -2,6 +2,7 @@ import {
   createMatRiCTProver,
   executeMatRiCTWallet,
   loadMatRiCTHistory,
+  loadPrivatePaymentFeeCap,
 } from "@xian-tech/client/matrict";
 import {
   privateHistoryOptions,
@@ -25,10 +26,11 @@ async function localProver() {
   }
   return prover;
 }
-export const privateEngine: Pick<PrivateWalletPlatform, "execute" | "history"> =
+export const privateEngine: Pick<PrivateWalletPlatform, "execute" | "history" | "feeCap"> =
   {
     execute: async (request) =>
       executeMatRiCTWallet(request, { prover: await localProver() }),
+    feeCap: (pin) => loadPrivatePaymentFeeCap(privateHistoryOptions(pin)),
     history: async (pin) => {
       const history = await loadMatRiCTHistory(privateHistoryOptions(pin));
       return { history, height: String(history.height) };

@@ -10,7 +10,7 @@ import {
 
 test("packaged private route requires a pinned pool, preserves its encrypted backup and reviews a real local deposit", async () => {
   test.setTimeout(210_000);
-  const rpc = await startMockRpcServer({ chiEstimate: 408 });
+  const rpc = await startMockRpcServer({ chiEstimate: 1999 });
   const { context, extensionId, userDataDir } = await launchExtension();
   try {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
@@ -94,6 +94,11 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
                 value: btoa(JSON.stringify(state)),
               },
             };
+          } else if (req.method === "abci_query" && path === "/get/__fee_policy") {
+            result = { response: {
+              code: 0, height: "2", info: "dict", key: btoa("__fee_policy"),
+              value: btoa(JSON.stringify({tx_fee_mode: "paid_metered", max_tx_chi: 2000, max_block_chi: 8000})),
+            } };
           } else throw Error("Unexpected remote request from private wallet");
           return new Response(
             JSON.stringify({ jsonrpc: "2.0", id: req.id, result }),
@@ -195,6 +200,11 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
       });
     expect(allowanceSims()).toHaveLength(0);
     await page.locator("#amount").fill("0.00000013");
+    await page.locator("#chi").fill("2001");
+    await page.locator("#prepare").click();
+    await expect(page.locator("#status")).toContainText("2000");
+    await expect(page.locator("#review")).toBeHidden();
+    expect(allowanceSims()).toHaveLength(0);
     await page.locator("#chi").fill("2000");
     await page.locator("#prepare").click();
     await expect(page.locator("#review-amount")).toContainText(
@@ -212,7 +222,7 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
     await expect(page.locator("#estimate-disclosure")).toBeVisible();
     expect(allowanceSims()).toHaveLength(0);
     await page.locator("#prepare").click();
-    await expect(page.locator("#review-text")).toContainText("410 chi");
+    await expect(page.locator("#review-text")).toContainText("2000 chi");
     expect(allowanceSims()).toHaveLength(1);
     expect(allowanceSims()[0]).toMatchObject({
       contract: "currency",

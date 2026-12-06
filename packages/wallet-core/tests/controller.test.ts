@@ -3958,3 +3958,86 @@ it("keeps private payments disabled until an operator profile is explicitly boun
   await controller.lockWallet();
   await expect(controller.privatePayments({action:"status"})).rejects.toThrow(/locked/i);
 });
+
+describe("private payment fee policy", () => {
+  async function setup() {
+    const store = createStore();
+    const client = createClient();
+    const feeCap = vi.fn(async () => 2000);
+    const execute = vi.fn(async () => { throw Error("Unexpected private proof"); });
+    const history = vi.fn(async () => ({
+      height: "2", history: {height: 2, block_hash: "c".repeat(64), notes: [], spent: []}
+    }));
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store, createClient: () => client, privateEngine: { feeCap, execute, history }
+    });
+    const created = await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+    const state = store.current()!;
+    const pin = { version: 1, trust: "validating-node", rpc_url: new URL(state.rpcUrl).href,
+      chain_id: "xian-local", pool_id: "a".repeat(64), first_block_hash: "b".repeat(64) } as const;
+    await store.saveState({ ...state, privateProfiles: [{ network: state.activeNetworkId, pin, backup: "{}" }] });
+    return { client, controller, execute, feeCap, pin, sender: state.publicKey, reviewedContext: signingContextForPopup(created.popupState) };
+  }
+
+  it("rejects a manual fee before generating a deposit proof and rechecks an allowance before signing", async () => {
+    const { client, controller, execute, feeCap, pin } = await setup();
+    await expect(controller.privatePayments({action: "prepare", password: "private-payment",
+      intent: {op: "deposit", amount: "1", recipient: "", chi: 2001}
+    })).rejects.toThrow(/2000/);
+    expect(feeCap).toHaveBeenCalledWith(pin);
+    expect(execute).not.toHaveBeenCalled();
+    const prepared = await controller.privatePayments({action: "prepare", password: "private-payment",
+      intent: {op: "allowance", amount: "1", recipient: "", chi: 2000}
+    });
+    if (!("review" in prepared) || !prepared.review) throw Error("Missing allowance review");
+    feeCap.mockResolvedValue(1999);
+    await expect(controller.privatePayments({action: "approve", id: prepared.review.id})).rejects.toThrow(/1999/);
+    expect(client.buildTx).not.toHaveBeenCalled();
+    expect(client.broadcastTx).not.toHaveBeenCalled();
+    expect(client.estimateChi).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {contract: "con_native_shielded_pool", function: "pay", kwargs: {record: "local"}},
+    {contract: "currency", function: "approve", kwargs: {to: "con_native_shielded_pool", amount: 0}}
+  ])("enforces the same policy for a generic $function signed by the wallet", async call => {
+    const { client, controller, feeCap, pin, reviewedContext } = await setup();
+    await expect(controller.sendDirectTransaction({...call, chi: 2001, reviewedContext})).rejects.toThrow(/2000/);
+    expect(feeCap).toHaveBeenCalledWith(pin);
+    expect(client.broadcastTx).not.toHaveBeenCalled();
+    expect(client.estimateChi).not.toHaveBeenCalled();
+  });
+  it("checks a dapp's prebuilt transaction and keeps unbudgeted records away from RPC estimates", async () => {
+    const { client, controller, sender } = await setup();
+    const connect = await controller.startProviderRequest("connect", ORIGIN, {method: "xian_requestAccounts"});
+    if (connect.status !== "pending") throw Error("Missing connection review");
+    await controller.resolveApproval(connect.approvalId, true);
+    const call = {contract: "con_native_shielded_pool", function: "withdraw", kwargs: {record: "local"}};
+    await expect(controller.estimateTransactionChi(call)).rejects.toThrow(/private XIAN/);
+    const missingBudget = await controller.startProviderRequest("missing", ORIGIN, {
+      method: "xian_sendCall", params: [{intent: call}]
+    });
+    expect(missingBudget).toMatchObject({status: "rejected", error: {message: expect.stringMatching(/explicit fee budget/)}});
+    const tx = {payload: {...call, sender, chain_id: "xian-local", nonce: 3, chi_supplied: 2001}};
+    const prepared = await controller.startProviderRequest("prebuilt", ORIGIN, {
+      method: "xian_signTransaction", params: [{tx}]
+    });
+    if (prepared.status !== "pending") throw Error("Missing signature review");
+    await controller.resolveApproval(prepared.approvalId, true);
+    expect(await controller.getProviderRequestStatus("prebuilt")).toMatchObject({
+      status: "rejected", error: {message: expect.stringMatching(/2000 chi/)}
+    });
+    const validTx = { payload: { ...tx.payload, chi_supplied: 2000 } };
+    const valid = await controller.startProviderRequest("valid", ORIGIN, {
+      method: "xian_signTransaction", params: [{tx: validTx}]
+    });
+    if (valid.status !== "pending") throw Error("Missing signature review");
+    await controller.resolveApproval(valid.approvalId, true);
+    expect(await controller.getProviderRequestStatus("valid")).toMatchObject({
+      status: "fulfilled", result: {payload: validTx.payload, metadata: {signature: expect.any(String)}}
+    });
+    expect(client.broadcastTx).not.toHaveBeenCalled();
+    expect(client.estimateChi).not.toHaveBeenCalled();
+  });
+});
