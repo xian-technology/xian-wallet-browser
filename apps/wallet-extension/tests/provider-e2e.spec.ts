@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
@@ -1555,11 +1555,27 @@ test("requires one exported master backup to be reopened before enrollment", asy
     await expect(popup.locator("#account-result")).toHaveText("Backup step complete.");
     const submit = popup.locator('[data-account-action="submit"]');
     await expect(submit).toBeDisabled();
+    const backupPassword = popup.locator("#account-password");
+    const exportBackup = popup.locator('[data-account-action="export"]');
+    const downloads: string[] = [];
+    popup.on("download", (download) => downloads.push(download.suggestedFilename()));
+    for (const weakPassword of ["", "too-short"]) {
+      await backupPassword.fill(weakPassword);
+      await exportBackup.click();
+      await expect(popup.locator("#account-result")).toContainText("at least 12 characters");
+      await expect(submit).toBeDisabled();
+    }
+    expect(downloads).toEqual([]);
+
+    await backupPassword.fill("encrypted-master-test");
     const downloadEvent = popup.waitForEvent("download");
-    await popup.locator('[data-account-action="export"]').click();
+    await exportBackup.click();
     const download = await downloadEvent;
     const file = testInfo.outputPath("account-master.json");
     await download.saveAs(file);
+    const envelope = JSON.parse(await readFile(file, "utf8"));
+    expect(envelope.kind).toBe("xian-account-master-encrypted");
+    expect(envelope).not.toHaveProperty("master_seed");
     await expect(submit).toBeDisabled();
     await popup.locator("#account-master").setInputFiles(file);
     await popup.locator('[data-account-action="verify"]').click();
