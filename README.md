@@ -190,6 +190,6 @@ packaged popup or approval page. Opaque frame origins are rejected.
 
 ## Hybrid Xian accounts
 
-In the wallet’s Account security settings, create a native hybrid account or enroll an eligible existing address. Save and reopen the master backup before submitting a transition. Fund the displayed native address for the registration fee on metered networks. Check the status and activate the confirmed account. Keep the master offline. The wallet supports active-key rotation and recovery on the selected chain. This workflow is private to the extension UI.
+In the wallet’s Account security settings, create a native hybrid account or enroll an eligible existing address. Save and reopen the encrypted master backup with a password of at least 12 characters before submitting a transition. Fund the displayed native address for the registration fee on metered networks. Check the status and activate the confirmed account. Keep the master offline. Rotation and recovery both require the current recovery credential from the encrypted master or recovery backup. This workflow is private to the extension UI.
 
 Receive verifies the selected address against the committed account policy before showing its QR code. On a strict network, create or restore and activate a hybrid account before accepting payments. Use the address displayed during native creation only to prefund registration.

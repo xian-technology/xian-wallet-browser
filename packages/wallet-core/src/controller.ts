@@ -1291,14 +1291,19 @@ export class WalletController {
     const vault = await this.accountVault(state);
     const sender = input.sender || state.publicKey;
     if (input.action === "begin") {
+      this.accountDraft = null;
       const operation = input.operation ?? "enroll";
       if (operation === "enroll" && sender !== state.publicKey) throw new Error("enrollment must use the exact selected account address");
       let authority: string | AccountBackup = this.unlockedPrivateKey!;
-      if (operation === "recover") authority = await readAccountCredential(input.file ?? "", input.password ?? "", "recovery");
-      if (operation === "rotate") authority = await vault.active(sender);
-      const target = typeof authority === "string" ? sender : authority.sender;
-      if (typeof authority !== "string" && authority.chain_id !== await this.currentClient(state).getChainId()) throw new Error("backup belongs to another chain");
-      if (typeof authority !== "string" && (authority.role !== (operation === "recover" ? "recovery" : "active") || canonicalAccountJson(authority.record) !== canonicalAccountJson(await vault.record(target)))) throw new Error("backup is not the current authority for this account");
+      let target = sender;
+      if (operation === "rotate" || operation === "recover") {
+        if (!input.file) throw new Error("Open the current master or recovery backup to replace account keys.");
+        authority = await readAccountCredential(input.file, input.password ?? "", "recovery");
+        target = authority.sender;
+        if (operation === "rotate" && target !== sender) throw new Error("backup belongs to another account");
+        if (authority.chain_id !== await this.currentClient(state).getChainId()) throw new Error("backup belongs to another chain");
+        if (canonicalAccountJson(authority.record) !== canonicalAccountJson(await vault.record(target))) throw new Error("backup is not the current recovery authority for this account");
+      }
       const draft = operation === "create" ? await vault.beginCreate() : await vault.begin(target, operation);
       // A lock can occur while RPC/backup decryption is in flight.
       await this.requireUnlockedSessionKey();

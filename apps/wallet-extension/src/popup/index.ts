@@ -4919,13 +4919,13 @@ function renderSecurityTab(state: PopupRuntimeState): string {
         <div class="s-card-head"><div><h3 class="s-card-title">Hybrid account security</h3>
           <p class="s-card-desc">Create a new hybrid address, or enroll an existing address on a migration network. Enrollment keeps the address and balances and replaces its signing keys.</p></div></div>
         <div class="s-card-body stack">
-          <p class="muted text-sm">Save one master backup and keep it offline. It restores spending and recovery. Reopen that file before submitting. Without optional password encryption, anyone with the file controls the account. Fund the displayed native address for registration on metered networks.</p>
+          <p class="muted text-sm">Save the encrypted master backup offline and keep its password separately. It restores spending and recovery. Reopen it before submitting. Fund the displayed native address for registration on metered networks.</p>
           <label>Account address <input id="account-sender" value="${escapeAttribute(state.publicKey ?? '')}" /></label>
           <label>Operation <select id="account-operation"><option value="create">Create a native hybrid account</option><option value="enroll">Enroll this existing account (migration networks)</option><option value="rotate">Replace active and recovery keys</option><option value="recover">Recover using a master backup</option></select></label>
-          <label>Current master or older recovery file (recovery only) <input id="account-authority" type="file" accept=".json" /></label>
-          <label>Current backup password (if encrypted) <input id="account-old-password" type="password" autocomplete="off" /></label>
+          <label>Current credential file (master or recovery for key changes, master or active for restore) <input id="account-authority" type="file" accept=".json" /></label>
+          <label>Current backup password <input id="account-old-password" type="password" autocomplete="off" /></label>
           <button class="secondary full-width" data-account-action="begin">1. Prepare new keys</button>
-          <label>Optional backup password (12+ characters; leave empty for one secret) <input id="account-password" type="password" autocomplete="new-password" /></label>
+          <label>New master backup password (at least 12 characters) <input id="account-password" type="password" autocomplete="new-password" /></label>
           <button class="secondary full-width" data-account-action="export">2. Save master backup</button>
           <label>Reopen master backup <input id="account-master" type="file" accept=".json" /></label>
           <button class="secondary full-width" data-account-action="verify">Verify master backup</button>
@@ -4936,8 +4936,8 @@ function renderSecurityTab(state: PopupRuntimeState): string {
           <button class="secondary full-width" data-account-action="archive">Archive failed attempt (retain its keys)</button>
           <p class="muted text-sm">Archiving does not cancel a broadcast. Its keys stay in the encrypted wallet in case it commits later.</p>
           <button class="secondary full-width" data-account-action="activate">Use confirmed account</button>
-          <button class="secondary full-width" data-account-action="restore">Restore reopened master backup</button>
-          <p class="muted text-sm">On a new device, create a local wallet first, connect to the original chain, then restore the master file here. Older active/recovery files remain importable for their respective roles. Recovery creates one replacement master backup that must be saved and verified.</p>
+          <button class="secondary full-width" data-account-action="restore">Restore current account credential</button>
+          <p class="muted text-sm">On a new device, create a local wallet first, connect to the original chain, then restore the master file here. An encrypted active credential can restore spending access. Recovery creates one replacement master backup that must be saved and verified.</p>
           <p id="account-result" role="status"></p>
         </div>
       </div>
@@ -5395,8 +5395,11 @@ function bindUnlockedEvents(state: PopupRuntimeState): void {
         const role = button.dataset.role as "active" | "recovery" | undefined;
         const operation = value("#account-operation") as "create" | "enroll" | "rotate" | "recover";
         if (action === "begin" || action === "verify") submit.disabled = true;
-        const file = action === "verify" ? await readFile("#account-master") : action === "restore" ? await readFile("#account-master") : action === "begin" && operation === "recover" ? await readFile("#account-authority") : undefined;
-        const response = await sendRuntimeMessage<{ ready?: boolean; sender?: string; status?: string; accepted?: boolean; message?: string } | string>({ type: "wallet_account_security", input: { action, operation, role, file, sender: value("#account-sender"), password: action === "begin" ? value("#account-old-password") : value("#account-password") } });
+        const needsCurrentCredential = action === "restore" ||
+          (action === "begin" && (operation === "rotate" || operation === "recover"));
+        const file = needsCurrentCredential ? await readFile("#account-authority") :
+          action === "verify" ? await readFile("#account-master") : undefined;
+        const response = await sendRuntimeMessage<{ ready?: boolean; sender?: string; status?: string; accepted?: boolean; message?: string } | string>({ type: "wallet_account_security", input: { action, operation, role, file, sender: value("#account-sender"), password: needsCurrentCredential ? value("#account-old-password") : value("#account-password") } });
         if (action === "export" && typeof response === "string") {
           downloadJsonText(response, `xian-account-master-${new Date().toISOString().slice(0,10)}.json`);
           result.textContent = "Saved. Reopen this file and verify it below.";
