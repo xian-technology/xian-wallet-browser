@@ -20,7 +20,6 @@ const CONTROLLER_METHODS = [
   "disconnectOrigin",
   "dismissApproval",
   "estimateTransactionChi",
-  "exportShieldedWalletSnapshot",
   "exportWallet",
   "getApprovalView",
   "getAssetBalanceSnapshot",
@@ -30,14 +29,12 @@ const CONTROLLER_METHODS = [
   "getDexSnapshot",
   "getPopupState",
   "getProviderRequestStatus",
-  "getShieldedWalletSnapshotHistory",
   "getTokenMetadata",
   "importWalletBackup",
   "listApprovalStates",
   "lockWallet",
   "removeAccount",
   "removeNetworkPreset",
-  "removeShieldedWalletSnapshot",
   "removeTrustedDappPolicy",
   "removeWallet",
   "removeWatchedAsset",
@@ -46,7 +43,6 @@ const CONTROLLER_METHODS = [
   "revealMnemonic",
   "revealPrivateKey",
   "saveNetworkPreset",
-  "saveShieldedWalletSnapshot",
   "sendDirectTransaction",
   "startProviderRequest",
   "switchAccount",
@@ -320,26 +316,6 @@ const CONTROLLER_PASSTHROUGH = {
     "importWalletBackup",
     [{ version: 1 }, "pw"]
   ],
-  wallet_save_shielded_snapshot: [
-    { type: "wallet_save_shielded_snapshot", stateSnapshot: "snap", label: "Main" },
-    "saveShieldedWalletSnapshot",
-    ["snap", "Main"]
-  ],
-  wallet_export_shielded_snapshot: [
-    { type: "wallet_export_shielded_snapshot", snapshotId: "s1", password: "pw" },
-    "exportShieldedWalletSnapshot",
-    ["s1", "pw"]
-  ],
-  wallet_remove_shielded_snapshot: [
-    { type: "wallet_remove_shielded_snapshot", snapshotId: "s1" },
-    "removeShieldedWalletSnapshot",
-    ["s1"]
-  ],
-  wallet_get_shielded_snapshot_history: [
-    { type: "wallet_get_shielded_snapshot_history", snapshotId: "s1", limit: 25 },
-    "getShieldedWalletSnapshotHistory",
-    ["s1", 25]
-  ],
   wallet_reveal_mnemonic: [{ type: "wallet_reveal_mnemonic", password: "pw" }, "revealMnemonic", ["pw"]],
   wallet_reveal_private_key: [{ type: "wallet_reveal_private_key", password: "pw" }, "revealPrivateKey", ["pw"]],
   approval_get: [{ type: "approval_get", approvalId: "approval-1" }, "getApprovalView", ["approval-1"]]
@@ -371,7 +347,7 @@ describe("background runtime message listener", () => {
     expect(everyTypePinned).toBe(true);
     const passthrough = Object.keys(CONTROLLER_PASSTHROUGH);
     expect(passthrough.filter((type) => (DEDICATED as readonly string[]).includes(type))).toEqual([]);
-    expect(passthrough.length + DEDICATED.length).toBe(48);
+    expect(passthrough.length + DEDICATED.length).toBe(44);
   });
 
   it.each(Object.entries(CONTROLLER_PASSTHROUGH))(

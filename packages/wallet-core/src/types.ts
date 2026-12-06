@@ -26,49 +26,6 @@ export interface WalletAccount {
   name: string;
 }
 
-export interface StoredShieldedWalletSnapshot {
-  id: string;
-  label: string;
-  assetId: string;
-  syncHint: string | null;
-  encryptedStateSnapshot: string;
-  noteCount: number;
-  commitmentCount: number;
-  lastScannedIndex: number;
-  updatedAt: string;
-}
-
-export interface ShieldedWalletSnapshotSummary {
-  id: string;
-  label: string;
-  assetId: string;
-  syncHint: string | null;
-  noteCount: number;
-  commitmentCount: number;
-  lastScannedIndex: number;
-  updatedAt: string;
-}
-
-export interface ShieldedWalletHistoryEntry {
-  txHash: string | null;
-  blockHeight: number | bigint | null;
-  function: string | null;
-  action: string | null;
-  noteIndex: number | bigint | null;
-  commitment: string | null;
-  hasPayload: boolean;
-  createdAt: string | null;
-}
-
-export interface ShieldedWalletHistoryStatus {
-  snapshotId: string;
-  label: string;
-  available: boolean;
-  hasNewerIndexedHistory: boolean;
-  checkedAfterNoteIndex: number;
-  newItems: ShieldedWalletHistoryEntry[];
-}
-
 export interface StoredWalletState {
   privateProfiles?: StoredPrivateProfile[];
   privateRevision?: number;
@@ -92,7 +49,6 @@ export interface StoredWalletState {
   assetNetworkStates?: WalletAssetNetworkStates;
   trustedDappPolicies?: XianDappPolicy[];
   connectedDappMetadata?: Record<string, WalletConnectedDappMetadata>;
-  shieldedWalletSnapshots?: StoredShieldedWalletSnapshot[];
   connectedOrigins: string[];
   createdAt: string;
 }
@@ -200,7 +156,6 @@ export interface PopupState {
   mnemonicWordCount?: number;
   accounts: Array<{ index: number; publicKey: string; name: string }>;
   activeAccountIndex: number;
-  shieldedWalletSnapshots: ShieldedWalletSnapshotSummary[];
   version: string;
 }
 
@@ -369,10 +324,6 @@ export interface WalletBackupPayload {
   networkPresets?: WalletNetworkPreset[];
   watchedAssets?: Array<{ contract: string; name?: string; symbol?: string; icon?: string; decimals?: number }>;
   assetNetworkStates?: WalletAssetNetworkStates;
-  shieldedStateSnapshots?: Array<{
-    label: string;
-    stateSnapshot: string;
-  }>;
 }
 
 export interface EncryptedWalletBackup {

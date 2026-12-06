@@ -54,19 +54,6 @@ function walletHandlers({ controller, getPopupRuntimeState }: RuntimeHandlerCont
   } satisfies Partial<RuntimeHandlerTable>;
 }
 
-function shieldedSnapshotHandlers({ controller }: RuntimeHandlerContext) {
-  return {
-    wallet_save_shielded_snapshot: (message) =>
-      controller.saveShieldedWalletSnapshot(message.stateSnapshot, message.label),
-    wallet_export_shielded_snapshot: (message) =>
-      controller.exportShieldedWalletSnapshot(message.snapshotId, message.password),
-    wallet_remove_shielded_snapshot: (message) =>
-      controller.removeShieldedWalletSnapshot(message.snapshotId),
-    wallet_get_shielded_snapshot_history: (message) =>
-      controller.getShieldedWalletSnapshotHistory(message.snapshotId, message.limit)
-  } satisfies Partial<RuntimeHandlerTable>;
-}
-
 function assetHandlers({ controller }: RuntimeHandlerContext) {
   return {
     wallet_get_asset_balances: () => controller.getAssetBalanceSnapshot(),
@@ -196,7 +183,6 @@ export function createRuntimeHandlers(
 ): RuntimeHandlerTable {
   const [
     wallet,
-    shieldedSnapshots,
     assets,
     transactions,
     network,
@@ -205,7 +191,6 @@ export function createRuntimeHandlers(
     provider
   ] = disjointHandlerGroups(
     walletHandlers(context),
-    shieldedSnapshotHandlers(context),
     assetHandlers(context),
     transactionHandlers(context),
     networkHandlers(context),
@@ -215,7 +200,6 @@ export function createRuntimeHandlers(
   );
   return {
     ...wallet,
-    ...shieldedSnapshots,
     ...assets,
     ...transactions,
     ...network,

@@ -477,6 +477,9 @@ function assertWalletBackupPayload(value: unknown): WalletBackupPayload {
   if (!isRecord(value) || value.version !== 1 || typeof value.type !== "string") {
     throw new Error("invalid wallet backup");
   }
+  if ("shieldedStateSnapshots" in value) {
+    throw new Error("invalid wallet backup");
+  }
   if (value.type !== "mnemonic" && value.type !== "privateKey") {
     throw new Error("invalid wallet backup seed type");
   }

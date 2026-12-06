@@ -191,6 +191,17 @@ describe("wallet backup validation", () => {
     expect(await decryptWalletBackup(backup, "password")).toEqual(plaintext);
   });
 
+  it("rejects a backup containing retired shielded snapshots", async () => {
+    const payload = {
+      version: 1 as const,
+      type: "privateKey" as const,
+      privateKey: "11".repeat(32),
+      shieldedStateSnapshots: [{ label: "Archive", stateSnapshot: "{}" }],
+    };
+    const backup = await encryptWalletBackupPayload(payload, "password");
+    await expect(decryptWalletBackup(backup, "password")).rejects.toThrow("invalid wallet backup");
+  });
+
   it.each(["salt", "iv", "ciphertext"] as const)("rejects malformed %s before password derivation", async field => {
     const backup = await encryptWalletBackupPayload({ version: 1, type: "privateKey", privateKey: "11".repeat(32) }, "password");
     if (field === "ciphertext") backup.ciphertext = "AA==";

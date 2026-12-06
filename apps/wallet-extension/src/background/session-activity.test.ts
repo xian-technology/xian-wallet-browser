@@ -24,7 +24,6 @@ describe("wallet session activity", () => {
     "wallet_get_chi_rate",
     "wallet_get_contract_methods",
     "wallet_get_dex_snapshot",
-    "wallet_get_shielded_snapshot_history",
     "wallet_get_auto_lock",
     "contacts_get",
     "approval_get"

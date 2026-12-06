@@ -9,9 +9,6 @@ import {
   prepareTransaction,
   type PreparedTransaction,
   Ed25519Signer,
-  archivedShieldedSyncHint,
-  sameArchivedShieldedOwner,
-  type XianShieldedWalletHistoryResult,
   XianClient
 } from "@xian-tech/client";
 import {
@@ -73,10 +70,7 @@ import type {
   PopupState,
   ProviderRequestStartResult,
   ProviderRequestStatusResult,
-  ShieldedWalletHistoryStatus,
-  ShieldedWalletSnapshotSummary,
   StoredProviderRequest,
-  StoredShieldedWalletSnapshot,
   StoredUnlockedSession,
   StoredWalletState,
   WalletAccount,
@@ -173,14 +167,6 @@ export interface WalletNetworkClient {
     logoUrl: string | null;
     logoSvg: string | null;
   }>;
-  getShieldedWalletHistory?(
-    tagValue: string,
-    options?: {
-      kind?: string;
-      limit?: number;
-      afterNoteIndex?: number;
-    }
-  ): Promise<XianShieldedWalletHistoryResult>;
   estimateChi(request: {
     sender: string;
     contract: string;
@@ -971,85 +957,6 @@ function removeAssetNetworkStateFromWallet(
   return changed ? { ...state, assetNetworkStates } : state;
 }
 
-interface ParsedShieldedWalletSnapshot {
-  normalizedSnapshot: string;
-  assetId: string;
-  syncHint: string | null;
-  noteCount: number;
-  commitmentCount: number;
-  lastScannedIndex: number;
-}
-
-function parseShieldedWalletSnapshot(
-  stateSnapshot: string
-): ParsedShieldedWalletSnapshot {
-  let decoded: unknown;
-  try {
-    decoded = JSON.parse(stateSnapshot);
-  } catch {
-    throw new Error("shielded wallet snapshot must be valid JSON");
-  }
-
-  if (typeof decoded !== "object" || decoded == null || Array.isArray(decoded)) {
-    throw new Error("shielded wallet snapshot must be a JSON object");
-  }
-
-  const record = decoded as Record<string, unknown>;
-  const assetId =
-    typeof record.asset_id === "string" ? trimOptionalString(record.asset_id) : undefined;
-  if (!assetId) {
-    throw new Error("shielded wallet snapshot must contain asset_id");
-  }
-  if (typeof record.owner_secret !== "string" || record.owner_secret.length === 0) {
-    throw new Error("shielded wallet snapshot must contain owner_secret");
-  }
-  const syncHint = archivedShieldedSyncHint(record);
-
-  const notes = record.notes ?? [];
-  if (!Array.isArray(notes)) {
-    throw new Error("shielded wallet snapshot notes must be an array");
-  }
-
-  const commitments = record.commitments ?? [];
-  if (!Array.isArray(commitments) || commitments.some((value) => typeof value !== "string")) {
-    throw new Error(
-      "shielded wallet snapshot commitments must be an array of strings"
-    );
-  }
-
-  const lastScannedValue = record.last_scanned_index;
-  const lastScannedIndex =
-    typeof lastScannedValue === "number" &&
-    Number.isInteger(lastScannedValue) &&
-    lastScannedValue >= 0
-      ? lastScannedValue
-      : commitments.length;
-
-  return {
-    normalizedSnapshot: JSON.stringify(record),
-    assetId,
-    syncHint,
-    noteCount: notes.length,
-    commitmentCount: commitments.length,
-    lastScannedIndex,
-  };
-}
-
-function shieldedWalletSnapshotSummary(
-  record: StoredShieldedWalletSnapshot
-): ShieldedWalletSnapshotSummary {
-  return {
-    id: record.id,
-    label: record.label,
-    assetId: record.assetId,
-    syncHint: record.syncHint,
-    noteCount: record.noteCount,
-    commitmentCount: record.commitmentCount,
-    lastScannedIndex: record.lastScannedIndex,
-    updatedAt: record.updatedAt,
-  };
-}
-
 function hydrateError(error: WalletSerializedError): Error {
   const hydrated = new Error(error.message) as Error & {
     code?: number;
@@ -1703,75 +1610,6 @@ export class WalletController {
       throw new ProviderUnauthorizedError("wallet is locked");
     }
     return this.unlockedSessionKey;
-  }
-
-  private storedShieldedWalletSnapshots(
-    state: StoredWalletState
-  ): StoredShieldedWalletSnapshot[] {
-    return [...(state.shieldedWalletSnapshots ?? [])].sort((left, right) =>
-      right.updatedAt.localeCompare(left.updatedAt)
-    );
-  }
-
-  private shieldedWalletSnapshotSummaries(
-    state: StoredWalletState
-  ): ShieldedWalletSnapshotSummary[] {
-    return this.storedShieldedWalletSnapshots(state).map(
-      shieldedWalletSnapshotSummary
-    );
-  }
-
-  private async exportShieldedWalletSnapshots(
-    state: StoredWalletState,
-    sessionKey: string
-  ): Promise<NonNullable<WalletBackupPayload["shieldedStateSnapshots"]>> {
-    const exported: NonNullable<WalletBackupPayload["shieldedStateSnapshots"]> = [];
-    for (const record of this.storedShieldedWalletSnapshots(state)) {
-      exported.push({
-        label: record.label,
-        stateSnapshot: await decryptSecretTextWithSessionKey(
-          record.encryptedStateSnapshot,
-          sessionKey
-        ),
-      });
-    }
-    return exported;
-  }
-
-  private async importShieldedWalletSnapshots(
-    snapshots: WalletBackupPayload["shieldedStateSnapshots"] | undefined,
-    sessionKey: string,
-    nowIso: string
-  ): Promise<StoredShieldedWalletSnapshot[]> {
-    const imported: StoredShieldedWalletSnapshot[] = [];
-    for (const item of snapshots ?? []) {
-      if (
-        typeof item !== "object" ||
-        item == null ||
-        typeof item.label !== "string" ||
-        typeof item.stateSnapshot !== "string"
-      ) {
-        throw new Error(
-          "backup shieldedStateSnapshots must contain label and stateSnapshot"
-        );
-      }
-      const parsed = parseShieldedWalletSnapshot(item.stateSnapshot);
-      imported.push({
-        id: this.createId(),
-        label: trimOptionalString(item.label) ?? parsed.assetId,
-        assetId: parsed.assetId,
-        syncHint: parsed.syncHint,
-        encryptedStateSnapshot: await encryptSecretTextWithSessionKey(
-          parsed.normalizedSnapshot,
-          sessionKey
-        ),
-        noteCount: parsed.noteCount,
-        commitmentCount: parsed.commitmentCount,
-        lastScannedIndex: parsed.lastScannedIndex,
-        updatedAt: nowIso,
-      });
-    }
-    return imported;
   }
 
   private activeNetworkPreset(state: StoredWalletState): WalletNetworkPreset {
@@ -3190,9 +3028,6 @@ export class WalletController {
       mnemonicWordCount: state?.mnemonicWordCount,
       accounts: state ? this.getAccountsList(state) : [],
       activeAccountIndex: state?.activeAccountIndex ?? 0,
-      shieldedWalletSnapshots: state
-        ? this.shieldedWalletSnapshotSummaries(state)
-        : [],
       version: this.options.version
     };
   }
@@ -3914,13 +3749,6 @@ export class WalletController {
       );
     }
 
-    const shieldedStateSnapshots = await this.exportShieldedWalletSnapshots(
-      state,
-      sessionKey
-    );
-    if (shieldedStateSnapshots.length > 0) {
-      backup.shieldedStateSnapshots = shieldedStateSnapshots;
-    }
 
     return encryptWalletBackupPayload(backup, password);
   }
@@ -4016,11 +3844,6 @@ export class WalletController {
     const watchedAssets = decryptedBackup.watchedAssets?.length
       ? decryptedBackup.watchedAssets
       : [{ contract: "currency", name: "Xian", symbol: "XIAN" }];
-    const shieldedWalletSnapshots = await this.importShieldedWalletSnapshots(
-      decryptedBackup.shieldedStateSnapshots,
-      sessionKey,
-      nowIso
-    );
 
     await this.persistWalletState({
       publicKey: activeAccount.publicKey,
@@ -4040,7 +3863,6 @@ export class WalletController {
       watchedAssets,
       assetNetworkStates: decryptedBackup.assetNetworkStates,
       privateProfiles: parsePrivateProfiles(decryptedBackup.privateProfiles),
-      shieldedWalletSnapshots,
       trustedDappPolicies: [],
       connectedDappMetadata: {},
       connectedOrigins: [],
@@ -4048,137 +3870,6 @@ export class WalletController {
     }, true);
 
     return this.getPopupState();
-  }
-
-  async saveShieldedWalletSnapshot(
-    stateSnapshot: string,
-    label?: string
-  ): Promise<PopupState> {
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    const sessionKey = await this.requireUnlockedSessionKey();
-    const parsed = parseShieldedWalletSnapshot(stateSnapshot);
-    const resolvedLabel = trimOptionalString(label) ?? parsed.assetId;
-    let existing: StoredShieldedWalletSnapshot | undefined;
-    for (const record of this.storedShieldedWalletSnapshots(state)) {
-      if (record.assetId !== parsed.assetId || record.label !== resolvedLabel) continue;
-      const previous = await decryptSecretTextWithSessionKey(record.encryptedStateSnapshot, sessionKey);
-      if (sameArchivedShieldedOwner(previous, parsed.normalizedSnapshot)) {
-        existing = record;
-        break;
-      }
-    }
-    const updatedAt = new Date().toISOString();
-    const nextRecord: StoredShieldedWalletSnapshot = {
-      id: existing?.id ?? this.createId(),
-      label: resolvedLabel,
-      assetId: parsed.assetId,
-      syncHint: parsed.syncHint,
-      encryptedStateSnapshot: await encryptSecretTextWithSessionKey(
-        parsed.normalizedSnapshot,
-        sessionKey
-      ),
-      noteCount: parsed.noteCount,
-      commitmentCount: parsed.commitmentCount,
-      lastScannedIndex: parsed.lastScannedIndex,
-      updatedAt,
-    };
-
-    state.shieldedWalletSnapshots = [
-      nextRecord,
-      ...this.storedShieldedWalletSnapshots(state).filter(
-        (record) => record.id !== nextRecord.id
-      ),
-    ];
-    await this.persistWalletState(state);
-    return this.getPopupState();
-  }
-
-  async exportShieldedWalletSnapshot(
-    snapshotId: string,
-    password: string
-  ): Promise<{ label: string; stateSnapshot: string }> {
-    void password;
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    const record = this.storedShieldedWalletSnapshots(state).find(
-      (item) => item.id === snapshotId
-    );
-    if (!record) {
-      throw new Error("shielded wallet snapshot not found");
-    }
-    await this.restoreUnlockedSession();
-    const sessionKey = this.unlockedSessionKey;
-    if (!sessionKey) {
-      throw new ProviderUnauthorizedError("wallet is locked");
-    }
-    return {
-      label: record.label,
-      stateSnapshot: await decryptSecretTextWithSessionKey(
-        record.encryptedStateSnapshot,
-        sessionKey
-      ),
-    };
-  }
-
-  async removeShieldedWalletSnapshot(snapshotId: string): Promise<PopupState> {
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    const nextSnapshots = this.storedShieldedWalletSnapshots(state).filter(
-      (record) => record.id !== snapshotId
-    );
-    if (nextSnapshots.length === this.storedShieldedWalletSnapshots(state).length) {
-      throw new Error("shielded wallet snapshot not found");
-    }
-    state.shieldedWalletSnapshots = nextSnapshots;
-    await this.persistWalletState(state);
-    return this.getPopupState();
-  }
-
-  async getShieldedWalletSnapshotHistory(
-    snapshotId: string,
-    limit: number = 5
-  ): Promise<ShieldedWalletHistoryStatus> {
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    const record = this.storedShieldedWalletSnapshots(state).find(
-      (item) => item.id === snapshotId
-    );
-    if (!record) {
-      throw new Error("shielded wallet snapshot not found");
-    }
-
-    const client = this.currentClient(state);
-    if (record.syncHint === null || typeof client.getShieldedWalletHistory !== "function") {
-      return {
-        snapshotId: record.id,
-        label: record.label,
-        available: false,
-        hasNewerIndexedHistory: false,
-        checkedAfterNoteIndex: record.lastScannedIndex,
-        newItems: [],
-      };
-    }
-
-    const history = await client.getShieldedWalletHistory(record.syncHint, {
-      kind: "sync_hint",
-      limit: Math.max(1, Math.min(Math.trunc(limit), 10)),
-      afterNoteIndex: record.lastScannedIndex,
-    });
-
-    return {
-      snapshotId: record.id,
-      label: record.label,
-      available: history.available,
-      hasNewerIndexedHistory: history.items.length > 0,
-      checkedAfterNoteIndex: record.lastScannedIndex,
-      newItems: history.items.map((item) => ({
-        txHash: item.txHash,
-        blockHeight: item.blockHeight,
-        function: item.function,
-        action: item.action,
-        noteIndex: item.noteIndex,
-        commitment: item.commitment,
-        hasPayload: item.outputPayload != null && item.outputPayload !== "",
-        createdAt: item.createdAt,
-      })),
-    };
   }
 
   async addAccount(): Promise<PopupState> {

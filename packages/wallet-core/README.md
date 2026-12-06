@@ -35,7 +35,7 @@ flowchart LR
 
 ## Wallet encryption and session persistence
 
-Vaults and version-2 encrypted backups use AES-256-GCM and PBKDF2-SHA256 at
+Vaults and portable encrypted backups use AES-256-GCM and PBKDF2-SHA256 at
 600,000 iterations. Readers require explicit iteration metadata and accept
 600,000 through 2,000,000 iterations. Ordinary writes reject changed
 encryption contexts and removed records. Atomic `replaceState(expected, next)`
