@@ -283,6 +283,15 @@ function parseIntentNumber(
   throw new TypeError(`${fieldName} must be a non-negative integer`);
 }
 
+function requirePrivateCallBudget(intent: Pick<XianTransactionIntent, "contract" | "function" | "kwargs"> & {
+  chi?: unknown;
+  chiSupplied?: unknown;
+}): void {
+  if (intent.chi == null && intent.chiSupplied == null && isPrivatePaymentCall(intent)) {
+    throw Error("Supply an explicit fee budget for this private XIAN transaction.");
+  }
+}
+
 interface SendCallTarget {
   firstParam: Record<string, unknown>;
   intent: Record<string, unknown> & { contract: string; function: string };
@@ -2351,6 +2360,7 @@ export class WalletController {
       );
     }
 
+    requirePrivateCallBudget(intent);
     return client.buildTx({
       sender: signer.address,
       contract: intent.contract,
@@ -2403,9 +2413,7 @@ export class WalletController {
         "wallet is connected to a different chain"
       );
     }
-    if (isPrivatePaymentCall(intent) && intent.chi == null && intent.chiSupplied == null) {
-      throw Error("Supply an explicit fee budget for this private XIAN transaction.");
-    }
+    requirePrivateCallBudget(intent);
     const request = {
       sender: signer.address,
       contract: intent.contract,
@@ -2733,9 +2741,7 @@ export class WalletController {
       return request;
     }
     const kwargs = isRecord(target.intent.kwargs) ? target.intent.kwargs : {};
-    if (isPrivatePaymentCall({ ...target.intent, kwargs })) {
-      throw Error("Supply an explicit fee budget for this private XIAN transaction.");
-    }
+    requirePrivateCallBudget({ ...target.intent, kwargs });
     const estimate = await this.estimateSendCall(account, target.intent, kwargs);
     if (estimate === null) {
       return request;

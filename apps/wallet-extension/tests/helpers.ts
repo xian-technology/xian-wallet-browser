@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { chromium, expect, type BrowserContext, type Page } from "@playwright/test";
+import { decodeSubmittedTransaction, type XianSignedTransaction } from "@xian-tech/client";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionDir = path.resolve(__dirname, "../dist");
@@ -281,6 +282,7 @@ export async function startMockRpcServer(options?: {
   const broadcastDeliverCode = options?.broadcastDeliverCode ?? 0;
   const broadcastLog = options?.broadcastLog ?? "";
   const requests: string[] = [];
+  const broadcastTransactions: XianSignedTransaction[] = [];
 
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -290,11 +292,32 @@ export async function startMockRpcServer(options?: {
       let body = "";
       request.on("data", chunk => { body += chunk; });
       request.on("end", () => {
-        const rpc = JSON.parse(body);
-        if (rpc.method === "broadcast_tx_sync") {
-          requests.push("JSON-RPC broadcast_tx_sync");
-          json(response, 200, { jsonrpc: "2.0", id: rpc.id, result: { code: 0, hash: txHash } });
-        } else json(response, 400, { error: "unsupported method" });
+        const rpc = JSON.parse(body) as { id: number; method: string; params: { tx: string } };
+        const reply = (result: object) => {
+          const transaction = decodeSubmittedTransaction(Buffer.from(rpc.params.tx, "base64"), "xian_vm_v2") as XianSignedTransaction;
+          broadcastTransactions.push(transaction);
+          requests.push(`JSON-RPC ${rpc.method}`);
+          json(response, 200, { jsonrpc: "2.0", id: rpc.id, result });
+        };
+        const checkTx = { code: broadcastCheckCode, log: broadcastCheckCode === 0 ? "" : broadcastLog };
+        switch (rpc.method) {
+          case "broadcast_tx_sync":
+            reply({ hash: txHash, ...checkTx });
+            break;
+          case "broadcast_tx_async":
+            reply({ hash: txHash });
+            break;
+          case "broadcast_tx_commit":
+            reply({
+              hash: txHash,
+              height: "1",
+              check_tx: checkTx,
+              tx_result: { code: broadcastDeliverCode, log: broadcastDeliverCode === 0 ? "" : broadcastLog }
+            });
+            break;
+          default:
+            json(response, 400, { error: "unsupported method" });
+        }
       });
       return;
     }
@@ -416,37 +439,6 @@ export async function startMockRpcServer(options?: {
         });
         return;
       }
-      case "/broadcast_tx_sync":
-        json(response, 200, {
-          result: {
-            code: 0,
-            hash: txHash
-          }
-        });
-        return;
-      case "/broadcast_tx_async":
-        json(response, 200, {
-          result: {
-            hash: txHash
-          }
-        });
-        return;
-      case "/broadcast_tx_commit":
-        json(response, 200, {
-          result: {
-            hash: txHash,
-            height: "1",
-            check_tx: {
-              code: broadcastCheckCode,
-              log: broadcastCheckCode === 0 ? "" : broadcastLog
-            },
-            deliver_tx: {
-              code: broadcastDeliverCode,
-              log: broadcastDeliverCode === 0 ? "" : broadcastLog
-            }
-          }
-        });
-        return;
       case "/tx":
         json(response, 200, {
           result: {
@@ -479,6 +471,7 @@ export async function startMockRpcServer(options?: {
     nextNonce,
     txHash,
     requests,
+    broadcastTransactions,
     url: `http://127.0.0.1:${address.port}`,
     async close(): Promise<void> {
       await new Promise<void>((resolve, reject) => {

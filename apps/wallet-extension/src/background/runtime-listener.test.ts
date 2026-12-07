@@ -852,8 +852,7 @@ describe("provider transaction activity", () => {
     });
   });
 
-  // A paid transaction can execute and fail: its receipt (waitForTx) or a
-  // commit-mode broadcast that was admitted but not finalized says so.
+  // A finalized transaction can fail in any submission mode.
   it.each([
     [
       "a receipt that reports failure",
@@ -866,15 +865,13 @@ describe("provider transaction activity", () => {
       "AssertionError('Not enough coins to send.')"
     ],
     [
-      "a commit broadcast admitted but not finalized",
-      { txHash: "HF", mode: "commit", accepted: true, finalized: false, message: "Out of chi." },
+      "a finalized commit with failed execution",
+      {
+        txHash: "HF", mode: "commit", accepted: true, finalized: true,
+        receipt: { success: false, message: "Out of chi." }
+      },
       "Out of chi."
     ],
-    [
-      "a commit broadcast without receipt or message",
-      { txHash: "HF", mode: "commit", accepted: true, finalized: false },
-      undefined
-    ]
   ])("stores a transaction with %s as failed", async (_case, submission, message) => {
     const { broadcast, stored } = await publishFulfilled(submission);
 
@@ -885,7 +882,8 @@ describe("provider transaction activity", () => {
 
   it.each([
     ["a successful receipt", { txHash: "HS", accepted: true, finalized: true, receipt: { success: true } }],
-    ["a finalized commit broadcast", { txHash: "HS", mode: "commit", accepted: true, finalized: true }],
+    ["a finalized commit broadcast", { txHash: "HS", mode: "commit", accepted: true, finalized: true, receipt: { success: true } }],
+    ["a commit broadcast still pending", { txHash: "HS", mode: "commit", accepted: true, finalized: false }],
     ["a checktx broadcast still pending", { txHash: "HS", mode: "checktx", accepted: true, finalized: false }]
   ])("does not mark a transaction with %s as failed", async (_case, submission) => {
     const { broadcast, stored } = await publishFulfilled(submission);

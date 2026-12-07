@@ -348,7 +348,7 @@ test("approves connect and send-call requests through the injected provider brid
         "GET /status",
         expect.stringContaining("POST /abci_query?path=%22%2Fsimulate_tx%2F"),
         expect.stringContaining("POST /abci_query?path=%22%2Fget_next_nonce%2F"),
-        expect.stringContaining("POST /broadcast_tx_sync?tx=%22")
+        "JSON-RPC broadcast_tx_sync"
       ])
     );
 
@@ -637,30 +637,21 @@ test("sends to the canonical recipient and shows linked notifications after dire
     ).toHaveAttribute("href", expectedTxHref);
     expect(rpc.requests).toEqual(
       expect.arrayContaining([
-        expect.stringContaining("POST /broadcast_tx_sync?tx=%22"),
+        "JSON-RPC broadcast_tx_sync",
         expect.stringContaining("/tx?hash=")
       ])
     );
     // The simulated 500 chi plus the 2-chi margin.
-    expect(broadcastChiSupplied(rpc.requests)).toBe(502);
-    expect(broadcastPayload(rpc.requests).kwargs).toMatchObject({ to: "b".repeat(64) });
+    expect(rpc.broadcastTransactions).toHaveLength(1);
+    expect(rpc.broadcastTransactions[0]?.payload).toMatchObject({
+      chi_supplied: 502,
+      kwargs: { to: "b".repeat(64) }
+    });
   } finally {
     await cleanupExtension(context, userDataDir);
     await rpc.close();
   }
 });
-
-/** chi_supplied of the transaction a mock RPC received through broadcast_tx_sync. */
-function broadcastChiSupplied(requests: string[]): unknown {
-  return broadcastPayload(requests).chi_supplied;
-}
-
-function broadcastPayload(requests: string[]): { chi_supplied: unknown; kwargs: unknown } {
-  const request = requests.find((entry) => entry.startsWith("POST /broadcast_tx_sync?tx="));
-  const tx = new URL(`http://rpc${request!.slice("POST ".length)}`).searchParams.get("tx")!;
-  const json = Buffer.from(tx.replaceAll('"', ""), "hex").toString("utf8");
-  return (JSON.parse(json) as { payload: { chi_supplied: unknown; kwargs: unknown } }).payload;
-}
 
 test("reports a direct send that ran out of chi as a state change, not a success", async () => {
   const rpc = await startMockRpcServer({

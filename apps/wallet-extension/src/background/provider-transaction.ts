@@ -116,18 +116,6 @@ function mergeDetails(
   };
 }
 
-/**
- * Whether the submitted transaction executed and failed (and paid its fee):
- * its receipt reports a failure, or a commit-mode broadcast was admitted but
- * not finalized.
- */
-function executionFailed(submission: JsonRecord): boolean {
-  return (
-    recordPath(submission, "receipt")?.success === false ||
-    (submission.mode === "commit" && submission.accepted === true && submission.finalized !== true)
-  );
-}
-
 /** The submission's message; a failed receipt's message when it has none. */
 function failureMessageOf(submission: JsonRecord, failed: boolean): unknown {
   return failed && submission.message === undefined
@@ -147,7 +135,7 @@ export function buildTransactionSubmittedMessage(
   }
 
   const submission = isRecord(result.result) ? result.result : {};
-  const failed = executionFailed(submission);
+  const failed = recordPath(submission, "receipt")?.success === false;
   return {
     type: "wallet_transaction_submitted",
     origin: runtimeMessage.origin,

@@ -4008,6 +4008,24 @@ describe("private payment fee policy", () => {
     expect(client.broadcastTx).not.toHaveBeenCalled();
     expect(client.estimateChi).not.toHaveBeenCalled();
   });
+
+  it("requires a fee budget when a dapp prepares a native pool allowance", async () => {
+    const { client, controller } = await setup();
+    const connect = await controller.startProviderRequest("connect", ORIGIN, {method: "xian_requestAccounts"});
+    if (connect.status !== "pending") throw Error("Missing connection review");
+    await controller.resolveApproval(connect.approvalId, true);
+    const allowance = {contract: "currency", function: "approve", kwargs: {to: "con_native_shielded_pool", amount: 0}};
+
+    await expect(controller.startProviderRequest("missing-budget", ORIGIN, {
+      method: "xian_prepareTransaction", params: [{intent: allowance}]
+    })).resolves.toMatchObject({status: "rejected", error: {message: expect.stringMatching(/explicit fee budget/)}});
+    expect(client.buildTx).not.toHaveBeenCalled();
+
+    await expect(controller.startProviderRequest("with-budget", ORIGIN, {
+      method: "xian_prepareTransaction", params: [{intent: {...allowance, chiSupplied: 2000}}]
+    })).resolves.toMatchObject({status: "fulfilled", result: {payload: {...allowance, chi_supplied: 2000}}});
+  });
+
   it("checks a dapp's prebuilt transaction and keeps unbudgeted records away from RPC estimates", async () => {
     const { client, controller, sender } = await setup();
     const connect = await controller.startProviderRequest("connect", ORIGIN, {method: "xian_requestAccounts"});
