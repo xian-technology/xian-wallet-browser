@@ -25,6 +25,7 @@ export const DEFAULT_WALLET_CAPABILITIES: XianWalletCapabilities = {
   signTransaction: true,
   sendTransaction: true,
   sendCall: true,
+  expectedSender: true,
   switchChain: true,
   watchAsset: true
 };

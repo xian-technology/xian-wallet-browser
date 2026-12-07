@@ -2943,7 +2943,7 @@ def private_helper():
 });
 
 
-async function pendingSendApproval() {
+async function pendingSendApproval(pinSender?: (account: string) => unknown) {
   const store = createStore();
   const client = createClient();
   client.sendTx = vi.fn(async () => ({
@@ -2957,15 +2957,63 @@ async function pendingSendApproval() {
     createId: vi.fn().mockReturnValueOnce("connect").mockReturnValueOnce("send")
   };
   const controller = new WalletController(options);
-  await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+  const { popupState } = await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
   await controller.startProviderRequest("connect-request", ORIGIN, { method: "xian_requestAccounts" });
   await controller.resolveApproval("connect", true);
-  await controller.startProviderRequest("send-request", ORIGIN, {
+  const start = await controller.startProviderRequest("send-request", ORIGIN, {
     method: "xian_sendCall",
-    params: [{ intent: { contract: "currency", function: "transfer", kwargs: { to: "alice", amount: "1" }, chi: 500 } }]
+    params: [{ intent: {
+      contract: "currency", function: "transfer", kwargs: { to: "alice", amount: "1" }, chi: 500,
+      ...(pinSender ? { expectedSender: pinSender(popupState.publicKey!) } : {})
+    } }]
   });
-  return { store, client, controller, options };
+  return { store, client, controller, options, start, account: popupState.publicKey };
 }
+
+describe("sender-bound calls", () => {
+  it.each([
+    ["b".repeat(64), "expected sender"],
+    [null, "expectedSender"]
+  ])("rejects %s before an approval can be opened", async (expectedSender, message) => {
+    const { start, store, client } = await pendingSendApproval(() => expectedSender);
+    expect(start).toMatchObject({ status: "rejected", error: { message: expect.stringContaining(message) } });
+    expect(store.currentApprovals()).toEqual({});
+    expect(client.estimateChi).not.toHaveBeenCalled();
+    expect(client.sendTx).not.toHaveBeenCalled();
+  });
+
+  it("submits with the sender shown on approval", async () => {
+    const { start, client, controller, account } = await pendingSendApproval((active) => active);
+    expect(start).toMatchObject({ status: "pending", approvalId: "send" });
+    await controller.resolveApproval("send", true);
+    expect(client.sendTx).toHaveBeenCalledWith(expect.objectContaining({ sender: account }));
+    expect(await controller.getProviderRequestStatus("send-request")).toMatchObject({ status: "fulfilled" });
+  });
+
+  it("invalidates an open sender-bound approval when the account changes", async () => {
+    const client = createClient();
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store: createStore(), createClient: () => client
+    });
+    const { popupState } = await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+    const connect = await controller.startProviderRequest("connect", ORIGIN, { method: "xian_requestAccounts" });
+    if (connect.status !== "pending") throw new Error("expected a connection approval");
+    await controller.resolveApproval(connect.approvalId, true);
+    const send = await controller.startProviderRequest("send", ORIGIN, {
+      method: "xian_sendCall",
+      params: [{ intent: { contract: "currency", function: "transfer", kwargs: {}, expectedSender: popupState.publicKey } }]
+    });
+    if (send.status !== "pending") throw new Error("expected a send approval");
+
+    await controller.addAccount();
+    await controller.resolveApproval(send.approvalId, true);
+
+    expect(await controller.getProviderRequestStatus("send")).toMatchObject({ status: "rejected" });
+    expect(client.signTx).not.toHaveBeenCalled();
+    expect(client.broadcastTx).not.toHaveBeenCalled();
+  });
+});
 
 describe("approval execution recovery", () => {
   it.each(["approve", "reject", "dismiss"])("claims once when approve races with %s", async (action) => {

@@ -23,6 +23,7 @@ import {
   XianClient
 } from "@xian-tech/client";
 import {
+  assertExpectedSender,
   createXianDappPolicyForRequest,
   findMatchingXianDappPolicy,
   parseXianDappAction,
@@ -2351,6 +2352,7 @@ export class WalletController {
     intent: XianTransactionIntent
   ): Promise<XianUnsignedTransaction> {
     const signer = await this.requireSignerForState(state);
+    assertExpectedSender(intent.expectedSender, signer.address);
     const client = this.currentClient(state);
     const activeChainId = await this.signingChainId(state);
 
@@ -2406,6 +2408,7 @@ export class WalletController {
     }
   ): Promise<TransactionSubmission> {
     const signer = await this.requireSignerForState(state);
+    assertExpectedSender(intent.expectedSender, signer.address);
     const client = this.currentClient(state);
     const activeChainId = await this.signingChainId(state);
     if (intent.chainId && intent.chainId !== activeChainId) {
@@ -3036,6 +3039,7 @@ export class WalletController {
         const walletState = this.requireStoredWallet(state);
         this.requireConnectedOrigin(walletState, origin);
         await this.requireUnlockedSigner();
+        assertExpectedSender(sendCallTarget(request)?.intent.expectedSender, walletState.publicKey);
         const activeChainId = this.displayChainId(
           this.activeNetworkPreset(walletState),
           await this.safeGetChainId(walletState)

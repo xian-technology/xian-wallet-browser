@@ -294,6 +294,19 @@ test("approves connect and send-call requests through the injected provider brid
         : [];
     expect(account).toMatch(/^[a-f0-9]{64}$/);
 
+    await startInjectedProviderRequest(dappPage, "wrong-sender", {
+      method: "xian_sendCall",
+      params: [{ intent: {
+        contract: "currency", function: "transfer", kwargs: { to: "bob", amount: "5" },
+        expectedSender: "0".repeat(64)
+      } }]
+    });
+    expect(await waitForInjectedProviderResult(dappPage, "wrong-sender")).toMatchObject({
+      status: "rejected",
+      error: { code: 4100, message: expect.stringContaining("expected sender") }
+    });
+    expect(rpc.requests).not.toContain("JSON-RPC broadcast_tx_sync");
+
     await expect
       .poll(() => readProviderEventLog(dappPage))
       .toEqual([
@@ -308,6 +321,7 @@ test("approves connect and send-call requests through the injected provider brid
       params: [
         {
           intent: {
+            expectedSender: account,
             contract: "currency",
             function: "transfer",
             kwargs: {
@@ -357,6 +371,7 @@ test("approves connect and send-call requests through the injected provider brid
       params: [
         {
           intent: {
+            expectedSender: account,
             contract: "currency",
             function: "transfer",
             kwargs: {
