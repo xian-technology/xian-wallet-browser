@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { OUT_OF_CHI_MESSAGE } from "./activity";
-import { transactionAccepted, transactionFinalStatus } from "./transaction-status";
+import { transactionAccepted, transactionFinalStatus, type SendTransactionResult } from "./transaction-status";
 
-const sent = { submitted: true, accepted: true, finalized: true, txHash: "TX" };
+const sent = { submitted: true, admission: "accepted", finalized: true, txHash: "TX" } satisfies SendTransactionResult;
 
 describe("transaction final status", () => {
   it("reports a receipt whose execution failed as a failure", () => {
@@ -46,18 +46,20 @@ describe("transaction final status", () => {
       tone: "success"
     });
     expect(transactionAccepted({ ...sent, finalized: false })).toBe(true);
-    const rejected = { submitted: true, accepted: false, finalized: false, message: " CheckTx failed " };
+    const rejected = { submitted: true, admission: "rejected", finalized: false, message: " CheckTx failed " } satisfies SendTransactionResult;
     expect(transactionAccepted(rejected)).toBe(false);
     expect(transactionFinalStatus(rejected)).toMatchObject({
       message: "Transaction failed.",
       tone: "danger",
       detail: "CheckTx failed"
     });
-    expect(transactionFinalStatus({ submitted: false, accepted: null, finalized: false })).toMatchObject({
+    expect(transactionFinalStatus({ submitted: false, admission: "unknown", finalized: false })).toMatchObject({
       tone: "danger",
       detail: undefined
     });
-    expect(transactionFinalStatus({ submitted: true, accepted: null, finalized: false })).toBeNull();
+    expect(transactionFinalStatus({ submitted: true, admission: "unknown", finalized: false })).toMatchObject({
+      message: "Transaction pending.", tone: "info"
+    });
   });
 
   it("falls back to the default titles for empty labels", () => {
@@ -69,12 +71,32 @@ describe("transaction final status", () => {
     );
   });
 
-  it("keeps a known hash with unknown admission pending after an interrupted RPC response", () => {
+  it("keeps a submitted transaction with unknown admission pending", () => {
     const pending = {
-      txHash: "TX", admission: "unknown" as const, submitted: false, accepted: false, finalized: false
-    };
+      txHash: "TX", admission: "unknown", submitted: true, finalized: false
+    } satisfies SendTransactionResult;
 
     expect(transactionAccepted(pending)).toBe(false);
     expect(transactionFinalStatus(pending)).toMatchObject({ message: "Transaction pending.", tone: "info" });
+  });
+
+  it("reports a refusal before CheckTx even when the node echoes the hash", () => {
+    const refusal = {
+      txHash: "TX", admission: "unknown", submitted: false, finalized: false, message: "mempool is full"
+    } satisfies SendTransactionResult;
+
+    expect(transactionAccepted(refusal)).toBe(false);
+    expect(transactionFinalStatus(refusal)).toMatchObject({
+      message: "Transaction failed.", tone: "danger", detail: "mempool is full"
+    });
+  });
+
+  it("uses the committed outcome even when a retry was not admitted", () => {
+    const result = {
+      ...sent, submitted: false, admission: "rejected", receipt: { success: true }
+    } satisfies SendTransactionResult;
+
+    expect(transactionAccepted(result)).toBe(true);
+    expect(transactionFinalStatus(result)?.message).toBe("Transaction finalized.");
   });
 });

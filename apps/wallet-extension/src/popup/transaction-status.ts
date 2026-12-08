@@ -4,7 +4,7 @@ import { failureMessage } from "./activity";
 
 /** What a wallet send returns to the popup: the SDK submission, with a receipt once executed. */
 export type SendTransactionResult = Pick<TransactionSubmission,
-  "submitted" | "accepted" | "admission" | "finalized" | "txHash" | "message" | "receipt"
+  "submitted" | "admission" | "finalized" | "txHash" | "message" | "receipt"
 >;
 
 export interface TransactionFlashLabels {
@@ -44,28 +44,22 @@ function failedStatus(labels: TransactionFlashLabels, detail: string | null): Tr
 function submissionStatus(
   result: SendTransactionResult,
   labels: TransactionFlashLabels
-): TransactionFinalStatus | null {
+): TransactionFinalStatus {
   const status = transactionActivityStatus(result);
-  if (status === "finalized") {
-    return { message: labels.finalized || "Transaction finalized.", tone: "success", icon: "success" };
+  if (status === "finalized" || status === "accepted") {
+    return { message: labels[status] || `Transaction ${status}.`, tone: "success", icon: "success" };
   }
-  if (status === "accepted") {
-    return { message: labels.accepted || "Transaction accepted.", tone: "success", icon: "success" };
-  }
-  if (status === "pending" && result.txHash) {
-    return { message: "Transaction pending.", tone: "info", icon: "info" };
-  }
-  if (status === "rejected" || result.submitted === false) {
+  if (status === "rejected" || !result.submitted) {
     return failedStatus(labels, failureMessage(result.message)?.trim() ?? null);
   }
-  return null;
+  return { message: "Transaction pending.", tone: "info", icon: "info" };
 }
 
 /** The final flash for a send: an executed failure (e.g. out of chi) wins over finalized. */
 export function transactionFinalStatus(
   result: SendTransactionResult,
   labels: TransactionFlashLabels = {}
-): TransactionFinalStatus | null {
+): TransactionFinalStatus {
   const failed = failedReceipt(result);
   return failed ? failedStatus(labels, failureMessage(failed.message)) : submissionStatus(result, labels);
 }

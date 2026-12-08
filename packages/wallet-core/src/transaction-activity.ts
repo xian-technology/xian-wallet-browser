@@ -6,19 +6,18 @@ import type { WalletActivityCall, WalletTransactionActivity } from "./types.js";
 export type TransactionActivity = Omit<WalletTransactionActivity, "scope">;
 
 export function transactionActivityStatus(
-  result: Pick<ProviderSubmission, "accepted" | "admission" | "finalized" | "receipt">
+  result: Pick<ProviderSubmission, "admission" | "finalized">
 ): WalletTransactionActivity["status"] {
-  if (result.finalized || result.receipt) return "finalized";
-  const admission = result.admission ?? result.accepted;
-  if (admission === "accepted" || admission === true) return "accepted";
-  if (admission === "rejected" || admission === false) return "rejected";
-  return "pending";
+  if (result.finalized) return "finalized";
+  return result.admission === "unknown" ? "pending" : result.admission;
 }
 
 export function activityFromSubmission(
   call: WalletActivityCall,
   result: TransactionSubmission
 ): TransactionActivity | null {
+  // An RPC refusal can echo the hash without establishing a submission to track.
+  if (!result.submitted && !result.finalized) return null;
   const { txHash: receiptHash, success, message, execution } = result.receipt ?? {};
   const txHash = (result.txHash ?? receiptHash)?.trim();
   if (!txHash) return null;

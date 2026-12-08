@@ -1,5 +1,5 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { fixed, normalizeXianRecipient, XianClient, type WatchSubscription } from "@xian-tech/client";
+import { fixed, normalizeXianRecipient, XianClient, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
 import {
   assertRpcTransportAllowed,
   formatChiWithXianCost,
@@ -999,9 +999,6 @@ function scheduleTransactionStatusFlash(
   labels: TransactionFlashLabels = {}
 ): void {
   const status = transactionFinalStatus(result, labels);
-  if (!status) {
-    return;
-  }
   window.setTimeout(() => {
     if (generation !== transactionFlashGeneration) {
       return;
@@ -5144,14 +5141,34 @@ function bindUnlockedEvents(state: PopupRuntimeState): void {
           (action === "begin" && (operation === "rotate" || operation === "recover"));
         const file = needsCurrentCredential ? await readFile("#account-authority") :
           action === "verify" ? await readFile("#account-master") : undefined;
-        const response = await sendRuntimeMessage<{ ready?: boolean; sender?: string; status?: string; accepted?: boolean; message?: string } | string>({ type: "wallet_account_security", input: { action, operation, role, file, sender: value("#account-sender"), password: needsCurrentCredential ? value("#account-old-password") : value("#account-password") } });
+        const response = await sendRuntimeMessage<string | ({
+          ready?: boolean;
+          sender?: string;
+          status?: string;
+        } & Partial<Pick<TransactionSubmission, "submitted" | "admission" | "finalized" | "message">>)>({
+          type: "wallet_account_security",
+          input: {
+            action, operation, role, file, sender: value("#account-sender"),
+            password: needsCurrentCredential ? value("#account-old-password") : value("#account-password")
+          }
+        });
         if (action === "export" && typeof response === "string") {
           downloadJsonText(response, `xian-account-master-${new Date().toISOString().slice(0,10)}.json`);
           result.textContent = "Saved. Reopen this file and verify it below.";
         } else {
           if (typeof response !== "string" && response.sender) root.querySelector<HTMLInputElement>("#account-sender")!.value = response.sender;
           if (typeof response !== "string" && response.ready) submit.disabled = false;
-          result.textContent = action === "submit" || action === "retry" ? typeof response !== "string" && response.accepted === false ? `Submission rejected: ${response.message ?? "Check status or archive the failed attempt."}` : "Submission attempted. Check the committed account; keep your backups." : typeof response !== "string" && response.status ? `Account status: ${response.status}` : "Backup step complete.";
+          if (action === "submit" || action === "retry") {
+            const refused = typeof response !== "string" && !response.finalized
+              && (response.submitted === false || response.admission === "rejected");
+            result.textContent = refused
+              ? `Submission rejected: ${response.message ?? "Check status or archive the failed attempt."}`
+              : "Submission attempted. Check the committed account and keep your backups.";
+          } else {
+            result.textContent = typeof response !== "string" && response.status
+              ? `Account status: ${response.status}`
+              : "Backup step complete.";
+          }
           if (action === "restore" || action === "activate") { result.textContent += " Reopen the wallet to refresh the selected account."; }
         }
       } catch (error) { result.textContent = error instanceof Error ? error.message : String(error); }

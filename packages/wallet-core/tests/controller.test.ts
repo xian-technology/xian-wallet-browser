@@ -161,7 +161,7 @@ function createClient(): WalletNetworkClient {
     broadcastTx: vi.fn(
       async (tx): Promise<TransactionSubmission> => ({
         submitted: true,
-        accepted: true,
+        admission: "accepted",
         finalized: false,
         txHash: "ABC123",
         mode: "checktx",
@@ -174,6 +174,28 @@ function createClient(): WalletNetworkClient {
 }
 
 describe("@xian-tech/wallet-core controller", () => {
+  it("returns a pre-CheckTx refusal without recording a pending transaction for the echoed hash", async () => {
+    const store = createStore();
+    const client = createClient();
+    const recordTransactionActivity = vi.fn(async () => undefined);
+    const refusal = {
+      submitted: false, admission: "unknown", finalized: false, txHash: "HASH", mode: "checktx",
+      nonce: 7, chiSupplied: 500, response: {}, message: "mempool is full"
+    } as const;
+    vi.mocked(client.broadcastTx).mockResolvedValue(refusal);
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store, createClient: () => client, recordTransactionActivity
+    });
+    await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+
+    await expect(controller.sendDirectTransaction({
+      reviewedContext: signingContextForPopup(await controller.getPopupState()),
+      contract: "currency", function: "transfer", kwargs: { to: "bob", amount: 1 }, chi: 500
+    })).resolves.toEqual(refusal);
+    expect(recordTransactionActivity).not.toHaveBeenCalled();
+  });
+
   it.each(["popup", "provider"])("keeps the original account and network for a %s send that finishes after a switch", async (source) => {
     const store = createStore();
     const client = createClient();
@@ -548,7 +570,7 @@ describe("@xian-tech/wallet-core controller", () => {
     let nextNonce = 7;
     client.sendTx = vi.fn(async (request) => ({
       submitted: true,
-      accepted: true,
+      admission: "accepted",
       finalized: false,
       txHash: `TX-${nextNonce}`,
       mode: request.mode ?? "checktx",
@@ -640,7 +662,7 @@ describe("@xian-tech/wallet-core controller", () => {
       await broadcastGate;
       return {
         submitted: true,
-        accepted: true,
+        admission: "accepted",
         finalized: false,
         txHash: "TX-7",
         mode: "checktx" as const,
@@ -1950,7 +1972,7 @@ def private_helper():
         })),
         broadcastTx: vi.fn(async (tx) => ({
           submitted: true,
-          accepted: true,
+          admission: "accepted",
           finalized: false,
           txHash: "ABC123",
           mode: "checktx",
@@ -3001,7 +3023,7 @@ async function pendingSendApproval(pinSender?: (account: string) => unknown) {
   const store = createStore();
   const client = createClient();
   client.sendTx = vi.fn(async () => ({
-    submitted: true, accepted: true, finalized: false, txHash: "TX", mode: "checktx",
+    submitted: true, admission: "accepted", finalized: false, txHash: "TX", mode: "checktx",
     nonce: 7, chiSupplied: 500, response: {}
   }));
   const options = {
@@ -3930,7 +3952,7 @@ describe("hybrid wallet migration and recovery", { timeout: 60000 }, () => {
       const old = (await importAccountMaster(recovery, password)).record;
       expect(verifyAccountAuthorization(old.recovery, old.epoch, tx.payload, tx.metadata.auth!.signature, "authority")).toBe(true);
       record = tx.payload.kwargs.record;
-      return { submitted: true, accepted: true, finalized: false };
+      return { submitted: true, admission: "accepted", finalized: false };
     });
     await fresh.accountSecurity({ action: "submit" });
     await fresh.accountSecurity({ action: "activate", sender });
@@ -3952,7 +3974,7 @@ describe("hybrid wallet migration and recovery", { timeout: 60000 }, () => {
       expect(verifyAccountAuthorization(currentMaster.record.recovery, currentMaster.record.epoch,
         tx.payload, tx.metadata.auth!.signature, "authority")).toBe(true);
       record = tx.payload.kwargs.record;
-      return { submitted: true, accepted: true, finalized: false };
+      return { submitted: true, admission: "accepted", finalized: false };
     });
     await fresh.accountSecurity({ action: "submit" });
     await fresh.accountSecurity({ action: "status" });
@@ -4031,7 +4053,7 @@ it("creates a strict native account with a verified backup and activates its add
     expect(tx.payload.function).toBe("create");
     expect(store.current()!.encryptedAccountVault).toBeTruthy();
     record = tx.payload.kwargs.record;
-    return { submitted: true, accepted: true, finalized: false, mode: "checktx",
+    return { submitted: true, admission: "accepted", finalized: false, mode: "checktx",
       nonce: tx.payload.nonce, chiSupplied: tx.payload.chi_supplied, response: {} };
   });
   const controller = new WalletController({
@@ -4087,7 +4109,7 @@ describe("private payment fee policy", () => {
   it("reports a private allowance and its recovered receipt using the original hash", async () => {
     const { client, controller, recordTransactionActivity, sender } = await setup();
     client.broadcastTx = vi.fn(async tx => ({
-      txHash: prepareTransaction(tx).txHash, mode: "checktx", submitted: true, accepted: true,
+      txHash: prepareTransaction(tx).txHash, mode: "checktx", submitted: true, admission: "accepted",
       finalized: false, nonce: tx.payload.nonce, chiSupplied: tx.payload.chi_supplied, response: {}
     }));
     const prepared = await controller.privatePayments({ action: "prepare", password: "private-payment",

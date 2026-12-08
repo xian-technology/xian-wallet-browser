@@ -347,15 +347,17 @@ test("approves connect and send-call requests through the injected provider brid
     await sendApproval.getByRole("button", { name: "Approve call" }).click();
     await sendClose;
 
-    expect(await waitForInjectedProviderResult(dappPage, "send-call")).toEqual({
+    const submission = await waitForInjectedProviderResult(dappPage, "send-call");
+    expect(submission).toEqual({
       status: "fulfilled",
       result: expect.objectContaining({
-        accepted: true,
+        admission: "accepted",
         txHash: "ABC123",
         nonce: 12,
         chiSupplied: 500
       })
     });
+    expect(submission).not.toHaveProperty("result.accepted");
 
     expect(rpc.requests).toEqual(
       expect.arrayContaining([
@@ -404,7 +406,7 @@ test("approves connect and send-call requests through the injected provider brid
       {
         status: "fulfilled",
         result: expect.objectContaining({
-          accepted: true,
+          admission: "accepted",
           txHash: "ABC123",
           chiSupplied: 500
         })
@@ -412,7 +414,7 @@ test("approves connect and send-call requests through the injected provider brid
       {
         status: "fulfilled",
         result: expect.objectContaining({
-          accepted: true,
+          admission: "accepted",
           txHash: "ABC123",
           chiSupplied: 500
         })
@@ -454,7 +456,7 @@ test("approves connect and send-call requests through the injected provider brid
     expect(await waitForInjectedProviderResult(dappPage, "changed-send-call")).toEqual({
       status: "fulfilled",
       result: expect.objectContaining({
-        accepted: true,
+        admission: "accepted",
         txHash: "ABC123",
         nonce: 15,
         chiSupplied: 500
