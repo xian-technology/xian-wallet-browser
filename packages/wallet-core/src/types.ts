@@ -75,6 +75,24 @@ export interface StoredUnlockedSession {
   sessionKey?: string;
 }
 
+export type WalletActivityScope = Readonly<Pick<StoredWalletState, "activeNetworkId" | "rpcUrl" | "publicKey">>;
+
+export interface WalletActivityCall {
+  contract: string;
+  function: string;
+  kwargs: Record<string, unknown>;
+}
+
+export interface WalletTransactionActivity {
+  scope: WalletActivityScope;
+  txHash: string;
+  status: "pending" | "rejected" | "accepted" | "finalized";
+  success: boolean;
+  call?: WalletActivityCall;
+  message?: unknown;
+  execution?: unknown;
+}
+
 export type StoredProviderRequestStatus =
   | "pending"
   | "fulfilled"

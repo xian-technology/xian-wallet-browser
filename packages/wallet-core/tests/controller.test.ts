@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { verifyXianMessage } from "@xian-tech/client";
+import { prepareTransaction, verifyXianMessage } from "@xian-tech/client";
 
 import type {
   TransactionSubmission,
@@ -174,6 +174,60 @@ function createClient(): WalletNetworkClient {
 }
 
 describe("@xian-tech/wallet-core controller", () => {
+  it.each(["popup", "provider"])("keeps the original account and network for a %s send that finishes after a switch", async (source) => {
+    const store = createStore();
+    const client = createClient();
+    const recordTransactionActivity = vi.fn(async () => {
+      if (source === "provider") throw new Error("local storage is full");
+    });
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store, createClient: () => client, recordTransactionActivity
+    });
+    await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+    const secondary = await controller.addAccount();
+    await controller.switchAccount(0);
+    await controller.saveNetworkPreset({ id: "other", name: "Other", rpcUrl: "http://127.0.0.1:26659" });
+    const original = store.current()!;
+    const reviewedContext = signingContextForPopup(await controller.getPopupState());
+    const call = { contract: "currency", function: "transfer", kwargs: { to: "bob", amount: 1 }, chi: 500 };
+    let start!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => { start = resolve; });
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    const broadcast = client.broadcastTx;
+    client.broadcastTx = vi.fn(async (tx, options) => {
+      start();
+      await finished;
+      return broadcast(tx, options);
+    });
+    const sending = source === "popup" ? controller.sendDirectTransaction({ ...call, reviewedContext }) : (async () => {
+      const connect = await controller.startProviderRequest("connect", ORIGIN, { method: "xian_requestAccounts" });
+      if (connect.status !== "pending") throw Error("Missing connection review");
+      await controller.resolveApproval(connect.approvalId, true);
+      const request = await controller.startProviderRequest("send", ORIGIN, { method: "xian_sendCall", params: [{ intent: call }] });
+      if (request.status !== "pending") throw Error("Missing send review");
+      await controller.resolveApproval(request.approvalId, true);
+      return controller.getProviderRequestStatus("send");
+    })();
+
+    await started;
+    await controller.switchAccount(secondary.activeAccountIndex);
+    await controller.switchNetwork("other");
+    finish();
+    await expect(sending).resolves.toMatchObject(source === "popup"
+      ? { txHash: "ABC123" }
+      : { status: "fulfilled", result: { txHash: "ABC123" } });
+
+    expect(store.current()).toMatchObject({ activeNetworkId: "other", publicKey: secondary.publicKey });
+    expect(recordTransactionActivity).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      scope: { publicKey: original.publicKey, activeNetworkId: original.activeNetworkId, rpcUrl: original.rpcUrl },
+      txHash: "ABC123",
+      status: "accepted",
+      call: expect.objectContaining({ contract: call.contract, function: call.function, kwargs: call.kwargs })
+    }));
+  });
+
   it("does not substitute an account switched during direct-send context verification", async () => {
     const store = createStore();
     const client = createClient();
@@ -4016,17 +4070,59 @@ describe("private payment fee policy", () => {
     const history = vi.fn(async () => ({
       height: "2", history: {height: 2, block_hash: "c".repeat(64), notes: [], spent: []}
     }));
+    const recordTransactionActivity = vi.fn(async () => undefined);
     const controller = new WalletController({
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
-      version: "test", store, createClient: () => client, privateEngine: { feeCap, execute, history }
+      version: "test", store, createClient: () => client, privateEngine: { feeCap, execute, history },
+      recordTransactionActivity
     });
     const created = await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
     const state = store.current()!;
     const pin = { version: 1, trust: "validating-node", rpc_url: new URL(state.rpcUrl).href,
       chain_id: "xian-local", pool_id: "a".repeat(64), first_block_hash: "b".repeat(64) } as const;
     await store.saveState({ ...state, privateProfiles: [{ network: state.activeNetworkId, pin, backup: "{}" }] });
-    return { client, controller, execute, feeCap, pin, sender: state.publicKey, reviewedContext: signingContextForPopup(created.popupState) };
+    return { client, controller, execute, feeCap, pin, recordTransactionActivity, sender: state.publicKey, reviewedContext: signingContextForPopup(created.popupState) };
   }
+
+  it("reports a private allowance and its recovered receipt using the original hash", async () => {
+    const { client, controller, recordTransactionActivity, sender } = await setup();
+    client.broadcastTx = vi.fn(async tx => ({
+      txHash: prepareTransaction(tx).txHash, mode: "checktx", submitted: true, accepted: true,
+      finalized: false, nonce: tx.payload.nonce, chiSupplied: tx.payload.chi_supplied, response: {}
+    }));
+    const prepared = await controller.privatePayments({ action: "prepare", password: "private-payment",
+      intent: { op: "allowance", amount: "100000000", recipient: "", chi: 2000 }
+    });
+    if (!("review" in prepared) || !prepared.review) throw Error("Missing allowance review");
+    const approved = await controller.privatePayments({ action: "approve", id: prepared.review.id });
+    if (!("receipt" in approved) || !approved.receipt) throw Error("Missing signed receipt");
+    const txHash = approved.receipt.hash;
+    expect(recordTransactionActivity.mock.calls).toEqual([
+      [expect.objectContaining({ txHash, status: "pending", call: { contract: "currency", function: "approve",
+        kwargs: { to: "con_native_shielded_pool", amount: { __fixed__: "1" } } } })],
+      [expect.objectContaining({ txHash, status: "accepted" })]
+    ]);
+
+    client.getTx = vi.fn(async (hash) => ({ success: true, txHash: hash, response: {} }));
+    await expect(controller.privatePayments({ action: "resume" })).resolves.toMatchObject({
+      receipt: { hash: txHash, finalized: true }
+    });
+    expect(recordTransactionActivity).toHaveBeenLastCalledWith(expect.objectContaining({
+      scope: expect.objectContaining({ publicKey: sender }), txHash, status: "finalized", success: true
+    }));
+    expect(client.broadcastTx).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps native pool records out of the fallback journal for a generic wallet send", async () => {
+    const { controller, recordTransactionActivity, reviewedContext } = await setup();
+    const call = { contract: "con_native_shielded_pool", function: "pay", kwargs: { record: "local-body" } };
+
+    await controller.sendDirectTransaction({ ...call, chi: 2000, reviewedContext });
+
+    expect(recordTransactionActivity).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      call: { contract: call.contract, function: call.function, kwargs: {} }
+    }));
+  });
 
   it("rejects a manual fee before generating a deposit proof and rechecks an allowance before signing", async () => {
     const { client, controller, execute, feeCap, pin } = await setup();

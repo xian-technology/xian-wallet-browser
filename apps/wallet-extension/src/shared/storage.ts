@@ -13,9 +13,11 @@ import {
   type WalletAssetNetworkState,
   type WalletAssetNetworkStates,
   type WalletConnectedDappMetadata,
-  type WalletNetworkPreset
+  type WalletNetworkPreset,
+  type WalletTransactionActivity
 } from "@xian-tech/wallet-core";
 import type { XianDappPolicy } from "@xian-tech/provider";
+import { normalizedActivityTxHash } from "./activity";
 
 import {
   DEFAULT_AUTO_LOCK,
@@ -828,7 +830,7 @@ export interface StoredLocalActivityTx {
   kwargs?: Record<string, unknown>;
   envelope?: unknown;
   local?: boolean;
-  local_status?: "pending" | "accepted" | "finalized";
+  local_status?: WalletTransactionActivity["status"];
 }
 
 type LocalActivityStore = Record<string, StoredLocalActivityTx[]>;
@@ -880,25 +882,33 @@ export async function loadLocalActivityTxs(
   return store[networkKey] ?? [];
 }
 
-export async function saveLocalActivityTx(
+let activityWriteTail = Promise.resolve();
+
+const LOCAL_ACTIVITY_ORDER = ["pending", "rejected", "accepted", "finalized"] as const;
+
+function localActivityRank(tx: StoredLocalActivityTx): number {
+  return tx.block_height != null ? LOCAL_ACTIVITY_ORDER.length : LOCAL_ACTIVITY_ORDER.indexOf(tx.local_status ?? "pending");
+}
+
+/** Only the background worker can write the journal. Lookup and update share its write queue. */
+export function upsertLocalActivityTx(
   networkKey: string,
-  tx: StoredLocalActivityTx
+  txHash: string,
+  entry: (previous: StoredLocalActivityTx | undefined) => StoredLocalActivityTx | undefined
 ): Promise<void> {
-  const store = await loadLocalActivityStore();
-  const current = store[networkKey] ?? [];
-  const txHash = tx.tx_hash.trim().toUpperCase();
-  if (tx.local_status === "pending" && current.some((item) =>
-    item.tx_hash.trim().toUpperCase() === txHash &&
-    (item.local_status === "accepted" || item.local_status === "finalized" || item.block_height != null)
-  )) {
-    return;
-  }
-  store[networkKey] = [
-    tx,
-    ...current.filter((item) => item.tx_hash.trim().toUpperCase() !== txHash)
-  ]
-    .slice(0, MAX_LOCAL_ACTIVITY_PER_NETWORK);
-  await saveLocalActivityStore(store);
+  const hash = normalizedActivityTxHash(txHash);
+  const write = activityWriteTail.then(async () => {
+    const store = await loadLocalActivityStore();
+    const current = store[networkKey] ?? [];
+    const matches = (item: StoredLocalActivityTx) => normalizedActivityTxHash(item.tx_hash) === hash;
+    const previous = current.find(matches);
+    const next = entry(previous);
+    if (!next || (previous && localActivityRank(previous) > localActivityRank(next))) return;
+    store[networkKey] = [next, ...current.filter(item => !matches(item))].slice(0, MAX_LOCAL_ACTIVITY_PER_NETWORK);
+    await saveLocalActivityStore(store);
+  });
+  activityWriteTail = write.catch(() => undefined);
+  return write;
 }
 
 export async function claimApprovalExecution(approvalId: string, startedAt: number): Promise<{

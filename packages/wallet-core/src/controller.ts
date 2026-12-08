@@ -7,18 +7,23 @@ import {
   privatePaymentReceipt,
   recoverPrivatePayment,
   requirePrivatePaymentChi,
-  type PrivatePaymentReceipt,
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
 import { AccountVault, MasterAccountTransitionDraft, canonicalAccountJson, decodeRuntime, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
+  activityFromSubmission,
+  publicTransactionActivity,
+  type TransactionActivity
+} from "./transaction-activity.js";
+import {
   chiToSupply,
   createXianMessageSigningPayload,
   fixedValueText,
   prepareTransaction,
   type PreparedTransaction,
+  type TransactionSubmission,
   Ed25519Signer,
   XianClient
 } from "@xian-tech/client";
@@ -33,7 +38,6 @@ import {
   xianDappPoliciesHaveSameScope,
   XianProviderError,
   type BroadcastMode,
-  type TransactionSubmission,
   type XianDappPolicy,
   type XianDappPolicyArgumentScope,
   type XianProviderRequest,
@@ -86,6 +90,8 @@ import type {
   StoredUnlockedSession,
   StoredWalletState,
   WalletAccount,
+  WalletActivityCall,
+  WalletActivityScope,
   WalletBackup,
   WalletBackupPayload,
   WalletControllerStore,
@@ -104,7 +110,8 @@ import type {
   WalletSerializedError,
   WalletSettingsInput,
   WalletSetupInput,
-  WalletStateStore
+  WalletStateStore,
+  WalletTransactionActivity
 } from "./types.js";
 
 class WalletIdentitySigner extends Ed25519Signer {
@@ -229,8 +236,7 @@ export interface WalletNetworkClient {
 
 export interface WalletControllerOptions {
   privateEngine?: Pick<PrivateWalletPlatform, "execute" | "history" | "feeCap">;
-  recordPrivateReceipt?(scope: Pick<StoredWalletState, "activeNetworkId" | "rpcUrl" | "publicKey">,
-    receipt: PrivatePaymentReceipt, call?: { contract: string; function: string; kwargs: Record<string, unknown> }): Promise<void>;
+  recordTransactionActivity?(activity: WalletTransactionActivity): Promise<void>;
   wallet: XianWalletDescriptor;
   version: string;
   store: WalletControllerStore;
@@ -1159,7 +1165,11 @@ export class WalletController {
             (tx) =>
               client.broadcastTx(tx, { mode: "checktx", waitForTx: true }),
           );
-          await this.options.recordPrivateReceipt?.(state, receipt).catch(() => {});
+          await this.reportTransactionActivity(state, {
+            txHash: receipt.hash,
+            status: receipt.finalized ? "finalized" : "pending",
+            success: receipt.finalized && !receipt.failed
+          });
           return receipt;
         },
         send: async (call, chi, guardReview, persist) => {
@@ -1170,11 +1180,6 @@ export class WalletController {
           )?.pin;
           if (!pin) throw Error("Private pool is disabled");
           const guard = this.sessionGeneration;
-          // Device activity retains only the public operation and any public allowance.
-          const activity = {
-            contract: call.contract, function: call.function,
-            kwargs: call.contract === "currency" && call.function === "approve" ? {to: call.kwargs.to, amount: call.kwargs.amount} : {}
-          };
           const result = await this.sendCallTransaction(
             state,
             { ...call, chainId: pin.chain_id, chiSupplied: chi },
@@ -1196,14 +1201,14 @@ export class WalletController {
                 )
                   throw Error("Wallet changed before broadcast");
                 await persist(prepared);
-                await this.options.recordPrivateReceipt?.(state, {hash: prepared.txHash, finalized: false}, activity).catch(() => {});
+                await this.reportTransactionActivity(state, {
+                  txHash: prepared.txHash, status: "pending", success: false, call
+                });
                 await guardReview();
               },
             },
           );
-          const receipt = privatePaymentReceipt(result);
-          await this.options.recordPrivateReceipt?.(state, receipt, activity).catch(() => {});
-          return receipt;
+          return privatePaymentReceipt(await this.recordSubmissionActivity(state, call, result));
         },
       });
     }
@@ -2511,6 +2516,28 @@ export class WalletController {
     }
   }
 
+  private async reportTransactionActivity(state: WalletActivityScope, activity: TransactionActivity): Promise<void> {
+    const { activeNetworkId, rpcUrl, publicKey } = state;
+    try {
+      await this.options.recordTransactionActivity?.({
+        ...publicTransactionActivity(activity),
+        scope: { activeNetworkId, rpcUrl, publicKey }
+      });
+    } catch {
+      // The local journal is a fallback. Its failure cannot change the transaction result.
+    }
+  }
+
+  private async recordSubmissionActivity(
+    state: WalletActivityScope,
+    call: WalletActivityCall,
+    result: TransactionSubmission
+  ): Promise<TransactionSubmission> {
+    const activity = activityFromSubmission(call, result);
+    if (activity) await this.reportTransactionActivity(state, activity);
+    return result;
+  }
+
   private async executeApprovedRequest(
     origin: string,
     request: XianProviderRequest,
@@ -2645,13 +2672,15 @@ export class WalletController {
         const { tx, mode, waitForTx, timeoutMs, pollIntervalMs } =
           firstParamObject(request.params);
 
-        return this.sendPreparedTransaction(state, tx as XianUnsignedTransaction, {
+        const transaction = tx as XianUnsignedTransaction;
+        const result = await this.sendPreparedTransaction(state, transaction, {
           onPreparedTransaction,
           mode: mode as BroadcastMode | undefined,
           waitForTx: waitForTx as boolean | undefined,
           timeoutMs: timeoutMs as number | undefined,
           pollIntervalMs: pollIntervalMs as number | undefined
         });
+        return this.recordSubmissionActivity(state, transaction.payload, result);
       }
 
       case "xian_sendCall": {
@@ -2659,13 +2688,15 @@ export class WalletController {
         await this.requireUnlockedSigner();
         const { intent, mode, waitForTx, timeoutMs, pollIntervalMs } =
           firstParamObject(request.params);
-        return this.sendCallTransaction(state, intent as XianTransactionIntent, {
+        const call = intent as XianTransactionIntent;
+        const result = await this.sendCallTransaction(state, call, {
           onPreparedTransaction,
           mode: mode as BroadcastMode | undefined,
           waitForTx: waitForTx as boolean | undefined,
           timeoutMs: timeoutMs as number | undefined,
           pollIntervalMs: pollIntervalMs as number | undefined
         });
+        return this.recordSubmissionActivity(state, call, result);
       }
 
       default:
@@ -3305,18 +3336,15 @@ export class WalletController {
     const state = this.requireStoredWallet(await this.loadWalletState());
     await this.requireUnlockedSigner();
     await this.assertSigningContext(intent.reviewedContext, state);
-    return this.sendCallTransaction(
-      state,
-      {
-        contract: intent.contract,
-        function: intent.function,
-        kwargs: intent.kwargs,
-        chi: intent.chi
-      },
+    const { contract, function: fn, kwargs, chi } = intent;
+    const call = { contract, function: fn, kwargs };
+    const result = await this.sendCallTransaction(
+      state, { ...call, chi },
       // Wait for the receipt: it carries an execution failure such as
       // "Out of chi.", which a commit-mode submission does not surface.
       { mode: "checktx", waitForTx: true }
     );
+    return this.recordSubmissionActivity(state, call, result);
   }
 
   async getDexSnapshot(): Promise<WalletDexSnapshot> {

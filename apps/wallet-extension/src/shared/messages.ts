@@ -69,23 +69,10 @@ export interface ProviderRequestStatusRuntimeMessage {
   consume?: boolean;
 }
 
-export interface WalletTransactionSubmittedRuntimeMessage {
-  type: "wallet_transaction_submitted";
-  origin: string;
-  requestId: string;
-  method: "xian_sendTransaction" | "xian_sendCall";
-  autoApproved: boolean;
-  submitted?: boolean;
-  accepted?: boolean | null;
-  finalized?: boolean;
-  /** The transaction executed and failed: never shown as a success. */
-  executionFailed?: boolean;
-  txHash?: string;
-  sender?: string;
-  contract?: string;
-  function?: string;
-  kwargs?: Record<string, unknown>;
-  message?: unknown;
+export interface WalletActivityChangedRuntimeMessage {
+  type: "wallet_activity_changed";
+  networkKey: string;
+  txHash: string;
   execution?: unknown;
 }
 

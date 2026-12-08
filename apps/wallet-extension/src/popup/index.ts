@@ -21,7 +21,7 @@ import {
   type WalletAssetBalanceRuntimeResult,
   type WalletCreateRuntimeResult,
   type WalletDexSnapshotRuntimeResult,
-  type WalletTransactionSubmittedRuntimeMessage
+  type WalletActivityChangedRuntimeMessage
 } from "../shared/messages";
 import {
   DEFAULT_AUTO_LOCK,
@@ -34,15 +34,14 @@ import {
   parseArgValue,
   parseRuntimeNumberInput
 } from "../runtime-input";
+import { activityNetworkKey as activityKey, normalizedActivityTxHash } from "../shared/activity";
 import {
   walletStorageSigningContextChanged,
   loadLocalActivityTxs,
   loadDexAvailability,
-  saveLocalActivityTx,
   saveDexAvailability,
   STORAGE_KEY,
-  SESSION_STORAGE_KEY,
-  type StoredLocalActivityTx
+  SESSION_STORAGE_KEY
 } from "../shared/storage";
 
 const appRoot = document.querySelector<HTMLElement>("#app");
@@ -148,8 +147,7 @@ import {
   failedActivityMessage,
   hasIndexedActivityTx,
   isLocalUnindexedTx,
-  mergeActivityTxs,
-  normalizedActivityTxHash
+  mergeActivityTxs
 } from "./activity";
 import {
   DEFAULT_DEADLINE_MINUTES,
@@ -1020,7 +1018,6 @@ function showSubmittedTransactionFlash(
   result: SendTransactionResult,
   labels: TransactionFlashLabels = {}
 ): {
-  txHash: string | null;
   generation: number;
   sentFlashShown: boolean;
 } {
@@ -1029,13 +1026,13 @@ function showSubmittedTransactionFlash(
       ? result.txHash
       : null;
   const generation = ++transactionFlashGeneration;
-  const sentFlashShown = result.submitted === true || Boolean(txHash);
+  const sentFlashShown = result.submitted === true;
   if (sentFlashShown) {
     setTransactionFlash(state, labels.sent ?? "Transaction sent.", "info", txHash, {
       icon: "info"
     });
   }
-  return { txHash, generation, sentFlashShown };
+  return { generation, sentFlashShown };
 }
 
 /**
@@ -2657,10 +2654,6 @@ let activityRequestId = 0;
 let activityPollGeneration = 0;
 const ACTIVITY_TX_POLL_DELAYS_MS = [0, 750, 2_000, 5_000, 10_000];
 
-function activityKey(state: PopupRuntimeState, address: string): string {
-  return `${state.activeNetworkId ?? state.rpcUrl}|${state.rpcUrl}|${address}`;
-}
-
 async function loadLocalActivityForKey(networkKey: string): Promise<ActivityTx[]> {
   try {
     return (await loadLocalActivityTxs(networkKey)) as ActivityTx[];
@@ -2791,6 +2784,11 @@ function resetActivityState(): void {
   selectedTxHash = null;
 }
 
+function isCurrentActivityRequest(requestId: number, networkKey: string): boolean {
+  const state = currentState;
+  return requestId === activityRequestId && !!state?.publicKey && activityKey(state, state.publicKey) === networkKey;
+}
+
 async function fetchActivityTxs(
   address: string,
   options: { showLoading?: boolean } = {}
@@ -2817,11 +2815,7 @@ async function fetchActivityTxs(
       address,
       activePresetAllowsInsecureHttp(state)
     );
-    if (
-      requestId !== activityRequestId ||
-      !currentState ||
-      activityKey(currentState, address) !== requestKey
-    ) {
+    if (!isCurrentActivityRequest(requestId, requestKey)) {
       return;
     }
     activityTxs = mergeActivityTxs(txs, localTxs);
@@ -2829,11 +2823,7 @@ async function fetchActivityTxs(
       ? "Recent submissions are shown from this device until indexed history catches up."
       : null;
   } catch {
-    if (
-      requestId !== activityRequestId ||
-      !currentState ||
-      activityKey(currentState, address) !== requestKey
-    ) {
+    if (!isCurrentActivityRequest(requestId, requestKey)) {
       return;
     }
     activityTxs = localTxs;
@@ -2849,94 +2839,14 @@ async function fetchActivityTxs(
   if (currentState) render(currentState);
 }
 
-function makeLocalActivityTx(
-  state: PopupRuntimeState,
-  txHash: string,
-  result: NonNullable<typeof sendResult>,
-  context: {
-    contract: string;
-    function: string;
-    kwargs: Record<string, unknown>;
-  } = {
-    contract: sendContract,
-    function: sendFunction,
-    kwargs: sendParsedKwargs ?? {}
-  }
-): StoredLocalActivityTx | null {
-  if (!state.publicKey || !txHash.trim()) {
-    return null;
-  }
-  return {
-    tx_hash: txHash.trim(),
-    sender: state.publicKey,
-    contract: context.contract,
-    function: context.function,
-    success: result.finalized || result.accepted === true,
-    created_at: new Date().toISOString(),
-    payload: {
-      sender: state.publicKey,
-      contract: context.contract,
-      function: context.function,
-      kwargs: context.kwargs
-    },
-    result: result.message ? { message: result.message } : undefined,
-    local: true,
-    local_status: result.finalized ? "finalized" : "accepted"
-  };
-}
-
-function upsertActivityTx(tx: ActivityTx): void {
-  activityTxs = mergeActivityTxs(
-    activityTxs.filter(
-      (item) =>
-        normalizedActivityTxHash(item.tx_hash) !==
-        normalizedActivityTxHash(tx.tx_hash)
-    ),
-    [tx]
-  );
-}
-
-async function recordLocalActivityTx(
-  state: PopupRuntimeState,
-  txHash: string,
-  result: NonNullable<typeof sendResult>,
-  context?: {
-    contract: string;
-    function: string;
-    kwargs: Record<string, unknown>;
-  }
-): Promise<void> {
-  const tx = makeLocalActivityTx(state, txHash, result, context);
-  if (!tx || !state.publicKey) {
-    return;
-  }
-  const networkKey = activityKey(state, state.publicKey);
-  if (
-    currentState?.publicKey &&
-    activityKey(currentState, currentState.publicKey) === networkKey
-  ) {
-    upsertActivityTx(tx);
-    if (activeTab === "activity") {
-      render(currentState);
-    }
-  }
-  await saveLocalActivityTx(networkKey, tx);
-}
-
 function refreshActivityAfterTransaction(
-  sourceState: PopupRuntimeState,
-  txHash?: string | null
+  expectedKey: string,
+  txHash: string
 ): void {
-  if (!sourceState.publicKey) {
-    return;
-  }
-  const expectedHash = txHash?.trim();
-  const expectedKey = activityKey(sourceState, sourceState.publicKey);
   const generation = ++activityPollGeneration;
-  const delays = expectedHash ? ACTIVITY_TX_POLL_DELAYS_MS : [0];
 
   const poll = (attempt: number) => {
-    const delay = delays[attempt];
+    const delay = ACTIVITY_TX_POLL_DELAYS_MS[attempt];
     if (delay == null) {
       return;
     }
@@ -2955,7 +2865,7 @@ function refreshActivityAfterTransaction(
           showLoading: activeTab === "activity" && attempt === 0
         });
 
-        if (expectedHash && hasIndexedActivityTx(activityTxs, expectedHash)) {
+        if (hasIndexedActivityTx(activityTxs, txHash)) {
           return;
         }
         poll(attempt + 1);
@@ -2966,37 +2876,26 @@ function refreshActivityAfterTransaction(
   poll(0);
 }
 
-function isWalletTransactionSubmittedMessage(
+function isWalletActivityChangedMessage(
   message: unknown
-): message is WalletTransactionSubmittedRuntimeMessage {
+): message is WalletActivityChangedRuntimeMessage {
   return (
     typeof message === "object" &&
     message !== null &&
-    (message as { type?: unknown }).type === "wallet_transaction_submitted"
+    (message as { type?: unknown }).type === "wallet_activity_changed"
   );
 }
 
-async function handleWalletTransactionSubmitted(
-  message: WalletTransactionSubmittedRuntimeMessage
-): Promise<void> {
+function handleWalletActivityChanged(message: WalletActivityChangedRuntimeMessage): void {
   const state = currentState;
-  if (!state?.publicKey) {
-    return;
-  }
-  if (message.sender && message.sender !== state.publicKey) {
+  if (!state?.publicKey || activityKey(state, state.publicKey) !== message.networkKey) {
     return;
   }
 
   applyReceiptStateWrites(message.execution);
   void refresh(null);
 
-  if (message.txHash) {
-    refreshActivityAfterTransaction(state, message.txHash);
-  } else {
-    await fetchActivityTxs(state.publicKey, {
-      showLoading: activeTab === "activity"
-    });
-  }
+  refreshActivityAfterTransaction(message.networkKey, message.txHash);
 }
 
 let selectedTxHash: string | null = null;
@@ -4555,26 +4454,12 @@ async function handleTradeApproval(state: PopupRuntimeState): Promise<void> {
       function: "approve",
       kwargs
     });
-    const { txHash, generation, sentFlashShown } =
+    const { generation, sentFlashShown } =
       showSubmittedTransactionFlash(notificationState, result, {
         sent: "Approval transaction sent."
       });
-    const receipt = result.receipt ?? null;
-    const execution =
-      receipt && typeof receipt === "object"
-        ? (receipt as Record<string, unknown>).execution
-        : null;
-    applyReceiptStateWrites(execution);
 
     if (transactionAccepted(result)) {
-      if (txHash) {
-        void recordLocalActivityTx(notificationState, txHash, result, {
-          contract: tradeFromToken,
-          function: "approve",
-          kwargs
-        });
-      }
-      refreshActivityAfterTransaction(notificationState, txHash);
       tradeStep = "form";
       tradeApprovalNotice =
         "Approval complete. Review and send the swap to complete the trade.";
@@ -4719,26 +4604,12 @@ async function handleTradeSend(state: PopupRuntimeState): Promise<void> {
       kwargs,
       chi
     });
-    const { txHash, generation, sentFlashShown } =
+    const { generation, sentFlashShown } =
       showSubmittedTransactionFlash(notificationState, result, {
         sent: "Swap transaction sent."
       });
-    const receipt = result.receipt ?? null;
-    const execution =
-      receipt && typeof receipt === "object"
-        ? (receipt as Record<string, unknown>).execution
-        : null;
-    applyReceiptStateWrites(execution);
 
     if (transactionAccepted(result)) {
-      if (txHash) {
-        void recordLocalActivityTx(notificationState, txHash, result, {
-          contract: DEX_ROUTER,
-          function: fn,
-          kwargs
-        });
-      }
-      refreshActivityAfterTransaction(notificationState, txHash);
       resetTradeForm();
       activeTab = "home";
     } else {
@@ -6148,22 +6019,12 @@ function bindUnlockedEvents(state: PopupRuntimeState): void {
         });
         const result = sendResult;
         const notificationState = currentState?.unlocked ? currentState : state;
-        const { txHash, generation, sentFlashShown } =
+        const { generation, sentFlashShown } =
           showSubmittedTransactionFlash(notificationState, result);
 
         const ok = transactionAccepted(result);
-        const receipt = result.receipt ?? null;
-        const execution =
-          receipt && typeof receipt === "object"
-            ? (receipt as Record<string, unknown>).execution
-            : null;
-        applyReceiptStateWrites(execution);
 
         if (ok) {
-          if (txHash) {
-            void recordLocalActivityTx(state, txHash, result);
-          }
-          refreshActivityAfterTransaction(state, txHash);
           resetSendState();
           activeTab = "home";
         } else {
@@ -6928,8 +6789,8 @@ chrome.runtime.onMessage.addListener(
       void refresh(null);
       return;
     }
-    if (isWalletTransactionSubmittedMessage(message)) {
-      void handleWalletTransactionSubmitted(message);
+    if (isWalletActivityChangedMessage(message)) {
+      handleWalletActivityChanged(message);
     }
   }
 );

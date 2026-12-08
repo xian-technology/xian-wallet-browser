@@ -702,6 +702,15 @@ test("reports a direct send that ran out of chi as a state change, not a success
     await expect(toast).toContainText("Transaction failed.", { timeout: 4_000 });
     await expect(toast).toContainText("the chain state changed since the estimate");
     await expect(popup.getByText("Transaction summary")).toBeVisible();
+    const state = await sendRuntimeMessage<{
+      activeNetworkId?: string;
+      publicKey: string;
+      rpcUrl: string;
+    }>(popup, { type: "wallet_get_popup_state" });
+    const networkKey = `${state.activeNetworkId ?? state.rpcUrl}|${state.rpcUrl}|${state.publicKey}`;
+    await expect.poll(() => readLocalActivityTxs(popup, networkKey)).toEqual([
+      expect.objectContaining({ tx_hash: "DIRECT124", local_status: "finalized", success: false })
+    ]);
   } finally {
     await cleanupExtension(context, userDataDir);
     await rpc.close();

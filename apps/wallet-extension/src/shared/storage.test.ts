@@ -23,12 +23,17 @@ import {
   saveUnlockedSession,
   saveWalletShellMode,
   saveApprovalState,
-  saveLocalActivityTx,
+  upsertLocalActivityTx,
+  type StoredLocalActivityTx,
   saveRequestState
 } from "./storage";
 
 let storage: Record<string, unknown>;
 let sessionStorage: Record<string, unknown>;
+
+function saveLocalActivityTx(networkKey: string, tx: StoredLocalActivityTx): Promise<void> {
+  return upsertLocalActivityTx(networkKey, tx.tx_hash, () => tx);
+}
 
 function installChromeMock(): void {
   vi.stubGlobal("chrome", {
@@ -371,6 +376,57 @@ describe("wallet-extension storage", () => {
     });
 
     await expect(loadLocalActivityTxs(network)).resolves.toEqual([finalized]);
+  });
+
+  it("keeps a finalized execution failure when a later duplicate reports admission only", async () => {
+    const network = "local|http://127.0.0.1:26657|sender";
+    const finalized = {
+      tx_hash: "TX-1",
+      sender: "sender",
+      contract: "currency",
+      function: "transfer",
+      success: false,
+      local_status: "finalized" as const
+    };
+
+    await saveLocalActivityTx(network, finalized);
+    await saveLocalActivityTx(network, {
+      ...finalized, tx_hash: "tx-1", success: true, local_status: "accepted"
+    });
+
+    await expect(loadLocalActivityTxs(network)).resolves.toEqual([finalized]);
+  });
+
+  it("keeps concurrent journal writes from both networks", async () => {
+    const first = {
+      tx_hash: "TX-1", sender: "sender", contract: "currency", function: "transfer", success: true
+    };
+    const second = { ...first, tx_hash: "TX-2" };
+
+    await Promise.all([
+      saveLocalActivityTx("first", first),
+      saveLocalActivityTx("second", second)
+    ]);
+
+    await expect(loadLocalActivityTxs("first")).resolves.toEqual([first]);
+    await expect(loadLocalActivityTxs("second")).resolves.toEqual([second]);
+  });
+
+  it("can save activity again after the device rejects a write", async () => {
+    const tx = {
+      tx_hash: "TX-1", sender: "sender", contract: "currency", function: "transfer", success: true
+    };
+    vi.spyOn(chrome.storage.local, "set").mockImplementationOnce((_value, callback) => {
+      if (typeof callback !== "function") throw new Error("Missing storage callback");
+      chrome.runtime.lastError = { message: "device is full" };
+      callback();
+      chrome.runtime.lastError = undefined;
+    });
+
+    await expect(saveLocalActivityTx("network", tx)).rejects.toThrow("device is full");
+    await saveLocalActivityTx("network", tx);
+
+    await expect(loadLocalActivityTxs("network")).resolves.toEqual([tx]);
   });
 
   it("round-trips unlocked session state through chrome.storage.session", async () => {

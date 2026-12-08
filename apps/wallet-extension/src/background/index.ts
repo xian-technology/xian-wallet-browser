@@ -2,11 +2,8 @@ import {privateEngine} from "./private-engine";
 import { WalletController, type PersistedApproval } from "@xian-tech/wallet-core";
 
 import { unlockedSessionExpiry } from "./auto-lock";
+import { recordTransactionActivity } from "./activity-journal";
 import { authorizeRuntimeMessage, type MessageSender } from "./message-sender";
-import {
-  buildTransactionSubmittedMessage,
-  localProviderActivity
-} from "./provider-transaction";
 import { dispatchRuntimeMessage } from "./runtime-dispatch";
 import { createRuntimeHandlers } from "./runtime-handlers";
 import { countsAsWalletActivity } from "./session-activity";
@@ -14,9 +11,8 @@ import { countsAsWalletActivity } from "./session-activity";
 import {
   fail,
   ok,
-  type ProviderRequestRuntimeMessage,
   type RuntimeMessage,
-  type WalletTransactionSubmittedRuntimeMessage
+  type WalletActivityChangedRuntimeMessage
 } from "../shared/messages";
 import {
   DEFAULT_WALLET_SHELL_MODE,
@@ -41,8 +37,7 @@ import {
   deleteRequestState,
   clearUnlockedSession,
   clearWalletState,
-  loadAutoLock,
-  saveLocalActivityTx, loadLocalActivityTxs
+  loadAutoLock
 } from "../shared/storage";
 
 const WALLET_METADATA = {
@@ -138,63 +133,9 @@ async function broadcastProviderEvent(
   );
 }
 
-async function recordProviderTransactionActivity(
-  notification: WalletTransactionSubmittedRuntimeMessage
-): Promise<void> {
-  const { txHash } = notification;
-  if (!txHash) {
-    return;
-  }
-  const activity = localProviderActivity(
-    notification,
-    txHash,
-    await controller.getPopupState()
-  );
-  if (activity) {
-    await saveLocalActivityTx(activity.networkKey, activity.tx);
-  }
-}
-
-async function publishProviderTransaction(
-  runtimeMessage: ProviderRequestRuntimeMessage,
-  result: { status: "fulfilled"; result: unknown },
-  autoApproved: boolean
-): Promise<void> {
-  const notification = buildTransactionSubmittedMessage(
-    runtimeMessage,
-    result,
-    autoApproved
-  );
-  if (!notification) {
-    return;
-  }
-
-  try {
-    await recordProviderTransactionActivity(notification);
-  } catch {
-    // Activity fallback is best-effort; the dapp response must not depend on it.
-  }
-
-  try {
-    await chrome.runtime.sendMessage(notification);
-  } catch {
-    // Popup/side panel may not be open.
-  }
-}
-
 const controller = new WalletController({
   privateEngine,
-  async recordPrivateReceipt(scope, receipt, call) {
-    const key = `${scope.activeNetworkId ?? scope.rpcUrl}|${scope.rpcUrl}|${scope.publicKey}`;
-    const previous = (await loadLocalActivityTxs(key)).find(row => row.tx_hash.toUpperCase() === receipt.hash.toUpperCase());
-    if (!call && !previous) return;
-    await saveLocalActivityTx(key, {
-      ...(previous ?? {sender: scope.publicKey, contract: call!.contract, function: call!.function,
-        payload: { kwargs: call!.kwargs }, created_at: new Date().toISOString()}),
-      tx_hash: receipt.hash, success: receipt.finalized && !receipt.failed, local: true,
-      local_status: receipt.finalized ? "finalized" : "pending"
-    });
-  },
+  recordTransactionActivity,
   wallet: WALLET_METADATA,
   version: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.1.0",
   store: {
@@ -239,8 +180,7 @@ const runtimeHandlers = createRuntimeHandlers({
   controller,
   getPopupRuntimeState,
   setShellMode,
-  updateApprovalBadge,
-  publishProviderTransaction
+  updateApprovalBadge
 });
 
 async function openTrackedApprovalWindow(approvalId: string): Promise<void> {
@@ -357,8 +297,8 @@ chrome.runtime.onMessage.addListener(
     // This message is broadcast by this background worker for popup/side-panel
     // consumers. Do not feed it back through request synchronization here.
     if (
-      (message as RuntimeMessage | WalletTransactionSubmittedRuntimeMessage).type ===
-      "wallet_transaction_submitted"
+      (message as RuntimeMessage | WalletActivityChangedRuntimeMessage).type ===
+      "wallet_activity_changed"
     ) {
       return false;
     }

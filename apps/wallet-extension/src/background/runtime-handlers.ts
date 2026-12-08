@@ -1,18 +1,13 @@
 import type { WalletController } from "@xian-tech/wallet-core";
 
-import type {
-  PopupRuntimeState,
-  ProviderRequestRuntimeMessage
-} from "../shared/messages";
+import type { PopupRuntimeState } from "../shared/messages";
 import type { WalletShellMode } from "../shared/preferences";
 import {
   loadAutoLock,
   loadContacts,
-  loadRequestState,
   saveContacts
 } from "../shared/storage";
 import { setAutoLock } from "./auto-lock";
-import { completedProviderRequestMessage } from "./provider-request-notification";
 import { disjointHandlerGroups, type RuntimeHandlerTable } from "./runtime-dispatch";
 
 /** What the runtime handlers need from the background worker. */
@@ -21,11 +16,6 @@ export interface RuntimeHandlerContext {
   getPopupRuntimeState(): Promise<PopupRuntimeState>;
   setShellMode(shellMode: WalletShellMode): Promise<PopupRuntimeState>;
   updateApprovalBadge(): Promise<void>;
-  publishProviderTransaction(
-    message: ProviderRequestRuntimeMessage,
-    result: { status: "fulfilled"; result: unknown },
-    autoApproved: boolean
-  ): Promise<void>;
 }
 
 function walletHandlers({ controller, getPopupRuntimeState }: RuntimeHandlerContext) {
@@ -136,39 +126,20 @@ function approvalHandlers({ controller, updateApprovalBadge }: RuntimeHandlerCon
   } satisfies Partial<RuntimeHandlerTable>;
 }
 
-function providerHandlers({
-  controller,
-  publishProviderTransaction
-}: RuntimeHandlerContext) {
+function providerHandlers({ controller }: RuntimeHandlerContext) {
   return {
-    provider_request: async (message) => {
-      const result = await controller.startProviderRequest(
+    provider_request: (message) =>
+      controller.startProviderRequest(
         message.requestId,
         message.origin,
         message.request,
         { dappMetadata: message.dappMetadata }
-      );
-      if (result.status === "fulfilled") {
-        await publishProviderTransaction(message, result, true);
-      }
-      return result;
-    },
-    provider_request_status: async (message) => {
-      const storedRequest = await loadRequestState(message.requestId);
-      const result = await controller.getProviderRequestStatus(message.requestId, {
+      ),
+    provider_request_status: (message) =>
+      controller.getProviderRequestStatus(message.requestId, {
         origin: message.origin,
         consume: message.consume
-      });
-      const completedRequest = completedProviderRequestMessage(
-        message,
-        storedRequest,
-        result
-      );
-      if (completedRequest && result.status === "fulfilled") {
-        await publishProviderTransaction(completedRequest, result, false);
-      }
-      return result;
-    }
+      })
   } satisfies Partial<RuntimeHandlerTable>;
 }
 

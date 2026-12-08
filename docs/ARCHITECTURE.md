@@ -39,6 +39,11 @@ Design boundaries:
   `sendCall` and direct-wallet sends use that ordered lifecycle
 - prepared transactions remain explicit-nonce snapshots, while wallet-core
   rejects concurrent broadcasts with the same chain, sender, and nonce
+- wallet-core reports transaction observations with the account and network
+  used for execution. The background worker owns the fallback activity journal
+  and serializes writes. It merges observations by transaction hash and keeps
+  known outcomes when a later observation provides less evidence. Popup and
+  side-panel views read indexed history and this local journal.
 - external message approvals sign the versioned Xian envelope bound to the
   reviewed active chain and account; raw signing remains transaction-internal
 - the repo is browser-product-first, not a general SDK workspace

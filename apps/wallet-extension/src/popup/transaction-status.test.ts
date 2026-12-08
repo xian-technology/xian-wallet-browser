@@ -68,4 +68,13 @@ describe("transaction final status", () => {
       "Transaction failed."
     );
   });
+
+  it("keeps a known hash with unknown admission pending after an interrupted RPC response", () => {
+    const pending = {
+      txHash: "TX", admission: "unknown" as const, submitted: false, accepted: false, finalized: false
+    };
+
+    expect(transactionAccepted(pending)).toBe(false);
+    expect(transactionFinalStatus(pending)).toMatchObject({ message: "Transaction pending.", tone: "info" });
+  });
 });

@@ -5,3 +5,4 @@ export * from "./crypto.js";
 export * from "./network.js";
 export * from "./types.js";
 export * from "./signing-context.js";
+export { transactionActivityStatus } from "./transaction-activity.js";

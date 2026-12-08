@@ -1,8 +1,5 @@
 import type { ActivityTx } from "./tx-classify";
-
-export function normalizedActivityTxHash(hash: string): string {
-  return hash.trim().toUpperCase();
-}
+import { normalizedActivityTxHash } from "../shared/activity";
 
 export function activityTxTimestampMillis(tx: ActivityTx): number {
   const raw = tx.created_at ?? tx.block_time;
