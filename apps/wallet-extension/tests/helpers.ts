@@ -443,6 +443,7 @@ export async function startMockRpcServer(options?: {
         json(response, 200, {
           result: {
             hash: txHash,
+            height: "1",
             tx_result:
               broadcastDeliverCode === 0
                 ? { code: 0, log: "" }
