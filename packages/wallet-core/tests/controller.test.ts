@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { prepareTransaction, verifyXianMessage } from "@xian-tech/client";
+import { prepareTransaction, TxTimeoutError, verifyXianMessage } from "@xian-tech/client";
 
 import type {
   TransactionSubmission,
@@ -21,7 +21,8 @@ import {
   type StoredUnlockedSession,
   type StoredWalletState,
   type WalletControllerStore,
-  type WalletNetworkClient
+  type WalletNetworkClient,
+  type WalletTransactionActivity
 } from "../src/index";
 
 const PRIVATE_KEY = "11".repeat(32);
@@ -3501,13 +3502,17 @@ describe("wallet session cancellation", () => {
   });
 
   describe("chi supply", () => {
-    function makeController(store: MemoryStore, client: WalletNetworkClient) {
+    function makeController(
+      store: MemoryStore, client: WalletNetworkClient,
+      recordTransactionActivity?: (activity: WalletTransactionActivity) => Promise<void>
+    ) {
       let id = 0;
       return new WalletController({
         wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
         version: "0.1.0-test",
         store,
         createClient: () => client,
+        recordTransactionActivity,
         onApprovalRequested: vi.fn(async () => undefined),
         onProviderEvent: vi.fn(async () => undefined),
         createId: () => `id-${id++}`
@@ -3560,6 +3565,34 @@ describe("wallet session cancellation", () => {
         expect.anything(),
         expect.objectContaining({ mode: "checktx", waitForTx: true })
       );
+    });
+
+    it("keeps a direct wallet send's admitted hash when the receipt wait expires", async () => {
+      const base = createClient();
+      const recordActivity = vi.fn(async () => undefined);
+      const waitForTx = vi.fn(async () => {
+        expect(recordActivity).toHaveBeenCalledWith(expect.objectContaining({
+          txHash: "ABC123", status: "accepted"
+        }));
+        throw new TxTimeoutError("receipt not yet available");
+      });
+      const client = {
+        ...base,
+        waitForTx,
+        broadcastTx: vi.fn(async (...args: Parameters<WalletNetworkClient["broadcastTx"]>) => {
+          const submission = await base.broadcastTx(...args);
+          if (args[1]?.waitForTx) throw new TxTimeoutError("receipt not yet available");
+          return submission;
+        })
+      };
+      const controller = makeController(createStore(), client, recordActivity);
+      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+
+      await expect(controller.sendDirectTransaction({
+        reviewedContext: signingContextForPopup(await controller.getPopupState()),
+        contract: "currency", function: "transfer", kwargs: { to: "bob", amount: "5" }, chi: 500
+      })).resolves.toMatchObject({ txHash: "ABC123", admission: "accepted", finalized: false });
+      expect(waitForTx).toHaveBeenCalledExactlyOnceWith("ABC123");
     });
 
     // The simulator answers a failing call with status 1 and its chi; sending

@@ -23,8 +23,10 @@ import {
   fixedValueText,
   prepareTransaction,
   type PreparedTransaction,
+  type TransactionReceipt,
   type TransactionSubmission,
   Ed25519Signer,
+  TxTimeoutError,
   XianClient
 } from "@xian-tech/client";
 import {
@@ -217,6 +219,7 @@ export interface WalletNetworkClient {
       pollIntervalMs?: number;
     }
   ): Promise<TransactionSubmission>;
+  waitForTx?(txHash: string): Promise<TransactionReceipt>;
   sendTx?(request: {
     onPreparedTransaction?: (prepared: PreparedTransaction) => Promise<void>;
     sender: string;
@@ -3336,15 +3339,24 @@ export class WalletController {
     const state = this.requireStoredWallet(await this.loadWalletState());
     await this.requireUnlockedSigner();
     await this.assertSigningContext(intent.reviewedContext, state);
+    const client = this.currentClient(state);
     const { contract, function: fn, kwargs, chi } = intent;
     const call = { contract, function: fn, kwargs };
-    const result = await this.sendCallTransaction(
-      state, { ...call, chi },
-      // Wait for the receipt: it carries an execution failure such as
-      // "Out of chi.", which a commit-mode submission does not surface.
-      { mode: "checktx", waitForTx: true }
-    );
-    return this.recordSubmissionActivity(state, call, result);
+    const submission = await this.sendCallTransaction(state, { ...call, chi }, {
+      mode: "checktx", waitForTx: !client.waitForTx
+    });
+    await this.recordSubmissionActivity(state, call, submission);
+    if (!client.waitForTx || !submission.submitted || submission.admission === "rejected" ||
+        submission.finalized || !submission.txHash) {
+      return submission;
+    }
+    try {
+      const receipt = await client.waitForTx(submission.txHash);
+      return this.recordSubmissionActivity(state, call, { ...submission, receipt, finalized: true });
+    } catch (error) {
+      if (!(error instanceof TxTimeoutError)) throw error;
+      return submission;
+    }
   }
 
   async getDexSnapshot(): Promise<WalletDexSnapshot> {
