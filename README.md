@@ -96,6 +96,9 @@ exact values.
 | Network switching | popup UI, provider events | emits provider chain changes for connected dapps |
 | Review activity | popup UI | pulls indexed transaction history where available and keeps a local fallback for submitted txs |
 
+When a dapp requests a receipt for an approved call, a receipt timeout returns
+the observed admission and transaction hash with `finalized: false`.
+
 Load the extension locally after building:
 
 ```bash

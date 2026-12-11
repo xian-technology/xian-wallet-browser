@@ -25,6 +25,7 @@ import {
   type PreparedTransaction,
   type TransactionReceipt,
   type TransactionSubmission,
+  type WaitForTxOptions,
   Ed25519Signer,
   TxTimeoutError,
   XianClient
@@ -152,6 +153,12 @@ const DEX_REQUIRED_SWAP_EXPORTS = new Set([
   "swapExactTokensForTokensSupportingFeeOnTransferTokens"
 ]);
 
+interface WalletSendOptions extends WaitForTxOptions {
+  mode?: BroadcastMode;
+  waitForTx?: boolean;
+  onPreparedTransaction?: (prepared: PreparedTransaction) => Promise<void>;
+}
+
 export interface WalletNetworkClient {
   getTx?(hash:string):Promise<import("@xian-tech/client").TransactionReceipt>;
   getChainId(): Promise<string>;
@@ -219,7 +226,7 @@ export interface WalletNetworkClient {
       pollIntervalMs?: number;
     }
   ): Promise<TransactionSubmission>;
-  waitForTx?(txHash: string): Promise<TransactionReceipt>;
+  waitForTx?(txHash: string, options?: WaitForTxOptions): Promise<TransactionReceipt>;
   sendTx?(request: {
     onPreparedTransaction?: (prepared: PreparedTransaction) => Promise<void>;
     sender: string;
@@ -2407,13 +2414,7 @@ export class WalletController {
   private async sendCallTransaction(
     state: StoredWalletState,
     intent: XianTransactionIntent,
-    options?: {
-      mode?: BroadcastMode;
-      waitForTx?: boolean;
-      timeoutMs?: number;
-      pollIntervalMs?: number;
-      onPreparedTransaction?: (prepared: PreparedTransaction) => Promise<void>;
-    }
+    options?: WalletSendOptions
   ): Promise<TransactionSubmission> {
     const signer = await this.requireSignerForState(state);
     assertExpectedSender(intent.expectedSender, signer.address);
@@ -2491,13 +2492,7 @@ export class WalletController {
   private async sendPreparedTransaction(
     state: StoredWalletState,
     tx: XianUnsignedTransaction,
-    options?: {
-      mode?: BroadcastMode;
-      waitForTx?: boolean;
-      timeoutMs?: number;
-      pollIntervalMs?: number;
-      onPreparedTransaction?: (prepared: PreparedTransaction) => Promise<void>;
-    }
+    options?: WalletSendOptions
   ): Promise<TransactionSubmission> {
     const payload = tx.payload;
     const scope = `${payload.chain_id}\u0000${payload.sender}\u0000${String(
@@ -2539,6 +2534,33 @@ export class WalletController {
     const activity = activityFromSubmission(call, result);
     if (activity) await this.reportTransactionActivity(state, activity);
     return result;
+  }
+
+  private async sendCallWithActivity(
+    state: StoredWalletState,
+    intent: XianTransactionIntent,
+    options: WalletSendOptions
+  ): Promise<TransactionSubmission> {
+    const client = this.currentClient(state);
+    const waitForReceipt = options.waitForTx && client.waitForTx !== undefined;
+    const { contract, function: fn, kwargs } = intent;
+    const call = { contract, function: fn, kwargs };
+    const submission = await this.sendCallTransaction(
+      state, intent, waitForReceipt ? { ...options, waitForTx: false } : options
+    );
+    await this.recordSubmissionActivity(state, call, submission);
+    if (!waitForReceipt || !client.waitForTx || !submission.submitted ||
+        submission.admission === "rejected" || submission.finalized || !submission.txHash) {
+      return submission;
+    }
+    try {
+      const { timeoutMs, pollIntervalMs } = options;
+      const receipt = await client.waitForTx(submission.txHash, { timeoutMs, pollIntervalMs });
+      return this.recordSubmissionActivity(state, call, { ...submission, receipt, finalized: true });
+    } catch (error) {
+      if (!(error instanceof TxTimeoutError)) throw error;
+      return submission;
+    }
   }
 
   private async executeApprovedRequest(
@@ -2691,15 +2713,13 @@ export class WalletController {
         await this.requireUnlockedSigner();
         const { intent, mode, waitForTx, timeoutMs, pollIntervalMs } =
           firstParamObject(request.params);
-        const call = intent as XianTransactionIntent;
-        const result = await this.sendCallTransaction(state, call, {
+        return this.sendCallWithActivity(state, intent as XianTransactionIntent, {
           onPreparedTransaction,
           mode: mode as BroadcastMode | undefined,
           waitForTx: waitForTx as boolean | undefined,
           timeoutMs: timeoutMs as number | undefined,
           pollIntervalMs: pollIntervalMs as number | undefined
         });
-        return this.recordSubmissionActivity(state, call, result);
       }
 
       default:
@@ -3339,24 +3359,10 @@ export class WalletController {
     const state = this.requireStoredWallet(await this.loadWalletState());
     await this.requireUnlockedSigner();
     await this.assertSigningContext(intent.reviewedContext, state);
-    const client = this.currentClient(state);
     const { contract, function: fn, kwargs, chi } = intent;
-    const call = { contract, function: fn, kwargs };
-    const submission = await this.sendCallTransaction(state, { ...call, chi }, {
-      mode: "checktx", waitForTx: !client.waitForTx
+    return this.sendCallWithActivity(state, { contract, function: fn, kwargs, chi }, {
+      mode: "checktx", waitForTx: true
     });
-    await this.recordSubmissionActivity(state, call, submission);
-    if (!client.waitForTx || !submission.submitted || submission.admission === "rejected" ||
-        submission.finalized || !submission.txHash) {
-      return submission;
-    }
-    try {
-      const receipt = await client.waitForTx(submission.txHash);
-      return this.recordSubmissionActivity(state, call, { ...submission, receipt, finalized: true });
-    } catch (error) {
-      if (!(error instanceof TxTimeoutError)) throw error;
-      return submission;
-    }
   }
 
   async getDexSnapshot(): Promise<WalletDexSnapshot> {

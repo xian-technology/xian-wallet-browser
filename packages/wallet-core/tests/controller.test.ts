@@ -3020,9 +3020,12 @@ def private_helper():
 });
 
 
-async function pendingSendApproval(pinSender?: (account: string) => unknown) {
+async function pendingSendApproval(
+  pinSender?: (account: string) => unknown,
+  waitOptions?: { waitForTx: true; timeoutMs: number; pollIntervalMs: number }
+) {
   const store = createStore();
-  const client = createClient();
+  const client: ReturnType<typeof createClient> & Pick<WalletNetworkClient, "waitForTx"> = createClient();
   client.sendTx = vi.fn(async () => ({
     submitted: true, admission: "accepted", finalized: false, txHash: "TX", mode: "checktx",
     nonce: 7, chiSupplied: 500, response: {}
@@ -3030,6 +3033,7 @@ async function pendingSendApproval(pinSender?: (account: string) => unknown) {
   const options = {
     wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
     version: "test", store, createClient: () => client,
+    recordTransactionActivity: vi.fn(async () => undefined),
     onApprovalRequested: vi.fn(async () => undefined),
     createId: vi.fn().mockReturnValueOnce("connect").mockReturnValueOnce("send")
   };
@@ -3042,7 +3046,7 @@ async function pendingSendApproval(pinSender?: (account: string) => unknown) {
     params: [{ intent: {
       contract: "currency", function: "transfer", kwargs: { to: "alice", amount: "1" }, chi: 500,
       ...(pinSender ? { expectedSender: pinSender(popupState.publicKey!) } : {})
-    } }]
+    }, ...waitOptions }]
   });
   return { store, client, controller, options, start, account: popupState.publicKey };
 }
@@ -3093,6 +3097,31 @@ describe("sender-bound calls", () => {
 });
 
 describe("approval execution recovery", () => {
+  it("returns observed admission to a dapp when an approved call's receipt is delayed", async () => {
+    const { controller, client, options } = await pendingSendApproval(undefined, {
+      waitForTx: true, timeoutMs: 200, pollIntervalMs: 50
+    });
+    const send = client.sendTx!;
+    client.sendTx = vi.fn(async (request) => {
+      if (request.waitForTx) throw new TxTimeoutError("receipt not yet available");
+      return send(request);
+    });
+    const wait = vi.fn(async () => {
+      expect(options.recordTransactionActivity).toHaveBeenCalledWith(expect.objectContaining({
+        txHash: "TX", status: "accepted"
+      }));
+      throw new TxTimeoutError("receipt not yet available");
+    });
+    client.waitForTx = wait;
+
+    await controller.resolveApproval("send", true);
+
+    expect(await controller.getProviderRequestStatus("send-request")).toMatchObject({
+      status: "fulfilled", result: { txHash: "TX", admission: "accepted", finalized: false }
+    });
+    expect(wait).toHaveBeenCalledExactlyOnceWith("TX", { timeoutMs: 200, pollIntervalMs: 50 });
+  });
+
   it.each(["approve", "reject", "dismiss"])("claims once when approve races with %s", async (action) => {
     const { controller, client } = await pendingSendApproval();
     await Promise.all([
@@ -3592,7 +3621,9 @@ describe("wallet session cancellation", () => {
         reviewedContext: signingContextForPopup(await controller.getPopupState()),
         contract: "currency", function: "transfer", kwargs: { to: "bob", amount: "5" }, chi: 500
       })).resolves.toMatchObject({ txHash: "ABC123", admission: "accepted", finalized: false });
-      expect(waitForTx).toHaveBeenCalledExactlyOnceWith("ABC123");
+      expect(waitForTx).toHaveBeenCalledExactlyOnceWith("ABC123", {
+        timeoutMs: undefined, pollIntervalMs: undefined
+      });
     });
 
     // The simulator answers a failing call with status 1 and its chi; sending
