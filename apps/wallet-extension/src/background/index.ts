@@ -37,7 +37,9 @@ import {
   deleteRequestState,
   clearUnlockedSession,
   clearWalletState,
-  loadAutoLock
+  loadAutoLock,
+  reserveSendNonce,
+  releaseSendNonce
 } from "../shared/storage";
 
 const WALLET_METADATA = {
@@ -146,6 +148,8 @@ const controller = new WalletController({
     loadUnlockedSession,
     saveUnlockedSession,
     clearUnlockedSession,
+    reserveSendNonce,
+    releaseSendNonce,
     loadRequestState,
     saveRequestState,
     deleteRequestState,

@@ -19,6 +19,8 @@ import {
   loadWalletState,
   saveWalletState,
   replaceWalletState,
+  reserveSendNonce,
+  releaseSendNonce,
   saveAutoLock,
   saveUnlockedSession,
   saveWalletShellMode,
@@ -78,6 +80,23 @@ function installChromeMock(): void {
 }
 
 describe("wallet-extension storage", () => {
+  it("reserves each send nonce atomically and prunes it only after chain progress", async () => {
+    const key = JSON.stringify(["local", "alice", "7"]);
+    const next = JSON.stringify(["local", "alice", "8"]);
+    const otherChain = JSON.stringify(["other", "alice", "7"]);
+    const [first, second] = await Promise.all([
+      reserveSendNonce(key, "FIRST"),
+      reserveSendNonce(key, "SECOND"),
+    ]);
+    expect([first, second]).toEqual([true, false]);
+    await releaseSendNonce(key, "SECOND");
+    await expect(reserveSendNonce(key, "THIRD")).resolves.toBe(false);
+    await expect(reserveSendNonce(otherChain, "OTHER")).resolves.toBe(true);
+    await expect(reserveSendNonce(next, "NEXT", 8n)).resolves.toBe(true);
+    await expect(reserveSendNonce(key, "THIRD")).resolves.toBe(true);
+    await expect(reserveSendNonce(otherChain, "REPLACEMENT")).resolves.toBe(false);
+  });
+
   beforeEach(() => {
     storage = {};
     sessionStorage = {};

@@ -27,7 +27,6 @@ import {
   type TransactionSubmission,
   type WaitForTxOptions,
   Ed25519Signer,
-  TxTimeoutError,
   XianClient
 } from "@xian-tech/client";
 import {
@@ -159,9 +158,30 @@ interface WalletSendOptions extends WaitForTxOptions {
   onPreparedTransaction?: (prepared: PreparedTransaction) => Promise<void>;
 }
 
+function matchingReceipt(txHash: string | undefined, receipt?: TransactionReceipt): boolean {
+  return !!txHash && typeof receipt?.success === "boolean" &&
+    receipt.txHash?.toUpperCase() === txHash.toUpperCase();
+}
+
+function rejectedSubmission(result: TransactionSubmission): boolean {
+  return result.admission === "rejected" || !result.submitted;
+}
+
+function sendNonceKey(chainId: string, sender: string, nonce: number | bigint): string {
+  return JSON.stringify([chainId, sender, String(nonce)]);
+}
+
+function providerTransactionOutcome(result: TransactionSubmission) {
+  if (matchingReceipt(result.txHash, result.receipt)) return { ...result, status: "committed" };
+  if (rejectedSubmission(result)) return { ...result, status: "rejected" };
+  if (!result.txHash) throw new Error("Submission returned no transaction hash");
+  return { ...result, status: "pending", finalized: false, receipt: undefined };
+}
+
 export interface WalletNetworkClient {
   getTx?(hash:string):Promise<import("@xian-tech/client").TransactionReceipt>;
   getChainId(): Promise<string>;
+  getNonce?(sender: string): Promise<number | bigint>;
   getChiRate?(): Promise<number | string | bigint | null>;
   getState?(contract: string, variable: string, keys?: string[]): Promise<unknown>;
   call?(request: {
@@ -1012,7 +1032,6 @@ export class WalletController {
   private readonly requestWaiters = new Map<string, RequestWaiter>();
   private readonly clients = new Map<string, WalletNetworkClient>();
   private readonly automaticSendTails = new Map<string, Promise<void>>();
-  private readonly preparedSendsInFlight = new Set<string>();
   private unlockedPrivateKey: string | null = null;
   private unlockedSigner: Ed25519Signer | null = null;
   private unlockedSessionKey: string | null = null;
@@ -2426,23 +2445,24 @@ export class WalletController {
       );
     }
     requirePrivateCallBudget(intent);
-    const request = {
-      sender: signer.address,
-      contract: intent.contract,
-      function: intent.function,
-      kwargs: intent.kwargs,
-      signer: Object.assign(signer, { signTransaction: (tx: XianUnsignedTransaction) => this.signPreparedTransaction(state, tx) }),
-      chainId: activeChainId,
-      chi: parseIntentNumber(intent.chi, "chi"),
-      chiSupplied: parseIntentNumber(intent.chiSupplied, "chiSupplied"),
-      ...options
-    };
-
-    // The official client owns nonce release/quarantine semantics. Keeping one
-    // client per network makes that reservation manager effective across
-    // concurrent approvals handled by this controller.
     if (client.sendTx) {
-      return client.sendTx(request);
+      const sendTx = client.sendTx.bind(client);
+      let unsigned: XianUnsignedTransaction | undefined;
+      return this.submitWithIdentity(client, options, async (observe, broadcastOptions) => sendTx({
+        sender: signer.address,
+        contract: intent.contract,
+        function: intent.function,
+        kwargs: intent.kwargs,
+        signer: Object.assign(signer, { signTransaction: (tx: XianUnsignedTransaction) => {
+          unsigned = tx;
+          return this.signPreparedTransaction(state, tx);
+        } }),
+        chainId: activeChainId,
+        chi: parseIntentNumber(intent.chi, "chi"),
+        chiSupplied: parseIntentNumber(intent.chiSupplied, "chiSupplied"),
+        ...broadcastOptions,
+        onPreparedTransaction: (prepared) => observe(prepared, unsigned)
+      }));
     }
 
     // Custom clients used by embedders may not yet expose sendTx. Serialize the
@@ -2494,24 +2514,73 @@ export class WalletController {
     tx: XianUnsignedTransaction,
     options?: WalletSendOptions
   ): Promise<TransactionSubmission> {
-    const payload = tx.payload;
-    const scope = `${payload.chain_id}\u0000${payload.sender}\u0000${String(
-      payload.nonce
-    )}`;
-    if (this.preparedSendsInFlight.has(scope)) {
+    const client = this.currentClient(state);
+    return this.submitWithIdentity(client, options, async (observe, broadcastOptions) => {
+      const signed = await this.signPreparedTransaction(state, tx);
+      await observe(prepareTransaction(signed, "xian_vm_v2"), tx);
+      return client.broadcastTx(signed, broadcastOptions);
+    });
+  }
+
+  private async reserveTransactionNonce(
+    client: WalletNetworkClient, payload: XianUnsignedTransaction["payload"], txHash: string
+  ): Promise<string> {
+    const key = sendNonceKey(payload.chain_id, payload.sender, payload.nonce);
+    const networkNonce = await client.getNonce?.(payload.sender).catch(() => undefined);
+    const next = networkNonce === undefined ? undefined : BigInt(networkNonce);
+    if (next !== undefined && BigInt(payload.nonce) < next) {
+      throw new ProviderUnauthorizedError("transaction nonce was already used on this chain");
+    }
+    if (!await this.store.reserveSendNonce(key, txHash, next)) {
       throw new ProviderUnauthorizedError(
-        "another transaction with this sender, chain, and nonce is already being submitted"
+        "another transaction with this sender, chain, and nonce is already being submitted or awaiting confirmation"
       );
     }
-    this.preparedSendsInFlight.add(scope);
-    try {
-      const signedTx = await this.signPreparedTransaction(state, tx);
-      await options?.onPreparedTransaction?.(prepareTransaction(signedTx, "xian_vm_v2"));
-      const { onPreparedTransaction: _observer, ...broadcastOptions } = options ?? {};
-      return await this.currentClient(state).broadcastTx(signedTx, broadcastOptions);
-    } finally {
-      this.preparedSendsInFlight.delete(scope);
+    return key;
+  }
+
+  private async submitWithIdentity(
+    client: WalletNetworkClient,
+    options: WalletSendOptions | undefined,
+    submit: (
+      observe: (prepared: PreparedTransaction, transaction?: XianUnsignedTransaction) => Promise<void>,
+      options: Omit<WalletSendOptions, "onPreparedTransaction">
+    ) => Promise<TransactionSubmission>
+  ): Promise<TransactionSubmission> {
+    const { onPreparedTransaction, ...broadcastOptions } = options ?? {};
+    if (broadcastOptions.mode != null && !["async", "checktx", "commit"].includes(broadcastOptions.mode)) {
+      throw new Error("mode must be one of: async, checktx, commit");
     }
+    const identity: { txHash?: string; key?: string; payload?: XianUnsignedTransaction["payload"] } = {};
+    let result: TransactionSubmission;
+    try {
+      result = await submit(async (prepared, transaction) => {
+        const { txHash } = prepared;
+        const payload = transaction?.payload;
+        const key = payload && await this.reserveTransactionNonce(client, payload, txHash);
+        try {
+          await onPreparedTransaction?.(prepared);
+        } catch (error) {
+          if (key) await this.store.releaseSendNonce(key, txHash);
+          throw error;
+        }
+        Object.assign(identity, { txHash, key, payload });
+      }, broadcastOptions);
+    } catch (error) {
+      if (!identity.txHash) throw error;
+      // The signed identity was persisted and handed off for broadcast.
+      return {
+        submitted: true, admission: "unknown", finalized: false, txHash: identity.txHash,
+        mode: broadcastOptions.mode ?? "checktx", nonce: identity.payload?.nonce ?? 0,
+        chiSupplied: identity.payload?.chi_supplied ?? 0, response: {}
+      };
+    }
+    const txHash = identity.txHash ?? result.txHash;
+    const finalized = matchingReceipt(txHash, result.receipt);
+    if (identity.key && identity.txHash && (finalized || rejectedSubmission(result))) {
+      await this.store.releaseSendNonce(identity.key, identity.txHash).catch(() => undefined);
+    }
+    return { ...result, txHash, finalized, receipt: finalized ? result.receipt : undefined };
   }
 
   private async reportTransactionActivity(state: WalletActivityScope, activity: TransactionActivity): Promise<void> {
@@ -2541,26 +2610,33 @@ export class WalletController {
     intent: XianTransactionIntent,
     options: WalletSendOptions
   ): Promise<TransactionSubmission> {
+    return this.sendWithActivity(state, intent, options, (settings) =>
+      this.sendCallTransaction(state, intent, settings));
+  }
+
+  private async sendWithActivity(
+    state: StoredWalletState,
+    call: WalletActivityCall,
+    options: WalletSendOptions,
+    submit: (options: WalletSendOptions) => Promise<TransactionSubmission>
+  ): Promise<TransactionSubmission> {
     const client = this.currentClient(state);
-    const waitForReceipt = options.waitForTx && client.waitForTx !== undefined;
-    const { contract, function: fn, kwargs } = intent;
-    const call = { contract, function: fn, kwargs };
-    const submission = await this.sendCallTransaction(
-      state, intent, waitForReceipt ? { ...options, waitForTx: false } : options
-    );
+    const waitForReceipt = options.waitForTx && client.waitForTx?.bind(client);
+    const submission = await submit(waitForReceipt ? { ...options, waitForTx: false } : options);
     await this.recordSubmissionActivity(state, call, submission);
-    if (!waitForReceipt || !client.waitForTx || !submission.submitted ||
-        submission.admission === "rejected" || submission.finalized || !submission.txHash) {
+    const { txHash } = submission;
+    if (!waitForReceipt || rejectedSubmission(submission) || submission.finalized || !txHash) {
       return submission;
     }
-    try {
-      const { timeoutMs, pollIntervalMs } = options;
-      const receipt = await client.waitForTx(submission.txHash, { timeoutMs, pollIntervalMs });
-      return this.recordSubmissionActivity(state, call, { ...submission, receipt, finalized: true });
-    } catch (error) {
-      if (!(error instanceof TxTimeoutError)) throw error;
-      return submission;
+    const { timeoutMs, pollIntervalMs } = options;
+    const receipt = await waitForReceipt(txHash, { timeoutMs, pollIntervalMs }).catch(() => undefined);
+    if (!matchingReceipt(txHash, receipt)) return submission;
+    const chainId = await this.signingChainId(state).catch(() => undefined);
+    if (chainId && state.publicKey) {
+      const key = sendNonceKey(chainId, state.publicKey, submission.nonce);
+      await this.store.releaseSendNonce(key, txHash).catch(() => undefined);
     }
+    return this.recordSubmissionActivity(state, call, { ...submission, receipt, finalized: true });
   }
 
   private async executeApprovedRequest(
@@ -2580,7 +2656,7 @@ export class WalletController {
         throw new Error("approval execution is no longer active");
       }
       await this.store.saveRequestState({ ...pending, execution: {
-        ...pending.execution, txHash: prepared.txHash, signedJson: prepared.json
+        ...pending.execution, txHash: prepared.txHash
       } });
     } : undefined;
 
@@ -2698,14 +2774,14 @@ export class WalletController {
           firstParamObject(request.params);
 
         const transaction = tx as XianUnsignedTransaction;
-        const result = await this.sendPreparedTransaction(state, transaction, {
+        const result = await this.sendWithActivity(state, transaction.payload, {
           onPreparedTransaction,
           mode: mode as BroadcastMode | undefined,
           waitForTx: waitForTx as boolean | undefined,
           timeoutMs: timeoutMs as number | undefined,
           pollIntervalMs: pollIntervalMs as number | undefined
-        });
-        return this.recordSubmissionActivity(state, transaction.payload, result);
+        }, (options) => this.sendPreparedTransaction(state, transaction, options));
+        return providerTransactionOutcome(result);
       }
 
       case "xian_sendCall": {
@@ -2713,13 +2789,14 @@ export class WalletController {
         await this.requireUnlockedSigner();
         const { intent, mode, waitForTx, timeoutMs, pollIntervalMs } =
           firstParamObject(request.params);
-        return this.sendCallWithActivity(state, intent as XianTransactionIntent, {
+        const result = await this.sendCallWithActivity(state, intent as XianTransactionIntent, {
           onPreparedTransaction,
           mode: mode as BroadcastMode | undefined,
           waitForTx: waitForTx as boolean | undefined,
           timeoutMs: timeoutMs as number | undefined,
           pollIntervalMs: pollIntervalMs as number | undefined
         });
+        return providerTransactionOutcome(result);
       }
 
       default:
@@ -4434,10 +4511,17 @@ export class WalletController {
     }
 
     if (state.status === "pending" && state.execution && !isApprovalResolutionActive(this.store, state.approvalId)) {
+      if (state.execution.txHash) {
+        const result = await this.fulfillRequest(state, {
+          status: "pending", txHash: state.execution.txHash,
+          admission: "unknown", submitted: true, finalized: false
+        });
+        if (options?.consume) await this.store.deleteRequestState(requestId);
+        return result;
+      }
       return this.rejectRequest(state, {
         name: "SubmissionInterruptedError",
-        message: "Wallet execution was interrupted; check the transaction before creating another request",
-        data: { txHash: state.execution.txHash, submissionMayHaveOccurred: true }
+        message: "Wallet execution was interrupted before the transaction was prepared"
       });
     }
 

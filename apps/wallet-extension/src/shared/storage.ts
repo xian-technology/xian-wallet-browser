@@ -35,6 +35,7 @@ interface WalletStorageEnvelope {
   wallet: StoredWalletState | null;
   providerRequests: Record<string, StoredProviderRequest>;
   approvals: Record<string, PersistedApproval>;
+  sendNonces: Record<string, string>;
 }
 
 function emptyEnvelope(): WalletStorageEnvelope {
@@ -42,7 +43,8 @@ function emptyEnvelope(): WalletStorageEnvelope {
     version: STORAGE_SCHEMA_VERSION,
     wallet: null,
     providerRequests: {},
-    approvals: {}
+    approvals: {},
+    sendNonces: {}
   };
 }
 
@@ -548,7 +550,12 @@ async function loadEnvelope(): Promise<WalletStorageEnvelope> {
       version: STORAGE_SCHEMA_VERSION,
       wallet: normalizeWalletState(decoded.wallet),
       providerRequests: normalizeRequestStates(decoded.providerRequests),
-      approvals: normalizeApprovals(decoded.approvals)
+      approvals: normalizeApprovals(decoded.approvals),
+      sendNonces: isRecord(decoded.sendNonces)
+        ? Object.fromEntries(Object.entries(decoded.sendNonces).filter(
+            (entry): entry is [string, string] => typeof entry[1] === "string"
+          ))
+        : {}
     };
   }
 
@@ -663,6 +670,36 @@ export async function loadRequestState(
   requestId: string
 ): Promise<StoredProviderRequest | null> {
   return (await loadEnvelope()).providerRequests[requestId] ?? null;
+}
+
+export async function reserveSendNonce(key: string, txHash: string, committedNextNonce?: bigint): Promise<boolean> {
+  let reserved = false;
+  await updateEnvelope((envelope) => {
+    if (Object.hasOwn(envelope.sendNonces, key)) return envelope;
+    const sendNonces = { ...envelope.sendNonces };
+    if (committedNextNonce !== undefined) {
+      const [chain, sender] = JSON.parse(key) as [string, string, string];
+      for (const previous of Object.keys(sendNonces)) {
+        const [previousChain, previousSender, nonce] = JSON.parse(previous) as [string, string, string];
+        if (previousChain === chain && previousSender === sender && BigInt(nonce) < committedNextNonce) {
+          delete sendNonces[previous];
+        }
+      }
+    }
+    reserved = true;
+    sendNonces[key] = txHash;
+    return { ...envelope, sendNonces };
+  });
+  return reserved;
+}
+
+export async function releaseSendNonce(key: string, txHash: string): Promise<void> {
+  await updateEnvelope((envelope) => {
+    if (envelope.sendNonces[key] !== txHash) return envelope;
+    const sendNonces = { ...envelope.sendNonces };
+    delete sendNonces[key];
+    return { ...envelope, sendNonces };
+  });
 }
 
 export async function saveRequestState(state: StoredProviderRequest): Promise<void> {

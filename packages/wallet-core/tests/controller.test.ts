@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { prepareTransaction, TxTimeoutError, verifyXianMessage } from "@xian-tech/client";
+import { prepareTransaction, TransportError, TxTimeoutError, verifyXianMessage } from "@xian-tech/client";
 
 import type {
   TransactionSubmission,
@@ -39,6 +39,7 @@ function createStore(): MemoryStore {
   let unlockedSession: StoredUnlockedSession | null = null;
   const requests: Record<string, StoredProviderRequest> = {};
   const approvals: Record<string, PersistedApproval> = {};
+  const sendNonces = new Map<string, string>();
 
   return {
     async loadState() {
@@ -63,6 +64,14 @@ function createStore(): MemoryStore {
     },
     async clearUnlockedSession() {
       unlockedSession = null;
+    },
+    async reserveSendNonce(key, txHash) {
+      if (sendNonces.has(key)) return false;
+      sendNonces.set(key, txHash);
+      return true;
+    },
+    async releaseSendNonce(key, txHash) {
+      if (sendNonces.get(key) === txHash) sendNonces.delete(key);
     },
     async loadRequestState(requestId) {
       return requests[requestId] ?? null;
@@ -104,6 +113,7 @@ function createStore(): MemoryStore {
 }
 
 function createClient(): WalletNetworkClient {
+  let nonce = 7;
   return {
     getChainId: vi.fn(async () => "xian-local"),
     getState: vi.fn(async () => null),
@@ -148,7 +158,7 @@ function createClient(): WalletNetworkClient {
         contract: intent.contract,
         function: intent.function,
         kwargs: intent.kwargs,
-        nonce: 7,
+        nonce: nonce++,
         sender: intent.sender,
         chi_supplied: intent.chiSupplied ?? intent.chi ?? 50_000
       }
@@ -193,7 +203,7 @@ describe("@xian-tech/wallet-core controller", () => {
     await expect(controller.sendDirectTransaction({
       reviewedContext: signingContextForPopup(await controller.getPopupState()),
       contract: "currency", function: "transfer", kwargs: { to: "bob", amount: 1 }, chi: 500
-    })).resolves.toEqual(refusal);
+    })).resolves.toMatchObject({ ...refusal, txHash: expect.stringMatching(/^[a-f0-9]{64}$/i) });
     expect(recordTransactionActivity).not.toHaveBeenCalled();
   });
 
@@ -238,14 +248,15 @@ describe("@xian-tech/wallet-core controller", () => {
     await controller.switchAccount(secondary.activeAccountIndex);
     await controller.switchNetwork("other");
     finish();
+    const txHash = prepareTransaction(vi.mocked(client.broadcastTx).mock.calls[0]![0], "xian_vm_v2").txHash;
     await expect(sending).resolves.toMatchObject(source === "popup"
-      ? { txHash: "ABC123" }
-      : { status: "fulfilled", result: { txHash: "ABC123" } });
+      ? { txHash }
+      : { status: "fulfilled", result: { txHash } });
 
     expect(store.current()).toMatchObject({ activeNetworkId: "other", publicKey: secondary.publicKey });
     expect(recordTransactionActivity).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       scope: { publicKey: original.publicKey, activeNetworkId: original.activeNetworkId, rpcUrl: original.rpcUrl },
-      txHash: "ABC123",
+      txHash,
       status: "accepted",
       call: expect.objectContaining({ contract: call.contract, function: call.function, kwargs: call.kwargs })
     }));
@@ -536,7 +547,7 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(status.status).toBe("fulfilled");
     expect((status.status === "fulfilled"
       ? (status.result as TransactionSubmission).txHash
-      : null)).toBe("ABC123");
+      : null)).toMatch(/^[a-f0-9]{64}$/i);
     expect(client.buildTx).toHaveBeenCalledWith(
       expect.objectContaining({
         contract: "currency",
@@ -652,42 +663,30 @@ describe("@xian-tech/wallet-core controller", () => {
 
 
 
-  it("rejects concurrent broadcasts of prebuilt transactions with the same nonce", async () => {
+  it("guards a prebuilt nonce across concurrent sends, a lost reply and a restart", async () => {
     const store = createStore();
     const client = createClient();
     let releaseBroadcast!: () => void;
     const broadcastGate = new Promise<void>((resolve) => {
       releaseBroadcast = resolve;
     });
-    client.broadcastTx = vi.fn(async (tx) => {
+    client.broadcastTx = vi.fn(async () => {
       await broadcastGate;
-      return {
-        submitted: true,
-        admission: "accepted",
-        finalized: false,
-        txHash: "TX-7",
-        mode: "checktx" as const,
-        nonce: tx.payload.nonce,
-        chiSupplied: tx.payload.chi_supplied,
-        response: {}
-      };
+      throw new TransportError("broadcast reply timed out");
     });
-    const controller = new WalletController({
-      wallet: {
-        id: "xian-wallet",
-        name: "Xian Wallet",
-        rdns: "org.xian.wallet"
-      },
+    const options = {
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "0.1.0-test",
       store,
       createClient: () => client,
       onApprovalRequested: vi.fn(async () => undefined),
-      createId: vi
-        .fn()
+      createId: vi.fn()
         .mockReturnValueOnce("approval-connect")
         .mockReturnValueOnce("approval-send-1")
         .mockReturnValueOnce("approval-send-2")
-    });
+        .mockReturnValueOnce("approval-send-3"),
+    };
+    const controller = new WalletController(options);
 
     await controller.createOrImportWallet({
       password: "secret",
@@ -728,6 +727,19 @@ describe("@xian-tech/wallet-core controller", () => {
 
     releaseBroadcast();
     await firstResolution;
+    const sent = vi.mocked(client.broadcastTx).mock.calls[0]![0];
+    const { txHash } = prepareTransaction(sent, "xian_vm_v2");
+    expect(await controller.getProviderRequestStatus("request-send-1", { consume: true })).toMatchObject({
+      status: "fulfilled",
+      result: { status: "pending", admission: "unknown", finalized: false, txHash },
+    });
+
+    const restarted = new WalletController(options);
+    await restarted.startProviderRequest("request-send-3", ORIGIN, request);
+    await restarted.resolveApproval("approval-send-3", true);
+    expect(await restarted.getProviderRequestStatus("request-send-3")).toMatchObject({
+      status: "rejected", error: { message: expect.stringContaining("awaiting confirmation") },
+    });
     expect(client.broadcastTx).toHaveBeenCalledTimes(1);
   });
 
@@ -1186,7 +1198,7 @@ describe("@xian-tech/wallet-core controller", () => {
     ).resolves.toMatchObject({
       status: "fulfilled",
       result: expect.objectContaining({
-        txHash: "ABC123"
+        txHash: expect.stringMatching(/^[a-f0-9]{64}$/i)
       })
     });
 
@@ -1317,7 +1329,7 @@ describe("@xian-tech/wallet-core controller", () => {
     ).resolves.toMatchObject({
       status: "fulfilled",
       result: expect.objectContaining({
-        txHash: "ABC123"
+        txHash: expect.stringMatching(/^[a-f0-9]{64}$/i)
       })
     });
 
@@ -3132,20 +3144,20 @@ describe("approval execution recovery", () => {
     expect(await controller.getProviderRequestStatus("send-request")).toMatchObject({ status: "fulfilled" });
   });
 
-  it("persists prepared identity before submission and exposes it on an uncertain failure", async () => {
+  it("persists prepared identity before submission and returns the pending hash after a lost reply", async () => {
     const { controller, client, store, options } = await pendingSendApproval();
     const secondController = new WalletController(options);
     client.sendTx = vi.fn(async (request) => {
       await request.onPreparedTransaction!({ txHash: "KNOWN-HASH", json: "signed-json", rpcHex: "hex" });
       expect((await store.loadRequestState("send-request"))?.execution).toMatchObject({
-        txHash: "KNOWN-HASH", signedJson: "signed-json"
+        txHash: "KNOWN-HASH"
       });
       expect(await secondController.getProviderRequestStatus("send-request")).toMatchObject({ status: "pending" });
-      throw new Error("response lost");
+      throw new TransportError("response lost");
     });
     await controller.resolveApproval("send", true);
     expect(await controller.getProviderRequestStatus("send-request")).toMatchObject({
-      status: "rejected", error: { data: { txHash: "KNOWN-HASH", submissionMayHaveOccurred: true } }
+      status: "fulfilled", result: { status: "pending", txHash: "KNOWN-HASH", admission: "unknown", finalized: false }
     });
   });
 
@@ -3157,7 +3169,7 @@ describe("approval execution recovery", () => {
     await restarted.resolveApproval("send", true);
     expect(client.sendTx).not.toHaveBeenCalled();
     expect(await restarted.getProviderRequestStatus("send-request")).toMatchObject({
-      status: "rejected", error: { name: "SubmissionInterruptedError", data: { txHash: "KNOWN-HASH", submissionMayHaveOccurred: true } }
+      status: "fulfilled", result: { status: "pending", txHash: "KNOWN-HASH", admission: "unknown" }
     });
   });
 });
@@ -3601,7 +3613,7 @@ describe("wallet session cancellation", () => {
       const recordActivity = vi.fn(async () => undefined);
       const waitForTx = vi.fn(async () => {
         expect(recordActivity).toHaveBeenCalledWith(expect.objectContaining({
-          txHash: "ABC123", status: "accepted"
+          txHash: expect.stringMatching(/^[a-f0-9]{64}$/i), status: "accepted"
         }));
         throw new TxTimeoutError("receipt not yet available");
       });
@@ -3620,8 +3632,8 @@ describe("wallet session cancellation", () => {
       await expect(controller.sendDirectTransaction({
         reviewedContext: signingContextForPopup(await controller.getPopupState()),
         contract: "currency", function: "transfer", kwargs: { to: "bob", amount: "5" }, chi: 500
-      })).resolves.toMatchObject({ txHash: "ABC123", admission: "accepted", finalized: false });
-      expect(waitForTx).toHaveBeenCalledExactlyOnceWith("ABC123", {
+      })).resolves.toMatchObject({ txHash: expect.stringMatching(/^[a-f0-9]{64}$/i), admission: "accepted", finalized: false });
+      expect(waitForTx).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[a-f0-9]{64}$/i), {
         timeoutMs: undefined, pollIntervalMs: undefined
       });
     });

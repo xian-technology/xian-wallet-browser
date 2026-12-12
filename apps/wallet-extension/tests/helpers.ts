@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -270,19 +271,18 @@ export async function startMockRpcServer(options?: {
   /** Fails every simulated call except balance_of with this result. */
   simulationFailure?: string;
   nextNonce?: number;
-  txHash?: string;
   broadcastCheckCode?: number;
   broadcastDeliverCode?: number;
   broadcastLog?: string;
 }) {
   const chainId = options?.chainId ?? "xian-local";
   const nextNonce = options?.nextNonce ?? 7;
-  const txHash = options?.txHash ?? "ABC123";
   const broadcastCheckCode = options?.broadcastCheckCode ?? 0;
   const broadcastDeliverCode = options?.broadcastDeliverCode ?? 0;
   const broadcastLog = options?.broadcastLog ?? "";
   const requests: string[] = [];
   const broadcastTransactions: XianSignedTransaction[] = [];
+  const broadcastHashes: string[] = [];
 
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -294,22 +294,24 @@ export async function startMockRpcServer(options?: {
       request.on("end", () => {
         const rpc = JSON.parse(body) as { id: number; method: string; params: { tx: string } };
         const reply = (result: object) => {
-          const transaction = decodeSubmittedTransaction(Buffer.from(rpc.params.tx, "base64"), "xian_vm_v2") as XianSignedTransaction;
+          const wire = Buffer.from(rpc.params.tx, "base64");
+          const transaction = decodeSubmittedTransaction(wire, "xian_vm_v2") as XianSignedTransaction;
+          const hash = createHash("sha256").update(wire).digest("hex").toUpperCase();
+          broadcastHashes.push(hash);
           broadcastTransactions.push(transaction);
           requests.push(`JSON-RPC ${rpc.method}`);
-          json(response, 200, { jsonrpc: "2.0", id: rpc.id, result });
+          json(response, 200, { jsonrpc: "2.0", id: rpc.id, result: { hash, ...result } });
         };
         const checkTx = { code: broadcastCheckCode, log: broadcastCheckCode === 0 ? "" : broadcastLog };
         switch (rpc.method) {
           case "broadcast_tx_sync":
-            reply({ hash: txHash, ...checkTx });
+            reply(checkTx);
             break;
           case "broadcast_tx_async":
-            reply({ hash: txHash });
+            reply({});
             break;
           case "broadcast_tx_commit":
             reply({
-              hash: txHash,
               height: "1",
               check_tx: checkTx,
               tx_result: { code: broadcastDeliverCode, log: broadcastDeliverCode === 0 ? "" : broadcastLog }
@@ -439,10 +441,15 @@ export async function startMockRpcServer(options?: {
         });
         return;
       }
-      case "/tx":
+      case "/tx": {
+        const hash = (url.searchParams.get("hash") ?? "").replace(/^0x/i, "").toUpperCase();
+        if (!broadcastHashes.includes(hash)) {
+          json(response, 200, { error: { code: -32603, message: "transaction not found" } });
+          return;
+        }
         json(response, 200, {
           result: {
-            hash: txHash,
+            hash,
             height: "1",
             tx_result:
               broadcastDeliverCode === 0
@@ -455,6 +462,7 @@ export async function startMockRpcServer(options?: {
           }
         });
         return;
+      }
       default:
         json(response, 404, {
           error: `unsupported test RPC route: ${url.pathname}`
@@ -470,7 +478,7 @@ export async function startMockRpcServer(options?: {
   return {
     chainId,
     nextNonce,
-    txHash,
+    broadcastHashes,
     requests,
     broadcastTransactions,
     url: `http://127.0.0.1:${address.port}`,

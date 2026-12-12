@@ -107,7 +107,7 @@ export interface StoredProviderRequest {
   updatedAt: number;
   status: StoredProviderRequestStatus;
   approvalId?: string;
-  execution?: { startedAt: number; txHash?: string; signedJson?: string };
+  execution?: { startedAt: number; txHash?: string };
   result?: unknown;
   error?: WalletSerializedError;
 }
@@ -130,6 +130,8 @@ export interface WalletControllerStore extends WalletStateStore {
   loadUnlockedSession(): Promise<StoredUnlockedSession | null>;
   saveUnlockedSession(state: StoredUnlockedSession): Promise<void>;
   clearUnlockedSession(): Promise<void>;
+  reserveSendNonce(key: string, txHash: string, committedNextNonce?: bigint): Promise<boolean>;
+  releaseSendNonce(key: string, txHash: string): Promise<void>;
   loadRequestState(requestId: string): Promise<StoredProviderRequest | null>;
   saveRequestState(state: StoredProviderRequest): Promise<void>;
   deleteRequestState(requestId: string): Promise<void>;

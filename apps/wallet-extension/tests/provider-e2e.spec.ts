@@ -250,8 +250,7 @@ test("approves connect and send-call requests through the injected provider brid
     chiRate: 25,
     // 498 simulated + the 2-chi margin = 500 supplied.
     chiEstimate: 498,
-    nextNonce: 12,
-    txHash: "ABC123"
+    nextNonce: 12
   });
   const dapp = await startDappServer();
   const { context, extensionId, userDataDir } = await launchExtension();
@@ -352,7 +351,8 @@ test("approves connect and send-call requests through the injected provider brid
       status: "fulfilled",
       result: expect.objectContaining({
         admission: "accepted",
-        txHash: "ABC123",
+        txHash: rpc.broadcastHashes[0],
+        status: "pending",
         nonce: 12,
         chiSupplied: 500
       })
@@ -402,12 +402,12 @@ test("approves connect and send-call requests through the injected provider brid
       waitForInjectedProviderResult(dappPage, "auto-send-call-1"),
       waitForInjectedProviderResult(dappPage, "auto-send-call-2")
     ]);
-    expect(autoSendResults).toEqual([
+    expect(autoSendResults).toEqual(expect.arrayContaining([
       {
         status: "fulfilled",
         result: expect.objectContaining({
           admission: "accepted",
-          txHash: "ABC123",
+          txHash: rpc.broadcastHashes[1],
           chiSupplied: 500
         })
       },
@@ -415,11 +415,11 @@ test("approves connect and send-call requests through the injected provider brid
         status: "fulfilled",
         result: expect.objectContaining({
           admission: "accepted",
-          txHash: "ABC123",
+          txHash: rpc.broadcastHashes[2],
           chiSupplied: 500
         })
       }
-    ]);
+    ]));
     expect(
       autoSendResults
         .map((entry) =>
@@ -457,7 +457,7 @@ test("approves connect and send-call requests through the injected provider brid
       status: "fulfilled",
       result: expect.objectContaining({
         admission: "accepted",
-        txHash: "ABC123",
+        txHash: rpc.broadcastHashes[3],
         nonce: 15,
         chiSupplied: 500
       })
@@ -474,9 +474,9 @@ test("approves connect and send-call requests through the injected provider brid
 
     await expect
       .poll(() => readLocalActivityTxs(popup, networkKey))
-      .toEqual([
+      .toEqual(expect.arrayContaining([
         expect.objectContaining({
-          tx_hash: "ABC123",
+          tx_hash: rpc.broadcastHashes[3],
           sender: account,
           contract: "currency",
           function: "transfer",
@@ -490,7 +490,7 @@ test("approves connect and send-call requests through the injected provider brid
             }
           })
         })
-      ]);
+      ]));
   } finally {
     await cleanupExtension(context, userDataDir);
     await dapp.close();
@@ -609,8 +609,7 @@ test("sends to the canonical recipient and shows linked notifications after dire
     chainId: "xian-local",
     chiRate: 25,
     chiEstimate: 500,
-    nextNonce: 12,
-    txHash: "DIRECT123"
+    nextNonce: 12
   });
   const { context, extensionId, userDataDir } = await launchExtension();
 
@@ -635,8 +634,8 @@ test("sends to the canonical recipient and shows linked notifications after dire
     await popup.getByRole("button", { name: "Send Transaction" }).click();
 
     const toast = popup.locator(".flash-toast");
-    const expectedTxHref = `${rpc.url}/explorer/tx/DIRECT123`;
     await expect(toast).toContainText("Transaction sent.");
+    const expectedTxHref = `${rpc.url}/explorer/tx/${rpc.broadcastHashes[0]}`;
     await expect(
       toast.getByRole("link", { name: /View transaction/ })
     ).toHaveAttribute("href", expectedTxHref);
@@ -676,7 +675,6 @@ test("reports a direct send that ran out of chi as a state change, not a success
     chiRate: 25,
     chiEstimate: 500,
     nextNonce: 12,
-    txHash: "DIRECT124",
     broadcastDeliverCode: 1,
     broadcastLog: "Out of chi."
   });
@@ -711,7 +709,7 @@ test("reports a direct send that ran out of chi as a state change, not a success
     }>(popup, { type: "wallet_get_popup_state" });
     const networkKey = `${state.activeNetworkId ?? state.rpcUrl}|${state.rpcUrl}|${state.publicKey}`;
     await expect.poll(() => readLocalActivityTxs(popup, networkKey)).toEqual([
-      expect.objectContaining({ tx_hash: "DIRECT124", local_status: "finalized", success: false })
+      expect.objectContaining({ tx_hash: rpc.broadcastHashes[0], local_status: "finalized", success: false })
     ]);
   } finally {
     await cleanupExtension(context, userDataDir);
@@ -983,8 +981,7 @@ test("keeps an inline approval scrolled while wallet data refreshes", async () =
     chainId: "xian-local",
     chiRate: 25,
     chiEstimate: 500,
-    nextNonce: 21,
-    txHash: "INLINE123"
+    nextNonce: 21
   });
   const dapp = await startDappServer();
   const { context, extensionId, userDataDir } = await launchExtension();

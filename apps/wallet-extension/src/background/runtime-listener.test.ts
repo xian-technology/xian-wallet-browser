@@ -73,6 +73,8 @@ const fakes = vi.hoisted(() => {
     "loadUnlockedSession",
     "loadWalletShellMode",
     "loadWalletState",
+    "reserveSendNonce",
+    "releaseSendNonce",
     "replaceWalletState",
     "saveApprovalState",
     "saveAutoLock",
