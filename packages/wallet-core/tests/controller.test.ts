@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { prepareTransaction, TransportError, TxTimeoutError, verifyXianMessage } from "@xian-tech/client";
+import { prepareTransaction, TransportError, TxTimeoutError, verifyXianMessage, XianClient } from "@xian-tech/client";
 
 import type {
   TransactionSubmission,
@@ -661,7 +661,42 @@ describe("@xian-tech/wallet-core controller", () => {
     });
   });
 
+  it("retains both pending nonces when automatic sends overlap before signing", async () => {
+    const store = createStore();
+    const client = createClient();
+    const sdk = new XianClient({ rpcUrl: "http://localhost", vmProfile: "xian_vm_v2" });
+    let nextNonce = 7;
+    sdk.getNonce = async () => nextNonce;
+    sdk.broadcastTx = client.broadcastTx;
+    let startSigning!: () => void;
+    const ready = new Promise<void>((resolve) => { startSigning = resolve; });
+    let started = 0;
+    client.sendTx = async (request) => {
+      if (++started === 2) startSigning();
+      await ready;
+      return sdk.sendTx(request);
+    };
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store, createClient: () => client
+    });
+    const { popupState } = await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+    const send = (to: string) => controller.sendDirectTransaction({
+      reviewedContext: signingContextForPopup(popupState),
+      contract: "currency", function: "transfer", kwargs: { to, amount: 1 }, chi: 500
+    });
 
+    await expect(Promise.all([send("alice"), send("bob")])).resolves.toMatchObject([
+      { nonce: 7 }, { nonce: 8 }
+    ]);
+    // A restarted SDK can see either nonce while the transactions are pending.
+    for (const nonce of [7, 8]) {
+      nextNonce = nonce;
+      await sdk.resetNonceReservation(popupState.publicKey!, "xian-local");
+      await expect(send("carol")).rejects.toThrow("awaiting confirmation");
+    }
+    expect(client.broadcastTx).toHaveBeenCalledTimes(2);
+  });
 
   it("guards a prebuilt nonce across concurrent sends, a lost reply and a restart", async () => {
     const store = createStore();

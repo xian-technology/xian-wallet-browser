@@ -26,6 +26,7 @@ import {
   type TransactionReceipt,
   type TransactionSubmission,
   type WaitForTxOptions,
+  type XianSigner,
   Ed25519Signer,
   XianClient
 } from "@xian-tech/client";
@@ -253,7 +254,7 @@ export interface WalletNetworkClient {
     contract: string;
     function: string;
     kwargs: Record<string, unknown>;
-    signer: Ed25519Signer;
+    signer: XianSigner;
     chainId?: string;
     chi?: number | bigint;
     chiSupplied?: number | bigint;
@@ -2436,7 +2437,8 @@ export class WalletController {
     options?: WalletSendOptions
   ): Promise<TransactionSubmission> {
     const signer = await this.requireSignerForState(state);
-    assertExpectedSender(intent.expectedSender, signer.address);
+    const sender = signer.address;
+    assertExpectedSender(intent.expectedSender, sender);
     const client = this.currentClient(state);
     const activeChainId = await this.signingChainId(state);
     if (intent.chainId && intent.chainId !== activeChainId) {
@@ -2448,15 +2450,20 @@ export class WalletController {
     if (client.sendTx) {
       const sendTx = client.sendTx.bind(client);
       let unsigned: XianUnsignedTransaction | undefined;
-      return this.submitWithIdentity(client, options, async (observe, broadcastOptions) => sendTx({
-        sender: signer.address,
+      return this.submitWithIdentity(client, options, (observe, broadcastOptions) => sendTx({
+        sender,
         contract: intent.contract,
         function: intent.function,
         kwargs: intent.kwargs,
-        signer: Object.assign(signer, { signTransaction: (tx: XianUnsignedTransaction) => {
-          unsigned = tx;
-          return this.signPreparedTransaction(state, tx);
-        } }),
+        // Each in-flight request must capture its own transaction before broadcast.
+        signer: {
+          getAddress: () => sender,
+          signMessage: signer.signMessage.bind(signer),
+          signTransaction: (tx) => {
+            unsigned = tx;
+            return this.signPreparedTransaction(state, tx);
+          }
+        },
         chainId: activeChainId,
         chi: parseIntentNumber(intent.chi, "chi"),
         chiSupplied: parseIntentNumber(intent.chiSupplied, "chiSupplied"),
@@ -2468,7 +2475,7 @@ export class WalletController {
     // Custom clients used by embedders may not yet expose sendTx. Serialize the
     // full build/sign/broadcast lifecycle so two automatic sends cannot take the
     // same network nonce concurrently.
-    const scope = `${activeChainId}\u0000${signer.address}`;
+    const scope = `${activeChainId}\u0000${sender}`;
     return this.runAutomaticSendExclusive(scope, async () => {
       const tx = await this.prepareTransaction(state, intent);
       return this.sendPreparedTransaction(state, tx, options);

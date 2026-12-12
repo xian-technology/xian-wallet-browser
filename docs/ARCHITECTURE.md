@@ -37,6 +37,10 @@ Design boundaries:
 - one cached `XianClient` per network keeps SDK nonce reservation and ambiguous
   broadcast quarantine effective across concurrent approvals; automatic
   `sendCall` and direct-wallet sends use that ordered lifecycle
+- each automatic send gets its own SDK `XianSigner`. A custom
+  `WalletNetworkClient.sendTx` must use its `signTransaction` callback and await
+  `onPreparedTransaction` before broadcast. This binds the pending nonce to
+  the correct signed transaction when approvals overlap.
 - prepared transactions remain explicit-nonce snapshots, while wallet-core
   rejects concurrent broadcasts with the same chain, sender, and nonce
 - wallet-core reports transaction observations with the account and network
