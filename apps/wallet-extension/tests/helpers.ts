@@ -266,7 +266,7 @@ export async function startMockRpcServer(options?: {
   contractSources?: Record<string, string | null>;
   chiRate?: number | string | null;
   chiEstimate?: number | null;
-  /** balance_of answers per token contract (decimal text). */
+  /** Committed XIAN and simulated token balances (decimal text). */
   balances?: Record<string, string>;
   /** Fails every simulated call except balance_of with this result. */
   simulationFailure?: string;
@@ -376,6 +376,12 @@ export async function startMockRpcServer(options?: {
               }
             }
           });
+          return;
+        }
+        if (queryPath.startsWith("/get/currency.balances:")) {
+          const balance = options?.balances?.currency;
+          const value = balance === undefined ? "AA==" : base64(balance);
+          json(response, 200, { result: { response: { code: 0, info: "decimal", value } } });
           return;
         }
         if (queryPath.startsWith("/simulate_tx/")) {

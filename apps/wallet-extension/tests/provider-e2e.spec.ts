@@ -606,6 +606,7 @@ test("keeps home and receive views inside the compact wallet width", async () =>
 
 test("sends to the canonical recipient and shows linked notifications after direct wallet send", async () => {
   const rpc = await startMockRpcServer({
+    balances: { currency: "100" },
     chainId: "xian-local",
     chiRate: 25,
     chiEstimate: 500,
@@ -671,6 +672,7 @@ test("sends to the canonical recipient and shows linked notifications after dire
 
 test("reports a direct send that ran out of chi as a state change, not a success", async () => {
   const rpc = await startMockRpcServer({
+    balances: { currency: "100" },
     chainId: "xian-local",
     chiRate: 25,
     chiEstimate: 500,
@@ -741,7 +743,7 @@ async function reviewDirectSend(
 }
 
 test("requires a fresh direct-send review after another wallet page changes the network", async () => {
-  const first = await startMockRpcServer({ chiRate: 20, chiEstimate: 100 });
+  const first = await startMockRpcServer({ chiRate: 20, chiEstimate: 100, balances: { currency: "100" } });
   const second = await startMockRpcServer({ chiRate: 20, chiEstimate: 100 });
   const { popup, context, userDataDir } = await reviewDirectSend(first, "1");
   try {
