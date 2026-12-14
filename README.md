@@ -112,6 +112,8 @@ settings.
 
 RPC presets require HTTP or HTTPS URLs. Remote HTTP endpoints require explicit
 HTTP opt-in; loopback HTTP endpoints work without that opt-in.
+Set the expected chain ID even when using a local RPC proxy. Account security
+and Receive check it against the node before using its account registry.
 
 For dapp testing, pair it with the `xian-js` browser example:
 

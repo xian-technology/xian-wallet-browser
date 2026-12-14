@@ -1259,10 +1259,11 @@ export class WalletController {
   }
 
   private accountContext(state: StoredWalletState): string {
-    return JSON.stringify([state.walletEncryptionSalt, state.publicKey, state.activeNetworkId, state.rpcUrl]);
+    const preset = this.activeNetworkPreset(state);
+    return JSON.stringify([state.walletEncryptionSalt, state.publicKey, preset.id, state.rpcUrl, preset.chainId]);
   }
 
-  private async accountVault(state: StoredWalletState): Promise<AccountVault> {
+  private async accountVault(state: StoredWalletState, client = this.currentClient(state)): Promise<AccountVault> {
     const generation = this.sessionGeneration;
     const sessionKey = await this.requireUnlockedSessionKey();
     const assertContext = async () => {
@@ -1273,7 +1274,6 @@ export class WalletController {
         throw new Error("wallet locked or changed during account operation");
       return latest;
     };
-    const client = this.currentClient(state);
     return new AccountVault({
       load: async () => {
         const latest = await assertContext();
@@ -1300,7 +1300,11 @@ export class WalletController {
   private async runAccountSecurity(input: { action: "begin" | "export" | "verify" | "submit" | "status" | "retry" | "restore" | "activate" | "archive" | "receive"; operation?: AccountOperation; role?: AccountKeyRole; file?: string; password?: string; sender?: string }): Promise<unknown> {
     const generation = this.sessionGeneration;
     const state = this.requireStoredWallet(await this.loadWalletState());
-    const vault = await this.accountVault(state);
+    // The SDK caches the first chain ID. Check the live endpoint on each
+    // account operation without replacing the nonce owner for regular sends.
+    const client = this.currentClient(state, { fresh: true });
+    const vault = await this.accountVault(state, client);
+    const chainId = await this.signingChainId(state, client);
     const sender = input.sender || state.publicKey;
     if (input.action === "begin") {
       this.accountDraft = null;
@@ -1313,7 +1317,7 @@ export class WalletController {
         authority = await readAccountCredential(input.file, input.password ?? "", "recovery");
         target = authority.sender;
         if (operation === "rotate" && target !== sender) throw new Error("backup belongs to another account");
-        if (authority.chain_id !== await this.currentClient(state).getChainId()) throw new Error("backup belongs to another chain");
+        if (authority.chain_id !== chainId) throw new Error("backup belongs to another chain");
         if (canonicalAccountJson(authority.record) !== canonicalAccountJson(await vault.record(target))) throw new Error("backup is not the current recovery authority for this account");
       }
       const draft = operation === "create" ? await vault.beginCreate() : await vault.begin(target, operation);
@@ -1358,7 +1362,7 @@ export class WalletController {
     const current = this.accountDraft;
     if (!current) throw new Error("start a new account transition; no transaction was submitted");
     if (current.context !== this.accountContext(state)) throw new Error("wallet changed during backup verification; start a new transition");
-    if (current.draft.active.chain_id !== await this.currentClient(state).getChainId()) throw new Error("network changed during backup verification");
+    if (current.draft.active.chain_id !== chainId) throw new Error("network changed during backup verification");
     const assertDraftContext = async () => {
       await this.requireUnlockedSessionKey();
       const latest = this.requireStoredWallet(await this.loadWalletState());
@@ -1568,7 +1572,7 @@ export class WalletController {
     return await this.writeUnlockedSession() || this.restoreUnlockedSession();
   }
 
-  private currentClient(state: StoredWalletState): WalletNetworkClient {
+  private currentClient(state: StoredWalletState, { fresh = false } = {}): WalletNetworkClient {
     const activePreset = this.activeNetworkPreset(state);
     assertRpcTransportAllowed(state.rpcUrl, activePreset.allowInsecureHttp);
     const cacheKey = JSON.stringify([
@@ -1578,7 +1582,7 @@ export class WalletController {
       activePreset.allowInsecureHttp === true
     ]);
     const cached = this.clients.get(cacheKey);
-    if (cached) {
+    if (!fresh && cached) {
       return cached;
     }
     const client = this.options.createClient
@@ -1588,7 +1592,7 @@ export class WalletController {
           rpcUrl: state.rpcUrl,
           dashboardUrl: state.dashboardUrl
         });
-    this.clients.set(cacheKey, client);
+    if (!fresh) this.clients.set(cacheKey, client);
     return client;
   }
 
@@ -1756,8 +1760,8 @@ export class WalletController {
    * The chain the active network's RPC serves, the one every signature is
    * bound to; refused when the network was configured for another chain.
    */
-  private async signingChainId(state: StoredWalletState): Promise<string> {
-    const chainId = await this.currentClient(state).getChainId();
+  private async signingChainId(state: StoredWalletState, client = this.currentClient(state)): Promise<string> {
+    const chainId = await client.getChainId();
     const configured = this.activeNetworkPreset(state).chainId;
     if (configured && configured !== chainId) {
       throw new ProviderChainMismatchError(
@@ -3819,7 +3823,9 @@ export class WalletController {
     const setupAllowInsecureHttp = input.allowInsecureHttp === true;
     assertRpcTransportAllowed(setupRpcUrl, setupAllowInsecureHttp);
     const localPreset = createLocalNetworkPreset();
+    const chainId = trimOptionalString(input.expectedChainId);
     const useLocalPreset =
+      !chainId &&
       setupRpcUrl === localPreset.rpcUrl &&
       (setupDashboardUrl ?? "") === (localPreset.dashboardUrl ?? "");
     const customPresetId = useLocalPreset ? undefined : this.createId();
@@ -3829,7 +3835,7 @@ export class WalletController {
           {
             id: customPresetId,
             name: trimOptionalString(input.networkName) ?? "Custom network",
-            chainId: trimOptionalString(input.expectedChainId),
+            chainId,
             rpcUrl: setupRpcUrl,
             dashboardUrl: setupDashboardUrl,
             allowInsecureHttp: setupAllowInsecureHttp,

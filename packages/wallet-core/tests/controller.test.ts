@@ -3956,7 +3956,7 @@ describe("approved provider requests", () => {
 describe("signing on the configured chain only", () => {
   const MISMATCH = "the network RPC serves chain xian-local, not the configured xian-expected; refusing to sign";
 
-  async function mismatchedController() {
+  async function mismatchedController(rpcUrl = "http://127.0.0.1:36657") {
     const store = createStore();
     const client = createClient();
     let next = 0;
@@ -3973,10 +3973,39 @@ describe("signing on the configured chain only", () => {
       privateKey: PRIVATE_KEY,
       networkName: "Expected network",
       expectedChainId: "xian-expected",
-      rpcUrl: "http://127.0.0.1:36657"
+      rpcUrl
     });
     return { controller, client };
   }
+
+  it.each(["http://127.0.0.1:26657", "http://127.0.0.1:36657"])(
+    "refuses receive and account creation when %s serves another chain", async rpcUrl => {
+      const { controller, client } = await mismatchedController(rpcUrl);
+      await expect(controller.accountSecurity({ action: "receive" })).rejects.toThrow(MISMATCH);
+      await expect(controller.accountSecurity({ action: "begin", operation: "create" })).rejects.toThrow(MISMATCH);
+      expect(client.broadcastTx).not.toHaveBeenCalled();
+    }
+  );
+
+  it("rechecks the RPC when the chain changes behind the same URL", async () => {
+    let network = "xian-expected";
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test",
+      store: createStore(),
+      createClient: () => {
+        const sdk = new XianClient({ rpcUrl: "http://localhost" });
+        sdk.getStatus = async () => ({ result: { node_info: { network } } });
+        return { ...createClient(), getChainId: () => sdk.getChainId() };
+      }
+    });
+    await controller.createOrImportWallet({
+      password: "secret", privateKey: PRIVATE_KEY, expectedChainId: network
+    });
+    await expect(controller.accountSecurity({ action: "receive" })).resolves.toBeTruthy();
+    network = "xian-local";
+    await expect(controller.accountSecurity({ action: "receive" })).rejects.toThrow(MISMATCH);
+  });
 
   it("refuses a wallet send", async () => {
     const { controller, client } = await mismatchedController();
