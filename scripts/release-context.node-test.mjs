@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { dirname, resolve } from "node:path";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -20,7 +21,29 @@ const policy = policyForRoot(root);
 test("checked-in release manifest and component lock versions agree", () => {
   const manifest = loadManifest(root);
   const components = validateManifest(manifest, policy);
-  verifyComponentLock(root, policy, components);
+  verifyComponentLock(root, components);
+});
+
+test("rejects a wallet lockfile without a package map", (t) => {
+  const dir = mkdtempSync(resolve(tmpdir(), "wallet-lock-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(resolve(dir, "package-lock.json"), "{}");
+  const components = validateManifest(loadManifest(root), policy);
+  assert.throws(() => verifyComponentLock(dir, components), /must pin/);
+});
+
+test("rejects a wallet manifest that disagrees with the SDK lock", () => {
+  const components = validateManifest(loadManifest(root), policy);
+  const client = components["xian-js"].packages["@xian-tech/client"];
+  const verify = () => verifyComponentLock(root, components);
+  const mismatch = /must pin @xian-tech\/client/;
+  client.path = "missing/package.json";
+  assert.throws(verify, mismatch);
+  client.path = "packages/provider/package.json";
+  assert.throws(verify, mismatch);
+  client.path = "packages/client/package.json";
+  client.version = "0.0.0";
+  assert.throws(verify, mismatch);
 });
 
 test("manifest rejects a floating component ref", () => {

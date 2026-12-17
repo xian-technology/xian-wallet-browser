@@ -41,16 +41,17 @@ normally through npm.
 
 ## Tag Workflow
 
-1. If needed, release `xian-js` and its compiler dependency first.
+1. If needed, release `xian-js` first.
 2. Update `package.json`, `packages/wallet-core/package.json`, and
    `apps/wallet-extension/package.json` to the intended release version.
    Update `apps/wallet-extension/public/manifest.json` to the same version.
 3. If the wallet depends on a newer SDK release, update the SDK dependency
    pins in `packages/wallet-core/package.json` and
    `apps/wallet-extension/package.json` where used.
-4. Update `release-manifest.json` with the exact released `xian-js` and
-   `xian-contracting` commits. Every declared package version must match the
-   pinned source and the lockfile that consumes it.
+4. Update `release-manifest.json` with the exact `xian-js` commit. Every declared
+   package version must match the pinned SDK and the wallet lockfile.
+   The SDK lockfile pins the published compiler for SDK development.
+   The wallet leaves this optional peer out of the extension bundle.
 5. Run `npm install` and commit the resulting `package-lock.json` update.
 6. Run `node scripts/release-context.mjs validate-manifest`.
 7. Run `npm ci`, `npm run audit:dependencies`, and `npm run validate`. CI and
@@ -65,7 +66,7 @@ normally through npm.
 On an accepted release tag, GitHub Actions will:
 
 1. resolve the tag and trigger to one clean immutable wallet source SHA
-2. check out the SDK and compiler sources at their manifest commit SHAs
+2. check out the SDK at its manifest commit SHA
 3. verify repo, package, Chrome-manifest, lockfile, and sibling-source versions
 4. install locked dependencies, audit, and run unit, browser, and visual gates
 5. pack `@xian-tech/wallet-core` and archive the validated extension bundle

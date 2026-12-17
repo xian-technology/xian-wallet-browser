@@ -12,31 +12,6 @@ const TAG_RE = new RegExp(`^v(${SEMVER_PATTERN})$`);
 const SHA_RE = /^[0-9a-f]{40}$/;
 
 const POLICIES = {
-  "xian-js": {
-    component: "xian-contracting",
-    repository: "xian-technology/xian-contracting",
-    componentPackages: {
-      "@xian-tech/compiler": "packages/xian-compiler-core/npm/package.json",
-    },
-    selfPackages: {
-      "xian-js": "package.json",
-      "@xian-tech/types": "packages/types/package.json",
-      "@xian-tech/client": "packages/client/package.json",
-      "@xian-tech/provider": "packages/provider/package.json",
-      "@xian-tech/web-kit": "packages/web-kit/package.json",
-    },
-    internalDependencies: [
-      ["packages/client/package.json", "dependencies", "@xian-tech/types"],
-      ["packages/provider/package.json", "dependencies", "@xian-tech/types"],
-      ["packages/web-kit/package.json", "dependencies", "@xian-tech/provider"],
-    ],
-    publishedPackages: [
-      "@xian-tech/types",
-      "@xian-tech/client",
-      "@xian-tech/provider",
-      "@xian-tech/web-kit",
-    ],
-  },
   "xian-wallet-browser": {
     components: {
       "xian-js": {
@@ -45,12 +20,6 @@ const POLICIES = {
           "@xian-tech/client": "packages/client/package.json",
           "@xian-tech/dex": "packages/dex/package.json",
           "@xian-tech/provider": "packages/provider/package.json",
-        },
-      },
-      "xian-contracting": {
-        repository: "xian-technology/xian-contracting",
-        packages: {
-          "@xian-tech/compiler": "packages/xian-compiler-core/npm/package.json",
         },
       },
     },
@@ -227,31 +196,14 @@ export function verifySelfVersions(root, policy, version) {
   }
 }
 
-export function verifyComponentLock(root, policy, components, checkoutRoots = undefined) {
-  const roots = checkoutRoots ??
-    Object.fromEntries(Object.keys(policy.components).map((name) => [name, resolve(root, "..", name)]));
-  const lockOwners = [root, ...Object.values(roots)];
-  const locks = lockOwners.flatMap((lockRoot) => {
-    try {
-      return [[lockRoot, readJson(join(lockRoot, "package-lock.json"))]];
-    } catch {
-      return [];
-    }
-  });
-
+export function verifyComponentLock(root, components) {
+  const lock = readJson(join(root, "package-lock.json"));
   for (const [componentName, component] of Object.entries(components)) {
     for (const [name, packageSpec] of Object.entries(component.packages)) {
-      const expectedLockPath = `../${componentName}/${dirname(packageSpec.path)}`;
-      const match = locks.find(([, lock]) => lock.packages?.[expectedLockPath]);
-      if (!match) {
-        fail(`no release lockfile contains pinned component path ${expectedLockPath}`);
-      }
-      const [lockRoot, lock] = match;
-      const locked = lock.packages[expectedLockPath];
-      if (locked.name !== name || locked.version !== packageSpec.version) {
-        fail(
-          `${join(lockRoot, "package-lock.json")} ${expectedLockPath} is ${locked.name}@${locked.version}; expected ${name}@${packageSpec.version}`,
-        );
+      const path = `../${componentName}/${dirname(packageSpec.path)}`;
+      const locked = lock.packages?.[path];
+      if (locked?.name !== name || locked.version !== packageSpec.version) {
+        fail(`package-lock.json ${path} must pin ${name}@${packageSpec.version}`);
       }
     }
   }
@@ -314,7 +266,7 @@ export function verifyPinnedCheckout(root, { expectedSourceSha, tag }) {
       }
     }
   }
-  verifyComponentLock(root, policy, components, checkoutRoots);
+  verifyComponentLock(root, components);
 }
 
 function npmPackageMetadata(archive) {
@@ -395,7 +347,7 @@ function main() {
   if (command === "validate-manifest") {
     const policy = policyForRoot(root);
     const components = validateManifest(loadManifest(root), policy);
-    verifyComponentLock(root, policy, components);
+    verifyComponentLock(root, components);
     return;
   }
   if (command === "resolve") {

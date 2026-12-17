@@ -19,8 +19,6 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       xian_js_repository: ${{ steps.resolve.outputs.xian_js_repository }}
       xian_js_ref: ${{ steps.resolve.outputs.xian_js_ref }}
-      xian_contracting_repository: ${{ steps.resolve.outputs.xian_contracting_repository }}
-      xian_contracting_ref: ${{ steps.resolve.outputs.xian_contracting_ref }}
     steps:
       - name: Check out release tag
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
@@ -66,13 +64,6 @@ jobs:
           repository: ${{ needs.release-context.outputs.xian_js_repository }}
           ref: ${{ needs.release-context.outputs.xian_js_ref }}
           path: xian-js
-
-      - name: Check out pinned xian-contracting source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          repository: ${{ needs.release-context.outputs.xian_contracting_repository }}
-          ref: ${{ needs.release-context.outputs.xian_contracting_ref }}
-          path: xian-contracting
 
       - name: Set up Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6

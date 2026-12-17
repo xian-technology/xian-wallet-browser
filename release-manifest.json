@@ -3,7 +3,7 @@
   "components": {
     "xian-js": {
       "repository": "xian-technology/xian-js",
-      "ref": "d88c1118c49a25f319f38ef02c0c58ba28aecf44",
+      "ref": "26a5deadc6f27120f2070d1e4006402f8148666e",
       "packages": {
         "@xian-tech/client": {
           "version": "0.5.1",
@@ -16,16 +16,6 @@
         "@xian-tech/provider": {
           "version": "0.5.1",
           "path": "packages/provider/package.json"
-        }
-      }
-    },
-    "xian-contracting": {
-      "repository": "xian-technology/xian-contracting",
-      "ref": "2de5ad8e76eeba06526b7cdc9c60eb30d76ac3ad",
-      "packages": {
-        "@xian-tech/compiler": {
-          "version": "0.3.1",
-          "path": "packages/xian-compiler-core/npm/package.json"
         }
       }
     }
