@@ -131,6 +131,7 @@ import {
   formatTxTimestamp,
 } from "./tx-classify";
 import {
+  shouldCloseReview,
   transactionAccepted,
   transactionFinalStatus,
   type SendTransactionResult,
@@ -4418,7 +4419,7 @@ function buildTradeSwapKwargs(
 
 async function handleTradeApproval(state: PopupRuntimeState): Promise<void> {
   captureTradeFormState();
-  if (await reconcileLockedState()) {
+  if (await reconcileLockedState() || tradeStep !== "form") {
     return;
   }
   if (!tradeSnapshot?.available) {
@@ -4578,7 +4579,7 @@ async function handleTradeSend(state: PopupRuntimeState): Promise<void> {
     render(state);
     return;
   }
-  if (await reconcileLockedState()) {
+  if (await reconcileLockedState() || tradeStep !== "review") {
     return;
   }
 
@@ -4606,7 +4607,7 @@ async function handleTradeSend(state: PopupRuntimeState): Promise<void> {
         sent: "Swap transaction sent."
       });
 
-    if (transactionAccepted(result)) {
+    if (shouldCloseReview(result)) {
       resetTradeForm();
       activeTab = "home";
     } else {
@@ -6011,7 +6012,7 @@ function bindUnlockedEvents(state: PopupRuntimeState): void {
       if (!sendParsedKwargs || !sendReviewedContext) {
         return;
       }
-      if (await reconcileLockedState()) {
+      if (await reconcileLockedState() || sendStep !== "review") {
         return;
       }
 
@@ -6039,9 +6040,7 @@ function bindUnlockedEvents(state: PopupRuntimeState): void {
         const { generation, sentFlashShown } =
           showSubmittedTransactionFlash(notificationState, result);
 
-        const ok = transactionAccepted(result);
-
-        if (ok) {
+        if (shouldCloseReview(result)) {
           resetSendState();
           activeTab = "home";
         } else {

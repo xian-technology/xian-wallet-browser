@@ -84,6 +84,10 @@ account and network, including when another wallet page changes settings.
 Changing either requires a fresh review. Advanced call arguments retain their
 exact values.
 
+If a direct transfer, advanced call or swap is pending, the popup closes
+the review. Check Activity for the original outcome before preparing
+another transaction.
+
 | Flow | Owned by | Notes |
 | --- | --- | --- |
 | Create / restore wallet | `wallet-core`, popup UI | mnemonic and private-key handling stays inside the wallet |

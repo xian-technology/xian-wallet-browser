@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { OUT_OF_CHI_MESSAGE } from "./activity";
-import { transactionAccepted, transactionFinalStatus, type SendTransactionResult } from "./transaction-status";
+import { shouldCloseReview, transactionAccepted, transactionFinalStatus, type SendTransactionResult } from "./transaction-status";
 
 const sent = { submitted: true, admission: "accepted", finalized: true, txHash: "TX" } satisfies SendTransactionResult;
 
@@ -11,6 +11,7 @@ describe("transaction final status", () => {
       ...sent,
       receipt: { success: false, message: { status: 1, result: "Out of chi.", chi_used: 500 } }
     };
+    expect(shouldCloseReview(outOfChi)).toBe(false);
     expect(transactionAccepted(outOfChi)).toBe(false);
     expect(transactionFinalStatus(outOfChi, { failed: "Swap failed." })).toEqual({
       message: "Swap failed.",
@@ -32,6 +33,7 @@ describe("transaction final status", () => {
 
   it("reports a successful receipt as finalized", () => {
     const ok = { ...sent, receipt: { success: true } };
+    expect(shouldCloseReview(ok)).toBe(true);
     expect(transactionAccepted(ok)).toBe(true);
     expect(transactionFinalStatus(ok)).toEqual({
       message: "Transaction finalized.",
@@ -47,6 +49,7 @@ describe("transaction final status", () => {
     });
     expect(transactionAccepted({ ...sent, finalized: false })).toBe(true);
     const rejected = { submitted: true, admission: "rejected", finalized: false, message: " CheckTx failed " } satisfies SendTransactionResult;
+    expect(shouldCloseReview(rejected)).toBe(false);
     expect(transactionAccepted(rejected)).toBe(false);
     expect(transactionFinalStatus(rejected)).toMatchObject({
       message: "Transaction failed.",
@@ -76,6 +79,7 @@ describe("transaction final status", () => {
       txHash: "TX", admission: "unknown", submitted: true, finalized: false
     } satisfies SendTransactionResult;
 
+    expect(shouldCloseReview(pending)).toBe(true);
     expect(transactionAccepted(pending)).toBe(false);
     expect(transactionFinalStatus(pending)).toMatchObject({ message: "Transaction pending.", tone: "info" });
   });
@@ -85,6 +89,7 @@ describe("transaction final status", () => {
       txHash: "TX", admission: "unknown", submitted: false, finalized: false, message: "mempool is full"
     } satisfies SendTransactionResult;
 
+    expect(shouldCloseReview(refusal)).toBe(false);
     expect(transactionAccepted(refusal)).toBe(false);
     expect(transactionFinalStatus(refusal)).toMatchObject({
       message: "Transaction failed.", tone: "danger", detail: "mempool is full"
@@ -96,6 +101,7 @@ describe("transaction final status", () => {
       ...sent, submitted: false, admission: "rejected", receipt: { success: true }
     } satisfies SendTransactionResult;
 
+    expect(shouldCloseReview(result)).toBe(true);
     expect(transactionAccepted(result)).toBe(true);
     expect(transactionFinalStatus(result)?.message).toBe("Transaction finalized.");
   });

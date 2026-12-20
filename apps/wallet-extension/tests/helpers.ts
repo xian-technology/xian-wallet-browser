@@ -274,6 +274,7 @@ export async function startMockRpcServer(options?: {
   broadcastCheckCode?: number;
   broadcastDeliverCode?: number;
   broadcastLog?: string;
+  loseBroadcastAndReceipt?: boolean;
 }) {
   const chainId = options?.chainId ?? "xian-local";
   const nextNonce = options?.nextNonce ?? 7;
@@ -300,6 +301,7 @@ export async function startMockRpcServer(options?: {
           broadcastHashes.push(hash);
           broadcastTransactions.push(transaction);
           requests.push(`JSON-RPC ${rpc.method}`);
+          if (options?.loseBroadcastAndReceipt) return json(response, 502, {});
           json(response, 200, { jsonrpc: "2.0", id: rpc.id, result: { hash, ...result } });
         };
         const checkTx = { code: broadcastCheckCode, log: broadcastCheckCode === 0 ? "" : broadcastLog };
@@ -449,7 +451,7 @@ export async function startMockRpcServer(options?: {
       }
       case "/tx": {
         const hash = (url.searchParams.get("hash") ?? "").replace(/^0x/i, "").toUpperCase();
-        if (!broadcastHashes.includes(hash)) {
+        if (options?.loseBroadcastAndReceipt || !broadcastHashes.includes(hash)) {
           json(response, 200, { error: { code: -32603, message: "transaction not found" } });
           return;
         }

@@ -31,6 +31,12 @@ export function transactionAccepted(result: SendTransactionResult): boolean {
   return (status === "finalized" || status === "accepted") && !failedReceipt(result);
 }
 
+/** A pending transaction can commit before a second press assigns a fresh nonce. */
+export function shouldCloseReview(result: SendTransactionResult): boolean {
+  return transactionAccepted(result) ||
+    (result.submitted && transactionActivityStatus(result) === "pending");
+}
+
 function failedStatus(labels: TransactionFlashLabels, detail: string | null): TransactionFinalStatus {
   return {
     message: labels.failed || "Transaction failed.",

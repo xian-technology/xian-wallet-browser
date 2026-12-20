@@ -742,6 +742,39 @@ async function reviewDirectSend(
   return { popup, context, userDataDir };
 }
 
+test("broadcasts once when send is pressed twice while checking the wallet lock", async () => {
+  const rpc = await startMockRpcServer({ balances: { currency: "100" }, chiRate: 25, chiEstimate: 500 });
+  const { popup, context, userDataDir } = await reviewDirectSend(rpc, "1");
+  try {
+    await popup.locator("[data-send-tx]").evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
+    await expect(popup.locator(".flash-toast")).toContainText("Transaction finalized.");
+    expect(rpc.broadcastTransactions).toHaveLength(1);
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
+test("does not offer to resend a pending transfer from the same review", async () => {
+  const rpc = await startMockRpcServer({
+    balances: { currency: "100" }, chiRate: 25, chiEstimate: 500, loseBroadcastAndReceipt: true
+  });
+  const { popup, context, userDataDir } = await reviewDirectSend(rpc, "1");
+  try {
+    await popup.getByRole("button", { name: "Send Transaction" }).click();
+    await expect(popup.locator(".flash-toast")).toContainText("Transaction pending.", { timeout: 45_000 });
+    expect(rpc.broadcastTransactions).toHaveLength(1);
+    expect(rpc.requests.some(request => request.includes("/tx?hash="))).toBe(true);
+    await expect(popup.locator("[data-send-tx]")).toHaveCount(0, { timeout: 1000 });
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
 test("requires a fresh direct-send review after another wallet page changes the network", async () => {
   const first = await startMockRpcServer({ chiRate: 20, chiEstimate: 100, balances: { currency: "100" } });
   const second = await startMockRpcServer({ chiRate: 20, chiEstimate: 100 });
