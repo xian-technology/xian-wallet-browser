@@ -69,7 +69,7 @@ describe("failed activity message", () => {
       local: true,
       local_status: "pending",
       success: false,
-      result: { message: "tx already exists in cache" }
+      result: { message: "tx already exists in mempool" }
     });
     expect(activityStatusLabel(tx)).toBe("Pending");
     expect(failedActivityMessage(tx)).toBeNull();
