@@ -99,6 +99,7 @@ import {
   isAssetUnavailableOnActiveNetwork,
   normalizeLiveBalance,
   renderTokenIcon,
+  assetSubline,
   unavailableAssetCount,
   unavailableAssetLabel,
   visibleAssetContracts,
@@ -2234,11 +2235,12 @@ function renderAssetItem(asset: DisplayedAsset, state: PopupRuntimeState): strin
         contract: asset.contract,
         symbol,
         icon: asset.icon ?? null,
+        tracked: !isDetectedUntracked,
         background: color
       })}
       <div class="token-body">
         <div class="token-name">${escapeHtml(symbol)}</div>
-        <div class="token-sub">${escapeHtml(asset.name ?? asset.contract)}</div>
+        <div class="token-sub">${escapeHtml(assetSubline(asset))}</div>
       </div>
       <div class="token-end">
         <div class="token-balance">${balanceHtml}</div>
@@ -2281,13 +2283,14 @@ function renderManageAssetRow(
         contract: asset.contract,
         symbol,
         icon: asset.icon ?? null,
+        tracked: true,
         background: color,
         size: 28,
         fontSize: 12
       })}
       <div class="token-body" style="flex: 1; min-width: 0">
         <div class="token-name">${escapeHtml(symbol)}</div>
-        <div class="token-sub">${escapeHtml(asset.name ?? asset.contract)}</div>
+        <div class="token-sub">${escapeHtml(assetSubline(asset))}</div>
         ${statusText}
       </div>
       <button class="icon-action" data-toggle-hide="${escapeAttribute(asset.contract)}" title="${escapeAttribute(toggleTitle)}" ${isUnavailable ? "disabled" : ""}>
@@ -2359,13 +2362,14 @@ function renderTokenDetail(state: PopupRuntimeState): string {
           contract: asset.contract,
           symbol,
           icon: detailIcon,
+          tracked,
           background: color,
           size: 48,
           fontSize: 20,
           style: "margin: 0 auto"
         })}
         <div class="token-detail-symbol">${escapeHtml(symbol)}</div>
-        <div class="token-detail-name">${escapeHtml(asset.name ?? asset.contract)}</div>
+        <div class="token-detail-name">${escapeHtml(assetSubline(asset))}</div>
         <div class="token-detail-balance">${balanceHtml}</div>
         <div class="token-detail-fiat">${fiatHtml}</div>
       </div>
@@ -3437,6 +3441,7 @@ function renderSimpleSend(state: PopupRuntimeState): string {
                 contract: simpleToken,
                 symbol: tokenSymbol,
                 icon: selectedAssetObj?.icon ?? null,
+                tracked: true,
                 className: "token-chooser-icon",
                 background: tokenColor,
                 size: 28,
@@ -3444,7 +3449,7 @@ function renderSimpleSend(state: PopupRuntimeState): string {
               })}
               <span class="token-chooser-info">
                 <span class="token-chooser-sym">${escapeHtml(tokenSymbol)}</span>
-                <span class="token-chooser-name">${escapeHtml(selectedAssetObj?.name ?? simpleToken)}</span>
+                <span class="token-chooser-name">${escapeHtml(assetSubline({ contract: simpleToken, name: selectedAssetObj?.name }))}</span>
               </span>
               ${ICONS.chevronDown}
             </button>
@@ -3462,6 +3467,7 @@ function renderSimpleSend(state: PopupRuntimeState): string {
                       contract: a.contract,
                       symbol: s,
                       icon: a.icon ?? null,
+                      tracked: true,
                       className: "token-chooser-icon",
                       background: c,
                       size: 28,
@@ -3469,7 +3475,7 @@ function renderSimpleSend(state: PopupRuntimeState): string {
                     })}
                     <span class="token-chooser-info">
                       <span class="token-chooser-sym">${escapeHtml(s)}</span>
-                      <span class="token-chooser-name">${escapeHtml(a.name ?? a.contract)}</span>
+                      <span class="token-chooser-name">${escapeHtml(assetSubline(a))}</span>
                     </span>
                   </button>
                 `;
@@ -4035,7 +4041,7 @@ function renderTradeTokenButton(
       data-toggle-trade-token-picker="${side}"
       aria-expanded="${tradeTokenPicker === side ? "true" : "false"}"
     >
-      <span class="trade-token-button-label">${escapeHtml(label)}</span>
+      <span class="trade-token-button-label">${escapeHtml(label)}${token ? `<span class="trade-token-button-contract">${escapeHtml(token.contract)}</span>` : ""}</span>
       ${ICONS.chevronDown}
     </button>
     <input type="hidden" id="trade-${side}" value="${escapeAttribute(selectedContract)}" />
@@ -4045,6 +4051,7 @@ function renderTradeTokenButton(
 function renderTradeTokenPicker(
   side: TradeTokenSide,
   selectedContract: string,
+  trackedContracts: ReadonlySet<string>,
   exclude?: string
 ): string {
   if (tradeTokenPicker !== side) {
@@ -4076,6 +4083,7 @@ function renderTradeTokenPicker(
             contract: token.contract,
             symbol,
             icon: token.logoSvg ?? token.logoUrl,
+            tracked: trackedContracts.has(token.contract),
             className: "token-chooser-icon",
             background: token.contract === "currency" ? "var(--accent-dim)" : assetGradient(token.contract),
             size: 28,
@@ -4083,7 +4091,7 @@ function renderTradeTokenPicker(
           })}
           <span class="token-chooser-info">
             <span class="token-chooser-sym">${escapeHtml(symbol)}</span>
-            <span class="token-chooser-name">${escapeHtml(token.name ?? token.contract)}</span>
+            <span class="token-chooser-name">${escapeHtml(assetSubline(token))}</span>
           </span>
         </button>
       `;
@@ -4101,7 +4109,7 @@ function renderTradeRoute(quote: DexQuote): string {
     .map((contract, index) => {
       const token = tokenByContract(tradeSnapshot, contract);
       return `
-        <span class="trade-route-step">
+        <span class="trade-route-step" title="${escapeAttribute(contract)}">
           <span>${escapeHtml(tokenSymbol(token) || contract.slice(0, 6))}</span>
           ${index < contracts.length - 1 ? `<span class="trade-route-arrow">›</span>` : ""}
         </span>
@@ -4198,6 +4206,7 @@ function renderTradeForm(state: PopupRuntimeState): string {
     Boolean(fromToken && quote && fixedUnits(fromToken.balance) < fixedUnits(quote.amountIn));
   const canReview =
     Boolean(quote && !blocked && !needsApproval && !insufficient);
+  const trackedContracts = new Set(state.watchedAssets.map((asset) => asset.contract));
   const approvalNotice =
     tradeApprovalNotice && canReview
       ? `<div class="banner banner-success text-sm">${escapeHtml(tradeApprovalNotice)}</div>`
@@ -4240,7 +4249,7 @@ function renderTradeForm(state: PopupRuntimeState): string {
               <input id="trade-amount" class="trade-amount-input" type="text" inputmode="decimal" autocomplete="off" value="${escapeAttribute(tradeAmount)}" placeholder="0.00" />
               ${renderTradeTokenButton("from", fromToken, tradeFromToken)}
             </div>
-            ${renderTradeTokenPicker("from", tradeFromToken, tradeToToken)}
+            ${renderTradeTokenPicker("from", tradeFromToken, trackedContracts, tradeToToken)}
           </div>
 
           <button class="trade-flip" data-trade-flip title="Flip tokens">${ICONS.repeat}</button>
@@ -4254,7 +4263,7 @@ function renderTradeForm(state: PopupRuntimeState): string {
               <input class="trade-amount-input" value="${quote ? escapeAttribute(formatTradeNumber(quote.amountOut)) : ""}" placeholder="0.00" readonly />
               ${renderTradeTokenButton("to", toToken, tradeToToken)}
             </div>
-            ${renderTradeTokenPicker("to", tradeToToken, tradeFromToken)}
+            ${renderTradeTokenPicker("to", tradeToToken, trackedContracts, tradeFromToken)}
           </div>
 
           <div class="trade-settings">

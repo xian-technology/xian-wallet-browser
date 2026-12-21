@@ -35,21 +35,33 @@ export function assetGradient(key: string): string {
   );
 }
 
-export function tokenIconSource(icon: string | null | undefined): string | null {
+/**
+ * The image source for a token icon, or null for the letter placeholder.
+ * On-chain SVG is shown inline (an <img> SVG cannot fetch anything). A remote
+ * logo is a URL the token's issuer chose, so it is loaded only for a token the
+ * user tracks, and only over https (or as a data: image), as the extension CSP
+ * also enforces.
+ */
+export function tokenIconSource(icon: string | null | undefined, tracked: boolean): string | null {
   const trimmed = typeof icon === "string" ? icon.trim() : "";
-  if (!trimmed) {
-    return null;
-  }
   if (/^<svg[\s>]/i.test(trimmed) || /^<\?xml/i.test(trimmed)) {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`;
   }
-  return trimmed;
+  return tracked && /^(https:\/\/|data:image\/)/i.test(trimmed) ? trimmed : null;
+}
+
+/** The asset's name next to its contract: names and symbols are free text any token can copy. */
+export function assetSubline(asset: { contract: string; name?: string | null }): string {
+  const name = asset.name?.trim();
+  return name && name !== asset.contract ? `${name} · ${asset.contract}` : asset.contract;
 }
 
 export function renderTokenIcon(options: {
   contract: string;
   symbol: string;
   icon?: string | null;
+  /** Whether the user tracks this asset; untracked assets get no remote logo. */
+  tracked: boolean;
   className?: string;
   size?: number;
   fontSize?: number;
@@ -61,7 +73,7 @@ export function renderTokenIcon(options: {
   const size = options.size ?? 36;
   const fontSize = options.fontSize ?? 14;
   const className = options.className ?? "token-icon";
-  const src = tokenIconSource(options.icon);
+  const src = tokenIconSource(options.icon, options.tracked);
   const isNativeXianLogo = options.contract === "currency" && Boolean(src);
   const imageSize = isNativeXianLogo ? Math.round(size * 0.7) : size;
   const imageStyle = isNativeXianLogo
