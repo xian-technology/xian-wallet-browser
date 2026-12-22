@@ -54,6 +54,7 @@ import {
 } from "@xian-tech/provider";
 
 import { approvalKindFromMethod, buildApprovalView } from "./approvals.js";
+import { UNCOLLECTED_ANSWER_TTL_MS, plainProviderRequest } from "./provider-request.js";
 import { assertSimulationSucceeds } from "./simulation.js";
 import {
   DEFAULT_NETWORK_PRESETS,
@@ -2954,28 +2955,11 @@ export class WalletController {
     }
   }
 
-  /** Rejects a request while it is being started. */
-  private async rejectStart(
-    requestState: StoredProviderRequest,
-    error: unknown
-  ): Promise<ProviderRequestStartResult> {
-    const rejected = await this.rejectRequest(requestState, error);
-    if (rejected.status !== "rejected") {
-      throw new Error("approval request rejection did not settle correctly");
-    }
-    return rejected;
-  }
-
   private async createApprovalRequest(
     requestState: StoredProviderRequest,
     context: ApprovalContext
   ): Promise<ProviderRequestStartResult> {
-    let request: XianProviderRequest;
-    try {
-      request = await this.requestWithEstimatedSendCallChi(requestState.request, context.account);
-    } catch (error) {
-      return this.rejectStart(requestState, error);
-    }
+    const request = await this.requestWithEstimatedSendCallChi(requestState.request, context.account);
     const record: PendingApprovalRecord = {
       id: this.createId(),
       origin: requestState.origin,
@@ -3004,16 +2988,15 @@ export class WalletController {
       context
     };
 
-    await this.store.saveApprovalState(approval);
-    await this.store.saveRequestState({
-      ...requestState,
-      request,
-      updatedAt: this.now(),
-      status: "pending",
-      approvalId: record.id
-    });
-
     try {
+      await this.store.saveApprovalState(approval);
+      await this.store.saveRequestState({
+        ...requestState,
+        request,
+        updatedAt: this.now(),
+        status: "pending",
+        approvalId: record.id
+      });
       await this.options.onApprovalRequested?.(record.id, view);
       return {
         status: "pending",
@@ -3021,7 +3004,8 @@ export class WalletController {
       };
     } catch (error) {
       await this.store.deleteApprovalState(record.id);
-      return this.rejectStart({ ...requestState, approvalId: record.id }, error);
+      await this.store.deleteRequestState(requestState.requestId);
+      throw error;
     }
   }
 
@@ -4414,86 +4398,74 @@ export class WalletController {
     return this.getPopupState();
   }
 
+  /** The answer to a request whose id is already stored. */
+  private async repeatedRequestResult(
+    existing: StoredProviderRequest,
+    origin: string
+  ): Promise<ProviderRequestStartResult> {
+    if (existing.origin !== origin) {
+      throw new Error("request id is already in use by a different origin");
+    }
+    const current = await this.getProviderRequestStatus(existing.requestId);
+    if (current.status === "not_found") {
+      throw new Error("provider request is no longer active");
+    }
+    return current.status === "pending"
+      ? { status: "pending", approvalId: current.approvalId ?? "" }
+      : current;
+  }
+
   async startProviderRequest(
     requestId: string,
     origin: string,
     request: XianProviderRequest,
     options?: { dappMetadata?: WalletConnectedDappMetadata }
   ): Promise<ProviderRequestStartResult> {
-    const existing = await this.store.loadRequestState(requestId);
-    if (existing) {
-      if (existing.origin !== origin) {
-        return {
-          status: "rejected",
-          error: {
-            name: "Error",
-            message: "request id is already in use by a different origin"
-          }
-        };
-      }
-      if (existing.status === "pending" && existing.execution && !isApprovalResolutionActive(this.store, existing.approvalId)) {
-        const recovered = await this.getProviderRequestStatus(requestId);
-        if (recovered.status === "rejected") return recovered;
-      }
-      if (existing.status === "pending") {
-        return {
-          status: "pending",
-          approvalId: existing.approvalId ?? ""
-        };
-      }
-      if (existing.status === "fulfilled") {
-        return {
-          status: "fulfilled",
-          result: existing.result
-        };
-      }
-      return {
-        status: "rejected",
-        error: existing.error ?? {
-          name: "Error",
-          message: "request failed"
-        }
-      };
-    }
-
-    const requestState: StoredProviderRequest = {
-      requestId,
-      origin,
-      request,
-      dappMetadata:
-        normalizeConnectedDappMetadataEntry(options?.dappMetadata) ?? undefined,
-      createdAt: this.now(),
-      updatedAt: this.now(),
-      status: "pending"
-    };
-    await this.store.saveRequestState(requestState);
-
+    // Only a request that waits for the user is stored. An answer given here
+    // goes straight back to the page, which never asks for it again.
     try {
+      const existing = await this.store.loadRequestState(requestId);
+      if (existing) {
+        return await this.repeatedRequestResult(existing, origin);
+      }
+      const plain = plainProviderRequest(request);
+      const dappMetadata =
+        normalizeConnectedDappMetadataEntry(options?.dappMetadata) ?? undefined;
       const immediate = await this.executeImmediateRequest(
         await this.loadWalletState(),
         origin,
-        request,
-        requestState.dappMetadata
+        plain,
+        dappMetadata
       );
-
       if (immediate.kind === "result") {
-        const fulfilled = await this.fulfillRequest(requestState, immediate.value);
-        if (fulfilled.status !== "fulfilled") {
-          throw new Error("immediate request did not settle correctly");
-        }
-        return fulfilled;
+        return { status: "fulfilled", result: immediate.value };
       }
 
       return await this.runAutomaticSendExclusive(`approvals\u0000${origin}`, async () => {
-        await this.assertApprovalCapacity(origin, request.method);
-        return this.createApprovalRequest(requestState, immediate.context);
+        await this.assertApprovalCapacity(origin, plain.method);
+        await this.discardUncollectedAnswers();
+        return this.createApprovalRequest({
+          requestId,
+          origin,
+          request: plain,
+          dappMetadata,
+          createdAt: this.now(),
+          updatedAt: this.now(),
+          status: "pending"
+        }, immediate.context);
       });
     } catch (error) {
-      const rejected = await this.rejectRequest(requestState, error);
-      if (rejected.status !== "rejected") {
-        throw new Error("request rejection did not settle correctly");
+      return { status: "rejected", error: this.serializeError(error) };
+    }
+  }
+
+  /** Deletes answers whose page closed before collecting them. */
+  private async discardUncollectedAnswers(): Promise<void> {
+    const cutoff = this.now() - UNCOLLECTED_ANSWER_TTL_MS;
+    for (const state of await this.store.listRequestStates()) {
+      if (state.status !== "pending" && state.updatedAt <= cutoff) {
+        await this.store.deleteRequestState(state.requestId);
       }
-      return rejected;
     }
   }
 

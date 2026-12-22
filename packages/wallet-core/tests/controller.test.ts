@@ -17,6 +17,7 @@ import {
   signingContextForPopup,
   popupSigningContextChanged,
   WalletController,
+  type ApprovalView,
   type PersistedApproval,
   type StoredProviderRequest,
   type StoredUnlockedSession,
@@ -1341,6 +1342,83 @@ describe("@xian-tech/wallet-core controller", () => {
       });
       expect(client.buildTx).not.toHaveBeenCalled();
     });
+  });
+
+  describe("provider request records", () => {
+    function recordsSetup() {
+      const store = createStore();
+      const client = createClient();
+      const views: ApprovalView[] = [];
+      let now = 1_000;
+      const controller = new WalletController({
+        wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+        version: "test", store, createClient: () => client, now: () => now,
+        onApprovalRequested: async (_id, view) => { views.push(view); }
+      });
+      return { store, client, controller, views, advance: (ms: number) => { now += ms; } };
+    }
+
+    async function connected() {
+      const setup = recordsSetup();
+      await setup.controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+      await approve(setup.controller, "connect", { method: "xian_requestAccounts" });
+      return setup;
+    }
+
+    async function approve(controller: WalletController, id: string, request: XianProviderRequest) {
+      const start = await controller.startProviderRequest(id, ORIGIN, request);
+      if (start.status !== "pending") throw new Error(`expected an approval, got ${start.status}`);
+      await controller.resolveApproval(start.approvalId, true);
+    }
+
+    it("stores nothing for requests it answers at once", async () => {
+      const { store, controller } = recordsSetup();
+      for (const method of ["xian_getWalletInfo", "xian_accounts", "xian_chainId", "xian_sendCall", "nonsense"]) {
+        const start = await controller.startProviderRequest(method, ORIGIN, { method, params: ["x".repeat(1000)] });
+        expect(start.status).not.toBe("pending");
+      }
+      expect(store.currentRequests()).toEqual({});
+    });
+
+    it("refuses a request too large to keep for review", async () => {
+      const { store, controller } = await connected();
+      await expect(controller.startProviderRequest("large", ORIGIN, {
+        method: "xian_signMessage", params: [{ message: "x".repeat(1024 * 1024) }]
+      })).resolves.toMatchObject({ status: "rejected", error: { message: "provider request is too large" } });
+      expect(store.currentRequests()).not.toHaveProperty("large");
+      expect(store.currentApprovals()).toEqual({});
+    });
+
+    it("drops answers no page collected once a later request is reviewed", async () => {
+      const { store, controller, advance } = await connected();
+      const message = { method: "xian_signMessage", params: [{ message: "hello" }] };
+      advance(1);
+      await approve(controller, "recent", message);
+      expect(Object.keys(store.currentRequests())).toEqual(["connect", "recent"]);
+      advance(10 * 60 * 1000 - 1);
+      await controller.unlockWallet("secret");
+      await controller.startProviderRequest("next", ORIGIN, message);
+      expect(Object.keys(store.currentRequests())).toEqual(["recent", "next"]);
+    });
+
+    it("signs a bytes argument as it was shown, whatever the store does to typed arrays", async () => {
+      const { client, controller, views } = await connected();
+      await approve(controller, "bytes", { method: "xian_sendCall", params: [{ intent: {
+        contract: "con_app", function: "put", kwargs: { data: new Uint8Array([1, 171]) }, chi: 500
+      } }] });
+      expect(JSON.stringify(views.at(-1))).toContain("__bytes__");
+      expect(vi.mocked(client.buildTx).mock.calls.at(-1)?.[0].kwargs).toEqual({ data: { __bytes__: "01ab" } });
+    });
+
+    it.each([new Date(0), new Map([["to", "bob"]]), new Number(5), Object.assign(["bob"], { to: "mallory" })])(
+      "refuses %s, which a page can send but no transaction can hold", async (value) => {
+        const { store, controller } = await connected();
+        await expect(controller.startProviderRequest("odd", ORIGIN, {
+          method: "xian_sendCall",
+          params: [{ intent: { contract: "currency", function: "transfer", kwargs: { value }, chi: 500 } }]
+        })).resolves.toMatchObject({ status: "rejected", error: { message: "provider request contains an unsupported value" } });
+        expect(store.currentApprovals()).toEqual({});
+      });
   });
 
   it("auto-approves changed arguments only for explicit broad trusted policies", async () => {
