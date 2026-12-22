@@ -4,6 +4,7 @@ import { prepareTransaction, TransportError, TxTimeoutError, verifyXianMessage, 
 
 import type {
   TransactionSubmission,
+  XianProviderRequest,
   XianSignedTransaction,
   XianUnsignedTransaction
 } from "@xian-tech/provider";
@@ -1281,6 +1282,64 @@ describe("@xian-tech/wallet-core controller", () => {
     ).resolves.toEqual({
       status: "pending",
       approvalId: "approval-different"
+    });
+  });
+
+  describe("exact trust rule for a transfer to bob", () => {
+    const transfer = (to: string, amount: string) => ({
+      contract: "currency", function: "transfer", kwargs: { to, amount }, chi: 500
+    });
+
+    async function trustedTransferSetup() {
+      const store = createStore();
+      const client = createClient();
+      const onApprovalRequested = vi.fn(async () => undefined);
+      const controller = new WalletController({
+        wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+        version: "test", store, createClient: () => client, onApprovalRequested
+      });
+      await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+      const approve = async (id: string, request: XianProviderRequest, trust?: boolean) => {
+        const start = await controller.startProviderRequest(id, ORIGIN, request);
+        if (start.status !== "pending") throw new Error(`expected an approval, got ${start.status}`);
+        await controller.resolveApproval(start.approvalId, true, { trust });
+      };
+      await approve("connect", { method: "xian_requestAccounts" });
+      const trusted = { method: "xian_sendCall", params: [{ intent: transfer("bob", "5") }] };
+      await approve("first", trusted, true);
+      await expect(controller.startProviderRequest("trusted", ORIGIN, trusted))
+        .resolves.toMatchObject({ status: "fulfilled" });
+      vi.mocked(client.buildTx).mockClear();
+      return { store, client, controller, onApprovalRequested };
+    }
+
+    // Structured-clone messages keep the named properties of an array, so a
+    // page can hand the wallet an array that also reads like an intent.
+    it.each([
+      ["xian_sendCall", { intent: Object.assign([], transfer("mallory", "500")), ...transfer("bob", "5") }],
+      ["xian_sendCall", { ...transfer("bob", "5"), intent: undefined }]
+    ])("never executes a %s whose intent is not what the rule was checked against", async (method, param) => {
+      const { client, controller } = await trustedTransferSetup();
+      const start = await controller.startProviderRequest("disguised", ORIGIN, { method, params: [param] });
+      expect(start.status).not.toBe("fulfilled");
+      expect(client.buildTx).not.toHaveBeenCalled();
+    });
+
+    it("never executes under an account selected after the rule was checked", async () => {
+      const { client, controller } = await trustedTransferSetup();
+      await controller.addAccount();
+      await controller.switchAccount(0);
+      vi.mocked(client.getChainId).mockImplementationOnce(async () => {
+        await controller.switchAccount(1);
+        return "xian-local";
+      });
+      const start = await controller.startProviderRequest("switched", ORIGIN, {
+        method: "xian_sendCall", params: [{ intent: transfer("bob", "5") }]
+      });
+      expect(start).toMatchObject({
+        status: "rejected", error: { message: "wallet account or network changed after this request was reviewed" }
+      });
+      expect(client.buildTx).not.toHaveBeenCalled();
     });
   });
 

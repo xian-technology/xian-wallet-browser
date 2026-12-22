@@ -2092,9 +2092,9 @@ export class WalletController {
     state: StoredWalletState,
     origin: string,
     request: XianProviderRequest,
-    account: string,
-    chainId: string | undefined
+    context: ApprovalContext
   ): Promise<{ kind: "result"; value: unknown } | null> {
+    const { account, network: { chainId } } = context;
     if (!chainId) {
       return null;
     }
@@ -2115,7 +2115,7 @@ export class WalletController {
       return null;
     }
 
-    const value = await this.executeApprovedRequest(origin, request);
+    const value = await this.executeApprovedRequest(origin, request, undefined, undefined, context);
     await this.touchTrustedDappPolicy(match.policy.id);
     return {
       kind: "result",
@@ -2654,11 +2654,15 @@ export class WalletController {
     origin: string,
     request: XianProviderRequest,
     dappMetadata?: WalletConnectedDappMetadata,
-    approval?: PersistedApproval
+    approval?: PersistedApproval,
+    trustedContext?: ApprovalContext
   ): Promise<unknown> {
     const state = this.requireStoredWallet(await this.loadWalletState());
     if (approval) {
       await this.assertApprovalContext(approval, state);
+    }
+    if (trustedContext) {
+      await this.assertSigningContext(trustedContext, state);
     }
 
     const onPreparedTransaction = approval ? async (prepared: PreparedTransaction) => {
@@ -3182,24 +3186,10 @@ export class WalletController {
         this.requireConnectedOrigin(walletState, origin);
         await this.requireUnlockedSigner();
         assertExpectedSender(sendCallTarget(request)?.intent.expectedSender, walletState.publicKey);
-        const activeChainId = this.displayChainId(
-          this.activeNetworkPreset(walletState),
-          await this.safeGetChainId(walletState)
-        );
-        const trustedResult = await this.maybeExecuteTrustedDappRequest(
-          walletState,
-          origin,
-          request,
-          walletState.publicKey,
-          activeChainId
-        );
-        if (trustedResult) {
-          return trustedResult;
-        }
-        return {
-          kind: "approval",
-          context: await this.captureApprovalContext(walletState)
-        };
+        const context = await this.captureApprovalContext(walletState);
+        return (
+          await this.maybeExecuteTrustedDappRequest(walletState, origin, request, context)
+        ) ?? { kind: "approval", context };
       }
 
       default:
