@@ -1,8 +1,9 @@
 // Characters that render as nothing or reorder surrounding text, so a reviewer
 // could read something other than the bytes being signed. Tab, newline and
-// carriage return stay as ordinary layout.
+// carriage return stay as ordinary layout, U+FE0E/U+FE0F as emoji style.
+// Ranges, not \p{...}: Hermes does not know Default_Ignorable_Code_Point.
 const HIDDEN_CHARACTER =
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F­؜ᅟᅠ᠎​-‏‪-‮⁠-⁤⁦-⁯ㅤ﻿ﾠ￹-￻\u{E0000}-\u{E007F}]/gu;
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF0-\uFFFB\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
 
 // Called only with a HIDDEN_CHARACTER match, which is never empty.
 function codePointLabel(character: string): string {
