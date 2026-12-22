@@ -3760,7 +3760,7 @@ function renderArgRow(arg: TxArg): string {
   const typeAttrs = arg.typeFixed ? "disabled" : "";
   const typeOptions = ARG_TYPE_OPTIONS.map(
     (t) =>
-      `<option value="${t}" ${arg.type === t ? "selected" : ""}>${t}</option>`
+      `<option value="${t}" ${arg.type === t ? "selected" : ""}>${t === "datetime" ? "datetime (UTC)" : t}</option>`
   ).join("");
 
   return `

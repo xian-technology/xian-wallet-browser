@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   isPositiveRuntimeAmount,
@@ -26,6 +26,32 @@ describe("runtime input parsing", () => {
     expect(parseArgValue("5", "decimal")).toEqual({ __fixed__: "5" });
     expect(() => parseArgValue("5oops", "decimal")).toThrow();
   });
+
+  // 02:30 on 29 March 2026 does not exist in Berlin: a detour through local time moves it.
+  it.each([
+    ["2026-03-29T02:30", [2026, 3, 29, 2, 30, 0]],
+    ["2026-12-31T23:59:58", [2026, 12, 31, 23, 59, 58]]
+  ])("sends the datetime %s exactly as entered", (text, parts) => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    try {
+      expect(new Date("2026-03-29T02:30").getHours()).toBe(3);
+      expect(parseArgValue(text, "datetime")).toEqual({ __time__: parts });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([["90061", [1, 3661]], ["-1", [-1, 86_399]], ["-86400", [-1, 0]]])(
+    "encodes a timedelta of %s seconds", (text, parts) => {
+      const value = parseArgValue(text, "timedelta") as { __delta__: [number, number] };
+      expect(value).toEqual({ __delta__: parts });
+      expect(value.__delta__[0] * 86_400 + value.__delta__[1]).toBe(Number(text));
+    });
+
+  it.each([["", "datetime"], ["tomorrow", "datetime"], ["", "timedelta"], ["1.5", "timedelta"], ["10abc", "timedelta"], ["9007199254740993", "timedelta"]] as const)(
+    "refuses %j as a %s instead of sending something else", (text, type) => {
+      expect(() => parseArgValue(text, type)).toThrow(/^Enter /);
+    });
 
   it("preserves nested contract numbers before JSON can round them", () => {
     const nested = parseArgValue('[1.000000000000000000000000000001,9007199254740993,"1.23"]', "list");

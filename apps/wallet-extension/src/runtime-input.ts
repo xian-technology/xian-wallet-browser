@@ -15,6 +15,7 @@ export type RuntimeArgType =
   | "Any";
 
 const INTEGER_PATTERN = /^-?\d+$/;
+const DATETIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
 const XIAN_ADDRESS_PATTERN = /^[0-9a-fA-F]{64}$/;
 const XIAN_CONTRACT_NAME_PATTERN = /^(?:currency|con_[a-z0-9_]+)$/;
 
@@ -80,6 +81,20 @@ export function runtimeNumericText(value: RuntimeNumeric): string {
   return "__big_int__" in value ? value.__big_int__ : value.__fixed__;
 }
 
+/** Read as entered: contract time is UTC, with no time zone to convert from. */
+function parseDatetimeInput(value: string): { __time__: number[] } {
+  const parts = DATETIME_PATTERN.exec(value.trim());
+  if (!parts) throw new Error("Enter a date and time.");
+  return { __time__: parts.slice(1).map((part) => Number(part ?? 0)) };
+}
+
+function parseTimedeltaInput(value: string): { __delta__: [number, number] } {
+  const seconds = parseIntegerInput(value);
+  if (typeof seconds !== "number") throw new Error("Enter a whole number of seconds.");
+  const days = Math.floor(seconds / 86_400);
+  return { __delta__: [days, seconds - days * 86_400] };
+}
+
 export function parseArgValue(val: string, type: RuntimeArgType): unknown {
   switch (type) {
     case "str":
@@ -97,28 +112,9 @@ export function parseArgValue(val: string, type: RuntimeArgType): unknown {
     case "dict":
     case "list":
       return parseContractJson(val);
-    case "datetime": {
-      const d = new Date(val);
-      if (Number.isNaN(d.getTime())) {
-        return val;
-      }
-      return {
-        __time__: [
-          d.getFullYear(),
-          d.getMonth() + 1,
-          d.getDate(),
-          d.getHours(),
-          d.getMinutes(),
-          d.getSeconds()
-        ]
-      };
-    }
-    case "timedelta": {
-      const secs = parseInt(val, 10);
-      if (!Number.isFinite(secs)) {
-        return val;
-      }
-      return { __delta__: [Math.floor(secs / 86400), secs % 86400] };
-    }
+    case "datetime":
+      return parseDatetimeInput(val);
+    case "timedelta":
+      return parseTimedeltaInput(val);
   }
 }
