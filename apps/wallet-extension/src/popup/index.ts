@@ -1808,7 +1808,7 @@ function renderSetup(state: PopupRuntimeState | null): void {
               ? `
                   <label>
                     Recovery seed
-                    <textarea id="setup-mnemonic" placeholder="Enter your 12 or 24 word BIP39 seed phrase" required></textarea>
+                    <textarea id="setup-mnemonic" placeholder="Enter your 12 or 24 word BIP39 seed phrase" required autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
                   </label>
                 `
               : ""
@@ -1819,7 +1819,7 @@ function renderSetup(state: PopupRuntimeState | null): void {
               ? `
                   <label>
                     Private key
-                    <input id="setup-private-key" placeholder="32-byte hex seed" required autocomplete="off" />
+                    <input id="setup-private-key" placeholder="32-byte hex seed" required autocomplete="off" spellcheck="false" />
                   </label>
                 `
               : ""

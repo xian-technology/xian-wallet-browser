@@ -943,6 +943,13 @@ test("imports a wallet backup from file pickers", async ({}, testInfo) => {
       popup.getByRole("button", { name: "Create wallet" })
     ).toBeVisible();
 
+    // Chrome's enhanced spell check would send a typed seed or key to its server.
+    for (const [mode, field] of [["Seed", "#setup-mnemonic"], ["Key", "#setup-private-key"]] as const) {
+      await popup.getByRole("button", { name: mode, exact: true }).click();
+      await expect(popup.locator(field)).toHaveAttribute("spellcheck", "false");
+      await expect(popup.locator(field)).toHaveAttribute("autocomplete", "off");
+    }
+
     await popup.getByRole("button", { name: "Backup" }).click();
     await popup.getByLabel("Backup password").fill("backup password");
     await popup.locator("#setup-backup-file").setInputFiles(backupFilePath);
