@@ -1342,6 +1342,60 @@ describe("@xian-tech/wallet-core controller", () => {
       });
       expect(client.buildTx).not.toHaveBeenCalled();
     });
+
+    it.each([
+      ["the popup loads token icons", "getTokenMetadata", (c: WalletController) => c.getPopupState()],
+      ["a token is added", "getTokenMetadata", (c: WalletController) => c.trackAsset({ contract: "con_new" })],
+      ["the network is switched", "getChainId", (c: WalletController) => c.switchNetwork("other")],
+      ["a network is saved", "getChainId", (c: WalletController) => c.saveNetworkPreset({ name: "n", rpcUrl: "http://127.0.0.1:1" })],
+      ["a network is removed", "getChainId", (c: WalletController) => c.removeNetworkPreset("other")],
+      ["the settings are saved", "getChainId", (c: WalletController) => c.updateSettings({ rpcUrl: "http://127.0.0.1:1" })]
+    ] as const)("stays revoked when revoked while %s", async (_case, method, change) => {
+      const { store, client, controller } = await trustedTransferSetup();
+      await controller.saveNetworkPreset({ id: "other", name: "other", rpcUrl: "http://127.0.0.1:2" });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const answers = {
+        getChainId: "xian-local",
+        getTokenMetadata: { contract: "currency", name: "Xian", symbol: "XIAN", logoUrl: "https://x.example/logo.png", logoSvg: null }
+      };
+      const slow = vi.fn(async () => { await gate; return answers[method]; });
+      vi.mocked(client[method]).mockImplementationOnce(slow as never);
+
+      const changing = change(controller);
+      await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+      await controller.removeTrustedDappPolicy(store.current()!.trustedDappPolicies![0]!.id);
+      release();
+      await changing;
+
+      expect(store.current()?.trustedDappPolicies).toEqual([]);
+    });
+
+    it("stays disconnected when the page keeps asking for accounts", async () => {
+      const { store, controller } = await trustedTransferSetup();
+      const ask = (id: number) => controller.startProviderRequest(`ask-${id}`, ORIGIN, { method: "xian_requestAccounts" });
+      const early = Array.from({ length: 5 }, (_, id) => ask(id));
+      const disconnected = controller.disconnectOrigin(ORIGIN);
+      await Promise.all([...early, disconnected, ask(5), ask(6)]);
+      expect(store.current()).toMatchObject({ connectedOrigins: [], trustedDappPolicies: [] });
+    });
+  });
+
+  it("keeps the active network when another preset is removed, and falls back to local when it is", async () => {
+    const store = createStore();
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store, createClient
+    });
+    await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+    const local = store.current()!.activeNetworkId;
+    await controller.saveNetworkPreset({ id: "mine", name: "mine", rpcUrl: "http://127.0.0.1:1", makeActive: true });
+    await controller.saveNetworkPreset({ id: "other", name: "other", rpcUrl: "http://127.0.0.1:2" });
+
+    await controller.removeNetworkPreset("other");
+    expect(store.current()).toMatchObject({ activeNetworkId: "mine", rpcUrl: "http://127.0.0.1:1" });
+    await controller.removeNetworkPreset("mine");
+    expect(store.current()?.activeNetworkId).toBe(local);
   });
 
   describe("provider request records", () => {

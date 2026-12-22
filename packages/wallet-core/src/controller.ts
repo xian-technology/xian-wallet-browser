@@ -705,6 +705,42 @@ function normalizeConnectedDappMetadata(
   return metadata;
 }
 
+function selectAccountInWallet(state: StoredWalletState, account: WalletAccount): StoredWalletState {
+  return {
+    ...state,
+    publicKey: account.publicKey,
+    encryptedPrivateKey: account.encryptedPrivateKey,
+    activeAccountIndex: account.index
+  };
+}
+
+function connectOriginInWallet(
+  state: StoredWalletState,
+  origin: string,
+  metadata: WalletConnectedDappMetadata | null
+): StoredWalletState {
+  const known = state.connectedDappMetadata ?? {};
+  return {
+    ...state,
+    connectedOrigins: [...new Set([...state.connectedOrigins, origin])],
+    connectedDappMetadata: metadata
+      ? { ...known, [origin]: { ...known[origin], ...metadata } }
+      : known
+  };
+}
+
+function disconnectOriginInWallet(state: StoredWalletState, origin: string): StoredWalletState {
+  const { [origin]: _removed, ...connectedDappMetadata } = state.connectedDappMetadata ?? {};
+  return {
+    ...state,
+    connectedOrigins: state.connectedOrigins.filter((entry) => entry !== origin),
+    connectedDappMetadata,
+    trustedDappPolicies: (state.trustedDappPolicies ?? []).filter(
+      (policy) => policy.origin !== origin
+    )
+  };
+}
+
 function readExportedFunctionNamesFromIr(
   contractIr: string | null
 ): Set<string> | null {
@@ -1267,14 +1303,15 @@ export class WalletController {
   private async accountVault(state: StoredWalletState, client = this.currentClient(state)): Promise<AccountVault> {
     const generation = this.sessionGeneration;
     const sessionKey = await this.requireUnlockedSessionKey();
-    const assertContext = async () => {
-      const latest = this.requireStoredWallet(await this.loadWalletState());
+    const checkContext = (latest: StoredWalletState) => {
       if (generation !== this.sessionGeneration || this.unlockedSessionKey !== sessionKey ||
           !this.unlockedSessionExpiresAt || this.unlockedSessionExpiresAt <= this.now() ||
           this.accountContext(latest) !== this.accountContext(state))
         throw new Error("wallet locked or changed during account operation");
       return latest;
     };
+    const assertContext = async () =>
+      checkContext(this.requireStoredWallet(await this.loadWalletState()));
     return new AccountVault({
       load: async () => {
         const latest = await assertContext();
@@ -1282,8 +1319,7 @@ export class WalletController {
       },
       save: async vault => {
         const encryptedAccountVault = await encryptSecretTextWithSessionKey(canonicalAccountJson(vault), sessionKey);
-        const latest = await assertContext();
-        await this.store.saveState({ ...latest, encryptedAccountVault, accountVaultRevision: (latest.accountVaultRevision ?? 0) + 1 });
+        await this.updateWalletState(latest => ({ ...checkContext(latest), encryptedAccountVault, accountVaultRevision: (latest.accountVaultRevision ?? 0) + 1 }));
       }
     }, {
       getChainId: () => client.getChainId(),
@@ -1345,15 +1381,17 @@ export class WalletController {
     if (input.action === "restore" || input.action === "activate") {
       const backup = input.action === "restore" ? await readAccountCredential(input.file ?? "", input.password ?? "", "active") : await vault.active(sender);
       if (input.action === "restore") await vault.importActive(backup);
-      const latest = this.requireStoredWallet(await this.loadWalletState());
       const sessionKey = await this.requireUnlockedSessionKey();
-      const accounts = this.requireAccounts(latest);
-      let account = accounts.find(a => a.publicKey === backup.sender);
-      if (!account) { account = { index: Math.max(...accounts.map(a => a.index)) + 1, name: "Recovered account", publicKey: backup.sender, encryptedPrivateKey: await encryptPrivateKeyWithSessionKey(backup.secret.ed25519_seed, sessionKey) }; accounts.push(account); }
-      if (generation !== this.sessionGeneration || this.accountContext(latest) !== this.accountContext(state)) throw new Error("wallet locked or changed during account activation");
-      await this.store.saveState({ ...latest, accounts, publicKey: account.publicKey, encryptedPrivateKey: account.encryptedPrivateKey, activeAccountIndex: account.index });
-      const privateKey = await decryptPrivateKeyWithSessionKey(account.encryptedPrivateKey, sessionKey);
-      const signer = await this.identitySigner({ ...latest, publicKey: account.publicKey }, privateKey, sessionKey);
+      const encryptedPrivateKey = await encryptPrivateKeyWithSessionKey(backup.secret.ed25519_seed, sessionKey);
+      const latest = await this.updateWalletState(current => {
+        if (generation !== this.sessionGeneration || this.accountContext(current) !== this.accountContext(state)) throw new Error("wallet locked or changed during account activation");
+        const accounts = this.requireAccounts(current);
+        const known = accounts.find(a => a.publicKey === backup.sender);
+        const account = known ?? { index: Math.max(...accounts.map(a => a.index)) + 1, name: "Recovered account", publicKey: backup.sender, encryptedPrivateKey };
+        return selectAccountInWallet({ ...current, accounts: known ? accounts : [...accounts, account] }, account);
+      });
+      const privateKey = await decryptPrivateKeyWithSessionKey(latest.encryptedPrivateKey, sessionKey);
+      const signer = await this.identitySigner(latest, privateKey, sessionKey);
       if (generation !== this.sessionGeneration || this.unlockedSessionKey !== sessionKey) throw new Error("wallet locked or changed during account activation");
       this.unlockedPrivateKey = privateKey;
       this.unlockedSigner = signer;
@@ -1639,11 +1677,11 @@ export class WalletController {
       return state;
     }
 
-    let changed = false;
-    const watchedAssets = await Promise.all(
+    const icons = new Map<string, string>();
+    await Promise.all(
       state.watchedAssets.map(async (asset) => {
         if (trimOptionalString(asset.icon)) {
-          return asset;
+          return;
         }
         try {
           const metadata = await this.resolveTokenMetadataForState(
@@ -1651,30 +1689,25 @@ export class WalletController {
             asset.contract
           );
           const icon = metadata.logoUrl ?? metadata.logoSvg ?? undefined;
-          if (!icon) {
-            return asset;
+          if (icon) {
+            icons.set(asset.contract, icon);
           }
-          changed = true;
-          return {
-            ...asset,
-            icon
-          };
         } catch {
-          return asset;
+          // The asset keeps its placeholder until its metadata can be read.
         }
       })
     );
 
-    if (!changed) {
+    if (icons.size === 0) {
       return state;
     }
-
-    const nextState = {
-      ...state,
-      watchedAssets
-    };
-    await this.store.saveState(nextState);
-    return nextState;
+    return this.updateWalletState((current) => ({
+      ...current,
+      watchedAssets: current.watchedAssets.map((asset) => {
+        const icon = icons.get(asset.contract);
+        return icon && !trimOptionalString(asset.icon) ? { ...asset, icon } : asset;
+      })
+    }));
   }
 
   private requireAccounts(state: StoredWalletState): WalletAccount[] {
@@ -2012,72 +2045,42 @@ export class WalletController {
     return this.getPopupState();
   }
 
-  private async updateConnectedOrigin(
-    origin: string,
-    connected: boolean,
-    dappMetadata?: WalletConnectedDappMetadata
+  /**
+   * Changes part of the stored wallet. The change is applied to the latest
+   * state, one writer at a time: a writer that saved a state it read earlier
+   * would undo what the user did since, such as revoking a rule.
+   */
+  private async updateWalletState(
+    update: (state: StoredWalletState) => StoredWalletState
   ): Promise<StoredWalletState> {
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    const nextOrigins = new Set(state.connectedOrigins);
-    const nextDappMetadata = {
-      ...(state.connectedDappMetadata ?? {})
-    };
-
-    if (connected) {
-      nextOrigins.add(origin);
-      const normalizedMetadata = normalizeConnectedDappMetadataEntry(
-        dappMetadata,
-        { now: this.now() }
-      );
-      if (normalizedMetadata) {
-        nextDappMetadata[origin] = {
-          ...(nextDappMetadata[origin] ?? {}),
-          ...normalizedMetadata
-        };
+    return this.runAutomaticSendExclusive("wallet-state", async () => {
+      const state = this.requireStoredWallet(await this.loadWalletState());
+      const next = update(state);
+      if (next !== state) {
+        await this.store.saveState(next);
       }
-    } else {
-      nextOrigins.delete(origin);
-      delete nextDappMetadata[origin];
-    }
-    const nextState: StoredWalletState = {
-      ...state,
-      connectedOrigins: [...nextOrigins],
-      connectedDappMetadata: nextDappMetadata,
-      trustedDappPolicies: connected
-        ? state.trustedDappPolicies ?? []
-        : (state.trustedDappPolicies ?? []).filter(
-            (policy) => policy.origin !== origin
-          )
-    };
-    await this.store.saveState(nextState);
-    return nextState;
+      return next;
+    });
   }
 
   private async upsertTrustedDappPolicy(
     policy: XianDappPolicy
   ): Promise<void> {
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    const currentPolicies = state.trustedDappPolicies ?? [];
-    await this.store.saveState({
+    await this.updateWalletState((state) => ({
       ...state,
       trustedDappPolicies: [
-        ...currentPolicies.filter(
+        ...(state.trustedDappPolicies ?? []).filter(
           (existing) => !xianDappPoliciesHaveSameScope(existing, policy)
         ),
         policy
       ]
-    });
+    }));
   }
 
   private async touchTrustedDappPolicy(policyId: string): Promise<void> {
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    const policies = state.trustedDappPolicies ?? [];
-    if (!policies.some((policy) => policy.id === policyId)) {
-      return;
-    }
-    await this.store.saveState({
+    await this.updateWalletState((state) => ({
       ...state,
-      trustedDappPolicies: policies.map((policy) =>
+      trustedDappPolicies: (state.trustedDappPolicies ?? []).map((policy) =>
         policy.id === policyId
           ? {
               ...policy,
@@ -2086,7 +2089,7 @@ export class WalletController {
             }
           : policy
       )
-    });
+    }));
   }
 
   private async maybeExecuteTrustedDappRequest(
@@ -2152,11 +2155,10 @@ export class WalletController {
   private async updateWatchedAssets(
     updater: (assets: StoredWalletState["watchedAssets"]) => StoredWalletState["watchedAssets"]
   ): Promise<void> {
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    await this.store.saveState({
+    await this.updateWalletState((state) => ({
       ...state,
       watchedAssets: updater(state.watchedAssets)
-    });
+    }));
   }
 
   private async fetchDetectedAssets(
@@ -2683,11 +2685,9 @@ export class WalletController {
           this.activeNetworkPreset(state),
           await this.safeGetChainId(state)
         );
-        const nextState = await this.updateConnectedOrigin(
-          origin,
-          true,
-          dappMetadata
-        );
+        const metadata = normalizeConnectedDappMetadataEntry(dappMetadata, { now: this.now() });
+        const nextState = await this.updateWalletState((current) =>
+          connectOriginInWallet(current, origin, metadata));
         await this.emitConnectionLifecycle(
           origin,
           chainId ?? "unknown",
@@ -2730,9 +2730,8 @@ export class WalletController {
             "configured network RPC reports a different chain"
           );
         }
-        await this.store.saveState(nextState);
         await this.emitChainChangedForConnectedOrigins(
-          nextState,
+          await this.updateWalletState((current) => this.applyActivePreset(current, targetPreset.id)),
           previousChainId
         );
         return null;
@@ -3029,11 +3028,12 @@ export class WalletController {
         const walletState = this.requireStoredWallet(state);
         await this.requireUnlockedSigner();
         if (walletState.connectedOrigins.includes(origin)) {
-          const nextState = await this.updateConnectedOrigin(
-            origin,
-            true,
-            dappMetadata
-          );
+          const metadata = normalizeConnectedDappMetadataEntry(dappMetadata, { now: this.now() });
+          const nextState = await this.updateWalletState((current) =>
+            current.connectedOrigins.includes(origin)
+              ? connectOriginInWallet(current, origin, metadata)
+              : current);
+          this.requireConnectedOrigin(nextState, origin);
           return {
             kind: "result",
             value: [nextState.publicKey]
@@ -3053,7 +3053,7 @@ export class WalletController {
             value: null
           };
         }
-        await this.updateConnectedOrigin(origin, false);
+        await this.updateWalletState((current) => disconnectOriginInWallet(current, origin));
         await this.emitDisconnectLifecycle(origin);
         return {
           kind: "result",
@@ -3315,47 +3315,44 @@ export class WalletController {
       }
     }
 
-    const watchedAssets = state.watchedAssets.filter(
-      (entry) => entry.contract !== normalized.contract
-    );
-    watchedAssets.push(normalized);
-    const updated = updateAssetNetworkStateInWallet(
+    await this.updateWalletState((current) => updateAssetNetworkStateInWallet(
       {
-        ...state,
-        watchedAssets
+        ...current,
+        watchedAssets: [
+          ...current.watchedAssets.filter((entry) => entry.contract !== normalized.contract),
+          normalized
+        ]
       },
       state.activeNetworkId,
       normalized.contract,
       networkState
-    ).state;
-
-    await this.store.saveState(updated);
+    ).state);
     return this.getPopupState();
   }
 
   async updateAssetSettings(
     assets: Array<{ contract: string; hidden?: boolean; order?: number }>
   ): Promise<PopupState> {
-    let state = this.requireStoredWallet(await this.loadWalletState());
-    for (const update of assets) {
-      const asset = state.watchedAssets.find(
-        (a) => a.contract === update.contract
-      );
-      if (asset) {
-        if (update.hidden !== undefined) {
+    await this.updateWalletState((current) => {
+      let state = current;
+      for (const update of assets) {
+        const asset = state.watchedAssets.find(
+          (a) => a.contract === update.contract
+        );
+        if (asset) {
+          if (update.order !== undefined) {
+            asset.order = update.order;
+          }
           state = updateAssetNetworkStateInWallet(
             state,
             state.activeNetworkId,
             update.contract,
-            { hidden: update.hidden }
+            update.hidden === undefined ? {} : { hidden: update.hidden }
           ).state;
         }
-        if (update.order !== undefined) {
-          asset.order = update.order;
-        }
       }
-    }
-    await this.store.saveState(state);
+      return { ...state };
+    });
     return this.getPopupState();
   }
 
@@ -3363,16 +3360,16 @@ export class WalletController {
     contract: string,
     decimals: number
   ): Promise<PopupState> {
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    const idx = state.watchedAssets.findIndex(
-      (asset) => asset.contract === contract
-    );
-    if (idx === -1) {
-      throw new Error(`asset ${contract} is not watched`);
-    }
-    const existing = state.watchedAssets[idx]!;
-    state.watchedAssets[idx] = { ...existing, decimals };
-    await this.store.saveState(state);
+    await this.updateWalletState((state) => {
+      if (!state.watchedAssets.some((asset) => asset.contract === contract)) {
+        throw new Error(`asset ${contract} is not watched`);
+      }
+      return {
+        ...state,
+        watchedAssets: state.watchedAssets.map((asset) =>
+          asset.contract === contract ? { ...asset, decimals } : asset)
+      };
+    });
     return this.getPopupState();
   }
 
@@ -3736,24 +3733,22 @@ export class WalletController {
 
     let assetNetworkStates = nextState.assetNetworkStates ?? {};
     if (changed) {
-      const latestState = await this.loadWalletState();
-      if (latestState?.publicKey === state.publicKey) {
-        const networkId = state.activeNetworkId;
-        const latestStates = latestState.assetNetworkStates ?? {};
-        const latestNetworkState = latestStates[networkId] ?? {};
-        const fetchedNetworkState = nextState.assetNetworkStates?.[networkId] ?? {};
-        const mergedState: StoredWalletState = {
-          ...latestState,
-          assetNetworkStates: {
-            ...latestStates,
-            [networkId]: {
-              ...latestNetworkState,
-              ...fetchedNetworkState
+      const networkId = state.activeNetworkId;
+      const fetchedNetworkState = nextState.assetNetworkStates?.[networkId] ?? {};
+      const merged = await this.updateWalletState((latest) => latest.publicKey !== state.publicKey
+        ? latest
+        : {
+            ...latest,
+            assetNetworkStates: {
+              ...latest.assetNetworkStates,
+              [networkId]: {
+                ...latest.assetNetworkStates?.[networkId],
+                ...fetchedNetworkState
+              }
             }
-          }
-        };
-        await this.store.saveState(mergedState);
-        assetNetworkStates = mergedState.assetNetworkStates ?? {};
+          });
+      if (merged.publicKey === state.publicKey) {
+        assetNetworkStates = merged.assetNetworkStates ?? {};
       }
     }
 
@@ -4095,45 +4090,41 @@ export class WalletController {
       this.unlockedSessionKey
     );
 
-    accounts.push({
+    const account: WalletAccount = {
       index: nextIndex,
       publicKey: signer.address,
       encryptedPrivateKey: encrypted,
       name: `Account ${accounts.length + 1}`
+    };
+    const nextState = await this.updateWalletState((current) => {
+      const existing = this.requireAccounts(current);
+      if (existing.some((entry) => entry.index === nextIndex)) {
+        throw new Error("another account was added at the same time; try again");
+      }
+      return selectAccountInWallet({ ...current, accounts: [...existing, account] }, account);
     });
-
-    state.publicKey = signer.address;
-    state.encryptedPrivateKey = encrypted;
-    state.activeAccountIndex = nextIndex;
-    state.accounts = accounts;
-    await this.store.saveState(state);
 
     this.unlockedPrivateKey = privateKey;
     this.unlockedSigner = signer;
     await this.persistUnlockedSession();
-    await this.emitSelectedAccountChangedForConnectedOrigins(state);
+    await this.emitSelectedAccountChangedForConnectedOrigins(nextState);
 
     return this.getPopupState();
   }
 
   async switchAccount(index: number): Promise<PopupState> {
     const wasUnlocked = await this.restoreUnlockedSession();
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    const accounts = this.requireAccounts(state);
-    const target = accounts.find((a) => a.index === index);
-    if (!target) {
-      throw new Error("account not found");
-    }
-
-    // Update active account in state
-    state.publicKey = target.publicKey;
-    state.encryptedPrivateKey = target.encryptedPrivateKey;
-    state.activeAccountIndex = index;
-    await this.store.saveState(state);
+    const state = await this.updateWalletState((current) => {
+      const target = this.requireAccounts(current).find((a) => a.index === index);
+      if (!target) {
+        throw new Error("account not found");
+      }
+      return selectAccountInWallet(current, target);
+    });
 
     // If unlocked, switch the in-memory signer
     if (wasUnlocked && this.unlockedMnemonic) {
-      const privateKey = await decryptPrivateKeyWithSessionKey(target.encryptedPrivateKey, this.unlockedSessionKey!);
+      const privateKey = await decryptPrivateKeyWithSessionKey(state.encryptedPrivateKey, this.unlockedSessionKey!);
       this.unlockedPrivateKey = privateKey;
       this.unlockedSigner = await this.identitySigner(state, privateKey, this.unlockedSessionKey!);
       await this.persistUnlockedSession();
@@ -4148,56 +4139,48 @@ export class WalletController {
   }
 
   async renameAccount(index: number, name: string): Promise<PopupState> {
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    const accounts = this.requireAccounts(state);
-    const target = accounts.find((a) => a.index === index);
-    if (!target) {
-      throw new Error("account not found");
-    }
-    const duplicate = accounts.find((a) => a.index !== index && a.name.toLowerCase() === name.toLowerCase());
-    if (duplicate) {
-      throw new Error(`An account named "${name}" already exists`);
-    }
-    target.name = name;
-    state.accounts = accounts;
-    await this.store.saveState(state);
+    await this.updateWalletState((state) => {
+      const accounts = this.requireAccounts(state);
+      if (!accounts.some((a) => a.index === index)) {
+        throw new Error("account not found");
+      }
+      if (accounts.some((a) => a.index !== index && a.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error(`An account named "${name}" already exists`);
+      }
+      return {
+        ...state,
+        accounts: accounts.map((a) => a.index === index ? { ...a, name } : a)
+      };
+    });
     return this.getPopupState();
   }
 
   async removeAccount(index: number): Promise<PopupState> {
     const wasUnlocked = await this.restoreUnlockedSession();
-    const state = this.requireStoredWallet(await this.loadWalletState());
     if (index === 0) {
       throw new Error("cannot remove the primary account");
     }
-    const accounts = this.requireAccounts(state);
-    const nextAccounts = accounts.filter((account) => account.index !== index);
-    if (nextAccounts.length === 0) {
-      throw new Error("cannot remove the last remaining account");
-    }
-
-    const removedActiveAccount = state.activeAccountIndex === index;
-    state.accounts = nextAccounts;
+    let removedActiveAccount = false;
+    const state = await this.updateWalletState((current) => {
+      const accounts = this.requireAccounts(current).filter((account) => account.index !== index);
+      const [first] = accounts;
+      if (!first) {
+        throw new Error("cannot remove the last remaining account");
+      }
+      removedActiveAccount = current.activeAccountIndex === index;
+      const next = { ...current, accounts };
+      return removedActiveAccount ? selectAccountInWallet(next, first) : next;
+    });
 
     if (removedActiveAccount) {
-      const nextActiveAccount = nextAccounts[0]!;
-      state.publicKey = nextActiveAccount.publicKey;
-      state.encryptedPrivateKey = nextActiveAccount.encryptedPrivateKey;
-      state.activeAccountIndex = nextActiveAccount.index;
-
       if (wasUnlocked && this.unlockedMnemonic) {
-        const privateKey = await decryptPrivateKeyWithSessionKey(nextActiveAccount.encryptedPrivateKey, this.unlockedSessionKey!);
+        const privateKey = await decryptPrivateKeyWithSessionKey(state.encryptedPrivateKey, this.unlockedSessionKey!);
         this.unlockedPrivateKey = privateKey;
         this.unlockedSigner = await this.identitySigner(state, privateKey, this.unlockedSessionKey!);
         await this.persistUnlockedSession();
       } else if (wasUnlocked && this.unlockedPrivateKey) {
         await this.clearUnlockedSession();
       }
-    }
-
-    await this.store.saveState(state);
-
-    if (removedActiveAccount) {
       await this.emitSelectedAccountChangedForConnectedOrigins(state);
     }
 
@@ -4244,7 +4227,7 @@ export class WalletController {
       activePreset,
       await this.safeGetChainId(state)
     );
-    const nextState = this.upsertNetworkPresetInState(state, {
+    const nextState = await this.updateWalletState((current) => this.upsertNetworkPresetInState(current, {
       id: activePreset.builtin ? undefined : activePreset.id,
       name:
         trimOptionalString(input.networkName) ??
@@ -4255,8 +4238,7 @@ export class WalletController {
       dashboardUrl: input.dashboardUrl?.trim() || DEFAULT_DASHBOARD_URL,
       allowInsecureHttp: input.allowInsecureHttp === true,
       makeActive: true
-    });
-    await this.store.saveState(nextState);
+    }));
     await this.emitChainChangedForConnectedOrigins(nextState, previousChainId);
     return this.getPopupState();
   }
@@ -4266,7 +4248,7 @@ export class WalletController {
     if (!state || !state.connectedOrigins.includes(origin)) {
       return this.getPopupState();
     }
-    await this.updateConnectedOrigin(origin, false);
+    await this.updateWalletState((current) => disconnectOriginInWallet(current, origin));
     await this.emitDisconnectLifecycle(origin);
     return this.getPopupState();
   }
@@ -4277,13 +4259,12 @@ export class WalletController {
       return this.getPopupState();
     }
 
-    const nextState: StoredWalletState = {
-      ...state,
+    await this.updateWalletState((current) => ({
+      ...current,
       connectedOrigins: [],
       trustedDappPolicies: [],
       connectedDappMetadata: {}
-    };
-    await this.store.saveState(nextState);
+    }));
     await Promise.all(
       state.connectedOrigins.map((origin) => this.emitDisconnectLifecycle(origin))
     );
@@ -4295,16 +4276,12 @@ export class WalletController {
     if (!state) {
       return this.getPopupState();
     }
-    const nextPolicies = (state.trustedDappPolicies ?? []).filter(
-      (policy) => policy.id !== policyId
-    );
-    if (nextPolicies.length === (state.trustedDappPolicies ?? []).length) {
-      return this.getPopupState();
-    }
-    await this.store.saveState({
-      ...state,
-      trustedDappPolicies: nextPolicies
-    });
+    await this.updateWalletState((current) => ({
+      ...current,
+      trustedDappPolicies: (current.trustedDappPolicies ?? []).filter(
+        (policy) => policy.id !== policyId
+      )
+    }));
     return this.getPopupState();
   }
 
@@ -4314,21 +4291,17 @@ export class WalletController {
       throw new TypeError("asset contract is required");
     }
 
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    if (!state.watchedAssets.some((asset) => asset.contract === trimmed)) {
-      return this.getPopupState();
-    }
-
     if (trimmed === "currency") {
       throw new Error("the native XIAN asset is pinned in the wallet");
     }
 
-    return this.persistWalletState(removeAssetNetworkStateFromWallet({
+    await this.updateWalletState((state) => removeAssetNetworkStateFromWallet({
       ...state,
       watchedAssets: state.watchedAssets.filter(
         (asset) => asset.contract !== trimmed
       )
     }, trimmed));
+    return this.getPopupState();
   }
 
   async saveNetworkPreset(input: WalletNetworkPresetInput): Promise<PopupState> {
@@ -4337,8 +4310,8 @@ export class WalletController {
       this.activeNetworkPreset(state),
       await this.safeGetChainId(state)
     );
-    const nextState = this.upsertNetworkPresetInState(state, input);
-    await this.store.saveState(nextState);
+    const nextState = await this.updateWalletState((current) =>
+      this.upsertNetworkPresetInState(current, input));
     await this.emitChainChangedForConnectedOrigins(nextState, previousChainId);
     return this.getPopupState();
   }
@@ -4354,8 +4327,8 @@ export class WalletController {
       this.activeNetworkPreset(state),
       await this.safeGetChainId(state)
     );
-    const nextState = this.applyActivePreset(state, normalizedPresetId);
-    await this.store.saveState(nextState);
+    const nextState = await this.updateWalletState((current) =>
+      this.applyActivePreset(current, normalizedPresetId));
     await this.emitChainChangedForConnectedOrigins(nextState, previousChainId);
     return this.getPopupState();
   }
@@ -4379,21 +4352,15 @@ export class WalletController {
       this.activeNetworkPreset(state),
       await this.safeGetChainId(state)
     );
-    const nextPresets = state.networkPresets.filter(
-      (entry) => entry.id !== normalizedPresetId
-    );
-    const nextActiveNetworkId =
-      state.activeNetworkId === normalizedPresetId
-        ? createLocalNetworkPreset().id
-        : state.activeNetworkId;
-    const nextState = this.applyActivePreset(
+    const nextState = await this.updateWalletState((current) => this.applyActivePreset(
       {
-        ...state,
-        networkPresets: nextPresets
+        ...current,
+        networkPresets: current.networkPresets.filter((entry) => entry.id !== normalizedPresetId)
       },
-      nextActiveNetworkId
-    );
-    await this.store.saveState(nextState);
+      current.activeNetworkId === normalizedPresetId
+        ? createLocalNetworkPreset().id
+        : current.activeNetworkId
+    ));
     await this.emitChainChangedForConnectedOrigins(nextState, previousChainId);
     return this.getPopupState();
   }
