@@ -33,8 +33,13 @@ describe("unusedChiCost", () => {
     });
   });
 
+  it("accepts the 10-chi margin of a DEX swap, and warns above it", () => {
+    expect(unusedChiCost({ supplied: 3_860, estimated: 3_850 })).toMatchObject({ extraChi: 5, severity: "none" });
+    expect(unusedChiCost({ supplied: 3_861, estimated: 3_850 })).toMatchObject({ extraChi: 5, severity: "none" });
+    expect(unusedChiCost({ supplied: 3_862, estimated: 3_850 })).toMatchObject({ extraChi: 6, severity: "caution" });
+  });
+
   it("rounds the charge for an odd unused amount down", () => {
-    // 3 unused chi cost 1: still within the margin's cost.
     expect(unusedChiCost({ supplied: 258, estimated: 255 })).toMatchObject({ unused: 3, extraChi: 1, severity: "none" });
     expect(unusedChiCost({ supplied: 601, estimated: 400 })).toMatchObject({ unused: 201, extraChi: 100 });
   });
