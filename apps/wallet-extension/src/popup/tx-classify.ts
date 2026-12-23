@@ -42,8 +42,6 @@ export interface ActivityPayload {
 export type TxCategory =
   | "send"
   | "receive"
-  | "buy"
-  | "sell"
   | "swap"
   | "add_liquidity"
   | "remove_liquidity"
@@ -104,15 +102,6 @@ export function classifyTx(tx: ActivityTx): TxClassification {
       return { category: "remove_liquidity", label: "Remove liquidity", icon: ICONS.dropletMinus };
     }
     if (fn.startsWith("swap")) {
-      const src = typeof kwargs.src === "string" ? (kwargs.src as string) : null;
-      const path = Array.isArray(kwargs.path) ? (kwargs.path as unknown[]) : null;
-      const last = path && path.length > 0 ? path[path.length - 1] : null;
-      if (src === "currency") {
-        return { category: "buy", label: "Buy", icon: ICONS.trendingUp };
-      }
-      if (typeof last === "string" && last === "currency") {
-        return { category: "sell", label: "Sell", icon: ICONS.trendingDown };
-      }
       return { category: "swap", label: "Swap", icon: ICONS.repeat };
     }
   }
@@ -160,6 +149,14 @@ export function formatTxAmount(value: unknown): string | null {
   }
 }
 
+/** A contract's own encoding of a moment, in UTC: year, month, day, hour, minute, second, microsecond. */
+function contractTime(value: object): string | null {
+  const parts = (value as Record<string, unknown>).__time__;
+  if (!Array.isArray(parts) || !parts.every(Number.isInteger)) return null;
+  const [year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0] = parts as number[];
+  return new Date(Date.UTC(year, month - 1, day, hour, minute, second)).toLocaleString();
+}
+
 export function formatTxArgValue(value: unknown): string {
   if (value === null || value === undefined) return "—";
   if (typeof value === "string") return value;
@@ -170,7 +167,7 @@ export function formatTxArgValue(value: unknown): string {
     if (typeof fixed === "string" || typeof fixed === "number") return String(fixed);
   }
   try {
-    return JSON.stringify(value);
+    return contractTime(value) ?? JSON.stringify(value);
   } catch {
     return String(value);
   }

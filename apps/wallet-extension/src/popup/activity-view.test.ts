@@ -37,7 +37,7 @@ describe("activitySubtitle", () => {
   it("names the pair of a pool, the input of a swap, and the token created", () => {
     const dex = (fn: string, kwargs: Record<string, unknown>) => tx({ contract: "con_dex", function: fn, payload: { kwargs } });
     expect(activitySubtitle(dex("addLiquidity", { tokenA: "currency", tokenB: "con_x" }))).toBe("XIAN / con_x");
-    expect(activitySubtitle(dex("swapExactTokensForTokens", { amountIn: 3, src: "currency", path: ["con_x"] }))).toBe("3 XIAN");
+    expect(activitySubtitle(dex("swapExactTokensForTokens", { amountIn: 3, src: "currency", path: [1] }))).toBe("3 XIAN");
     expect(activitySubtitle(tx({ contract: "token_factory", function: "create_token", payload: { kwargs: { token_symbol: "NEW" } } }))).toBe("NEW");
   });
 
@@ -79,6 +79,12 @@ describe("renderTxDetail", () => {
     expect(renderTxDetail(tx(), undefined)).not.toContain("Other arguments");
   });
 
+  it("tells a contract's moments as local time", () => {
+    const at = (deadline: unknown) => renderTxDetail(tx({ function: "post", payload: { kwargs: { deadline } } }), undefined);
+    expect(at({ __time__: [2026, 12, 23, 6, 23, 59, 735000] })).toContain(new Date("2026-12-23T06:23:59Z").toLocaleString());
+    expect(at({ __time__: "soon" })).toContain("soon");
+  });
+
   it("explains a failure, without repeating a private pool's result", () => {
     expect(renderTxDetail(tx({ success: false, result: "AssertionError" }), undefined)).toContain("AssertionError");
     const pool = tx({ contract: "con_native_shielded_pool", function: "pay", success: false, result: "secret detail" });
@@ -89,7 +95,7 @@ describe("renderTxDetail", () => {
   it("covers every kind of transaction", () => {
     const rows = (contract: string, fn: string, kwargs: Record<string, unknown>) =>
       renderTxDetail(tx({ contract, function: fn, payload: { kwargs } }), undefined);
-    expect(rows("con_dex", "swapExactTokensForTokens", { amountIn: 3, amountOutMin: 2, src: "currency", path: ["con_x"], to: bob })).toContain("XIAN → con_x");
+    expect(rows("con_dex", "swapExactTokensForTokens", { amountIn: 3, amountOutMin: 2, src: "currency", path: [1, 7], to: bob })).toContain("Pool 1 → Pool 7");
     expect(rows("con_dex", "addLiquidity", { tokenA: "a", tokenB: "b", amountADesired: 1, amountBDesired: 2 })).toContain("a / b");
     expect(rows("con_dex", "removeLiquidity", { tokenA: "a", tokenB: "b", liquidity: 7 })).toContain("Liquidity");
     expect(rows("token_factory", "create_token", { token_name: "New", token_symbol: "NEW", token_contract: "con_new", initial_supply: 9 })).toContain("con_new");

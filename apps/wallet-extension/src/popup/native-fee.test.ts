@@ -1,10 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { nativeSpendShortfall, nativeShortfallMessage } from "./native-fee";
+import { estimateSpend, nativeSpendShortfall, nativeShortfallMessage } from "./native-fee";
 
 // Execution first reserves the fee (chi / rate XIAN) from the balance; the
-// call then spends from what is left. The simulator does not reserve, so a
-// spend that only fits without the fee simulates fine and fails on chain.
+// call then spends from what is left.
 describe("nativeSpendShortfall", () => {
   it("accepts a spend that leaves exactly the fee", () => {
     // 254 chi at 20 chi per XIAN = 12.7 XIAN.
@@ -69,5 +68,45 @@ describe("nativeShortfallMessage", () => {
     expect(nativeShortfallMessage({ fee: "12.7", max: "0" })).toBe(
       "Your XIAN balance does not cover the network fee (12.7 XIAN)."
     );
+  });
+});
+
+// The node sets the fee aside before it simulates: a call that needs that money too fails there.
+describe("estimateSpend", () => {
+  const RATE = 500;
+  const node = (balance: number, chi = 318) =>
+    vi.fn(async (amount: string) => {
+      if (Number(amount) + (chi + 2) / RATE > balance) throw new Error("Not enough coins to send.");
+      return { supply: chi + 2 };
+    });
+  const ask = (estimate: (amount: string) => Promise<{ supply: number }>, amount: string, balance: string | null = "500") =>
+    estimateSpend({ balance, amount, estimate, chiRate: Promise.resolve(RATE) });
+
+  it("passes on the estimate of a call that fits", async () => {
+    const estimate = node(500);
+    await expect(ask(estimate, "499")).resolves.toEqual({ estimate: { supply: 320 }, chiRate: RATE, shortfall: null });
+    expect(estimate).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the most that can be spent when the fee does not fit, and that amount does fit", async () => {
+    const { shortfall } = await ask(node(500), "500");
+    expect(shortfall).toEqual({ fee: "0.64", max: "499.358" });
+    await expect(ask(node(500), shortfall!.max)).resolves.toMatchObject({ shortfall: null });
+    await expect(ask(node(500), "5000")).resolves.toMatchObject({ shortfall: { max: "499.358" } });
+  });
+
+  it("keeps the reason of a call that fails for another one", async () => {
+    const refuses = async () => { throw new Error("Paused."); };
+    await expect(ask(refuses, "500")).rejects.toThrow("Paused.");
+    // Half of it works, but the fee is not what the whole lacks.
+    const limited = async (amount: string) => {
+      if (Number(amount) > 50) throw new Error("At most 50.");
+      return { supply: 320 };
+    };
+    await expect(ask(limited, "100")).rejects.toThrow("At most 50.");
+    // Another token does not pay the fee.
+    const token = node(500);
+    await expect(ask(token, "500", null)).rejects.toThrow("Not enough coins to send.");
+    expect(token).toHaveBeenCalledTimes(1);
   });
 });

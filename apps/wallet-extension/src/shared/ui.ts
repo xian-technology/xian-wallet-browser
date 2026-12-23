@@ -23,6 +23,7 @@ export interface ListRow {
   noteMono?: boolean;
   value?: string;
   /** Something this row needs from the user, shown in the warning tone. */
+  /** What is wrong, in place of the value. */
   attention?: string;
   endHtml?: string;
   /** `button` acts in place, `a` leaves the page, `div` only shows. */
@@ -54,7 +55,7 @@ function renderRowBody(row: ListRow): string {
         ${row.note ? `<span class="row-note${row.noteMono ? " mono" : ""}">${escapeHtml(row.note)}</span>` : ""}
       </span>
       ${row.attention ? `<span class="pill pill-warning">${escapeHtml(row.attention)}</span>` : ""}
-      ${row.value ? `<span class="row-value">${escapeHtml(row.value)}</span>` : ""}
+      ${row.value && !row.attention ? `<span class="row-value">${escapeHtml(row.value)}</span>` : ""}
       ${row.endHtml ?? ""}
     </${tag}>
   `;

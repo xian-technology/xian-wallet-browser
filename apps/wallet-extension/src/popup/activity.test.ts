@@ -59,7 +59,7 @@ describe("transaction activity", () => {
       })
     });
 
-    expect(classifyTx(indexed)).toMatchObject({ category: "buy", label: "Buy" });
+    expect(classifyTx(indexed)).toMatchObject({ category: "swap", label: "Swap" });
   });
 });
 

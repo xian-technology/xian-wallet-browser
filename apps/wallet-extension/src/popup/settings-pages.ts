@@ -1,4 +1,4 @@
-import type { PopupState } from "@xian-tech/wallet-core";
+import { MIN_WALLET_PASSWORD_LENGTH, type PopupState } from "@xian-tech/wallet-core";
 
 import { renderAccountSeal } from "../shared/account-seal";
 import { escapeAttribute, escapeHtml } from "../shared/format";
@@ -243,7 +243,11 @@ export function renderBackupPage(): string {
         <p class="muted">Saves accounts, networks and assets to a file that only this password opens. Contacts are not included.</p>
         <label>
           Backup password
-          <input id="backup-password" type="password" required autocomplete="new-password" />
+          <input id="backup-password" type="password" placeholder="At least ${MIN_WALLET_PASSWORD_LENGTH} characters" required autocomplete="new-password" />
+        </label>
+        <label>
+          Repeat it
+          <input id="backup-confirm" type="password" required autocomplete="new-password" />
         </label>
         <button type="submit" class="button">Export backup</button>
       </form>

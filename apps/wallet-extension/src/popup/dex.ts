@@ -1,5 +1,6 @@
 import { fixed } from "@xian-tech/client";
 import {
+  fixedUnits,
   minimumAmountOutV2,
   selectBestXianDexV2ExactInRoute,
 } from "@xian-tech/dex";
@@ -118,4 +119,30 @@ export function deadlineFromNow(minutesFromNow: number): XianDatetime {
       d.getUTCMilliseconds() * 1000
     ]
   };
+}
+
+export interface TradeAction {
+  label: string;
+  attribute: "data-approve-trade" | "data-review-trade";
+  ready: boolean;
+}
+
+/** The one thing the user can do next with the amount as it stands. */
+export function tradeAction(
+  snapshot: WalletDexSnapshot | null,
+  from: WalletDexTokenInfo | null,
+  quote: DexQuote | null,
+  amount: string
+): TradeAction {
+  const review = (label: string, ready = false): TradeAction => ({ label, attribute: "data-review-trade", ready });
+  if (sortedDexTokens(snapshot).length < 2) return review("Nothing to trade yet");
+  const typed = runtimeFixedFromString(amount);
+  if (!typed || typed.__fixed__ === "0") return review("Enter an amount");
+  if (!snapshot || !quote || !from) return review("No route");
+  if (fixedUnits(from.balance) < fixedUnits(quote.amountIn)) return review(`Not enough ${tokenSymbol(from)}`);
+  if (blockedIntermediateToken(snapshot, quote)) return review("Route unavailable");
+  if (fixedUnits(from.allowance) < fixedUnits(quote.amountIn)) {
+    return { label: `Allow ${tokenSymbol(from)}`, attribute: "data-approve-trade", ready: true };
+  }
+  return review("Review", true);
 }

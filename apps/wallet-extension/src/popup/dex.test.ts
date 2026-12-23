@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { WalletDexSnapshot } from "@xian-tech/wallet-core";
+import type { WalletDexSnapshot, WalletDexTokenInfo } from "@xian-tech/wallet-core";
 
 import {
   buildDexQuote,
   minReceived,
   runtimeFixedFromString,
   sortedDexTokens,
-  tokenSymbol
+  tokenSymbol,
+  tradeAction
 } from "./dex";
 
 function snapshot(): WalletDexSnapshot {
@@ -74,6 +75,27 @@ function snapshot(): WalletDexSnapshot {
     ]
   };
 }
+
+describe("the button under a swap", () => {
+  const action = (amount: string, change: Partial<WalletDexTokenInfo> = {}, to = "con_out") => {
+    const market = snapshot();
+    const from = { ...market.tokens[1]!, ...change };
+    return tradeAction(market, from, Number(amount) ? buildDexQuote(market, "currency", to, amount) : null, amount);
+  };
+
+  it("says the next thing to do with the amount", () => {
+    expect(action("5")).toMatchObject({ label: "Review", attribute: "data-review-trade", ready: true });
+    expect(action("5", { allowance: "4" })).toMatchObject({ label: "Allow XIAN", attribute: "data-approve-trade", ready: true });
+    expect(action("11")).toMatchObject({ label: "Not enough XIAN", ready: false });
+  });
+
+  it("asks for an amount only while there is none", () => {
+    expect(action("").label).toBe("Enter an amount");
+    expect(action("0").label).toBe("Enter an amount");
+    expect(action("5", {}, "con_far")).toMatchObject({ label: "No route", ready: false });
+    expect(tradeAction({ ...snapshot(), tokens: [] }, null, null, "5").label).toBe("Nothing to trade yet");
+  });
+});
 
 describe("popup DEX helpers", () => {
   it("selects the best route across direct and multi-hop pools", () => {

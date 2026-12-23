@@ -172,8 +172,8 @@ import {
 } from "./transaction-status";
 import {
   NATIVE_TOKEN_CONTRACT,
-  nativeShortfallMessage,
-  nativeSpendShortfall
+  estimateSpend,
+  nativeShortfallMessage
 } from "./native-fee";
 import { hasIndexedActivityTx, isLocalUnindexedTx, mergeActivityTxs } from "./activity";
 import {
@@ -186,6 +186,7 @@ import {
   minReceived,
   runtimeFixedFromString,
   sortedDexTokens,
+  tradeAction,
   tokenByContract,
   tokenSymbol,
   useSupportingFeeRoute,
@@ -249,6 +250,8 @@ let sendStep: SendStep = "draft";
 let simpleToken = "currency";
 let simpleTo = "";
 let simpleAmount = "";
+/** What Max filled in. As long as this is what is asked for, the fee may come out of it. */
+let filledByMax = { token: "", amount: "" };
 let simpleReviewLoading = false;
 let simpleReviewRequestId = 0;
 
@@ -484,8 +487,11 @@ async function loadTradeSnapshot(
     if (dexAvailabilityNetworkKey !== networkKey) {
       return;
     }
+    captureTradeFormState();
+    const wantsAll = isMax(tradeFromToken, tradeAmount);
     tradeSnapshot = snapshot;
     tradeSnapshotNetworkKey = networkKey;
+    if (wantsAll) tradeMax();
     tradeSnapshotError = snapshot.available
       ? null
       : snapshot.reason ?? "DEX is not deployed on this network.";
@@ -1290,6 +1296,10 @@ async function addTokenToWallet(
   let metadata: TokenMetadata | null = null;
   try {
     metadata = await sendRuntimeMessage<TokenMetadata>({ type: "wallet_get_token_metadata", contract });
+    if (!metadata.name && !metadata.symbol) {
+      setFlash(`No token found at ${contract}.`, "danger");
+      return;
+    }
   } catch (error) {
     if (!isMissingContractError(error)) {
       throw error;
@@ -1637,7 +1647,7 @@ async function unlock(): Promise<void> {
   try {
     await sendRuntimeMessage<PopupState>({ type: "wallet_unlock", password: field.value.trim() });
   } catch {
-    setFlash("Wrong password.", "danger");
+    setFlash("That password is not right.", "danger");
     field.select();
     field.classList.remove("is-wrong");
     void field.offsetWidth;
@@ -2210,15 +2220,17 @@ async function reviewSimpleSend(
   }, 15000);
 
   try {
-    [sendEstimate, sendChiRate] = await Promise.all([
-      sendRuntimeMessage<{ estimated: number; supply: number }>({
+    const spend = await estimateSpend({
+      balance: simpleToken === NATIVE_TOKEN_CONTRACT ? activeState.assetBalances[NATIVE_TOKEN_CONTRACT] : null,
+      amount: runtimeNumericText(amount),
+      estimate: (value) => sendRuntimeMessage<{ estimated: number; supply: number }>({
         type: "wallet_estimate_transaction",
-        contract: sendContract,
-        function: sendFunction,
-        kwargs: sendParsedKwargs
+        contract: simpleToken,
+        function: "transfer",
+        kwargs: { to: simpleTo, amount: parseRuntimeNumberInput(value) }
       }),
-      sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" }),
-    ]);
+      chiRate: sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" })
+    });
     if (requestId !== simpleReviewRequestId) {
       return;
     }
@@ -2229,20 +2241,18 @@ async function reviewSimpleSend(
     }
     clearTimeout(timeout);
     simpleReviewLoading = false;
-    const shortfall =
-      simpleToken === NATIVE_TOKEN_CONTRACT && sendEstimate
-        ? nativeSpendShortfall({
-            balance: activeState.assetBalances[NATIVE_TOKEN_CONTRACT],
-            amount: runtimeNumericText(amount),
-            chi: sendEstimate.supply,
-            chiRate: sendChiRate
-          })
-        : null;
+    const { shortfall } = spend;
+    if (shortfall && shortfall.max !== "0" && isMax(simpleToken, simpleAmount)) {
+      simpleAmount = shortfall.max;
+      return await reviewSimpleSend(activeState, options);
+    }
     if (shortfall) {
       setFlash(nativeShortfallMessage(shortfall), "warning");
       render(currentState?.unlocked ? currentState : activeState);
       return;
     }
+    sendEstimate = spend.estimate;
+    sendChiRate = spend.chiRate;
     sendStep = "review";
     render(currentState?.unlocked ? currentState : activeState);
   } catch (error) {
@@ -2487,7 +2497,7 @@ function currentTradeQuote(): {
   );
   return quote
     ? { quote, error: null }
-    : { quote: null, error: "No route exists between these tokens." };
+    : { quote: null, error: "No pool swaps this amount between these tokens." };
 }
 
 function renderTradeRoute(quote: DexQuote): string {
@@ -2577,22 +2587,6 @@ function renderTradePanel(
   `;
 }
 
-type TradeAction = { label: string; attribute: "data-approve-trade" | "data-review-trade"; ready: boolean };
-
-/** The one thing the user can do next with the amount as it stands. */
-function tradeAction(from: WalletDexTokenInfo | null, quote: DexQuote | null): TradeAction {
-  const review = (label: string, ready = false): TradeAction => ({ label, attribute: "data-review-trade", ready });
-  if (tradeSnapshotLoading) return review("Loading markets…");
-  if (sortedDexTokens(tradeSnapshot).length < 2) return review("Nothing to trade yet");
-  if (!tradeSnapshot || !quote || !from) return review("Enter an amount");
-  if (fixedUnits(from.balance) < fixedUnits(quote.amountIn)) return review(`Not enough ${tokenSymbol(from)}`);
-  if (blockedIntermediateToken(tradeSnapshot, quote)) return review("Route unavailable");
-  if (fixedUnits(from.allowance) < fixedUnits(quote.amountIn)) {
-    return { label: `Allow ${tokenSymbol(from)}`, attribute: "data-approve-trade", ready: true };
-  }
-  return review("Review", true);
-}
-
 function renderTradeUnavailable(): string {
   return `
     <div class="page">
@@ -2618,7 +2612,9 @@ function renderTradeForm(state: PopupRuntimeState): string {
   const toToken = tokenByContract(tradeSnapshot, tradeToToken);
   const { quote, error } = currentTradeQuote();
   const tracked = new Set(state.watchedAssets.map((asset) => asset.contract));
-  const action = tradeAction(fromToken, quote);
+  const action = tradeSnapshotLoading
+    ? { label: "Loading markets…", attribute: "data-review-trade", ready: false }
+    : tradeAction(tradeSnapshot, fromToken, quote, tradeAmount);
   const option = (value: number, selected: number, label: string) =>
     `<option value="${value}" ${value === selected ? "selected" : ""}>${label}</option>`;
 
@@ -2807,6 +2803,19 @@ async function handleTradeApproval(state: PopupRuntimeState): Promise<void> {
   }
 }
 
+/** Whether the amount still is what Max filled in: then it follows the balance, and the fee can come out of it. */
+function isMax(token: string, amount: string): boolean {
+  return filledByMax.token === token && filledByMax.amount === amount;
+}
+
+function tradeMax(): void {
+  const token = tokenByContract(tradeSnapshot, tradeFromToken);
+  if (token) {
+    tradeAmount = String(token.balance);
+    filledByMax = { token: token.contract, amount: tradeAmount };
+  }
+}
+
 async function handleTradeReview(state: PopupRuntimeState): Promise<void> {
   tradeReviewedContext = signingContextForPopup(state);
   captureTradeFormState();
@@ -2846,7 +2855,8 @@ async function handleTradeReview(state: PopupRuntimeState): Promise<void> {
     return;
   }
 
-  const fn = tradeSwapFunction(tradeSnapshot, quote);
+  const snapshot = tradeSnapshot;
+  const fn = tradeSwapFunction(snapshot, quote);
   const kwargs = buildTradeSwapKwargs(state, quote);
   tradeQuoteForReview = quote;
   tradeKwargsForReview = kwargs;
@@ -2854,32 +2864,35 @@ async function handleTradeReview(state: PopupRuntimeState): Promise<void> {
   tradeChiRate = null;
   clearFlash();
   try {
-    [tradeEstimate, tradeChiRate] = await Promise.all([
-      sendRuntimeMessage<{ estimated: number; supply: number }>({
+    const spend = await estimateSpend({
+      balance: fromToken?.contract === NATIVE_TOKEN_CONTRACT ? fromToken.balance : null,
+      amount: quote.amountIn,
+      estimate: (value) => sendRuntimeMessage<{ estimated: number; supply: number }>({
         type: "wallet_estimate_transaction",
         contract: DEX_ROUTER,
         function: fn,
-        kwargs
+        kwargs: value === quote.amountIn
+          ? kwargs
+          : buildTradeSwapKwargs(state, buildDexQuote(snapshot, tradeFromToken, tradeToToken, value)!)
       }),
-      sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" }),
-    ]);
+      chiRate: sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" })
+    });
     if (await reconcileLockedState()) {
       return;
     }
-    const shortfall =
-      fromToken?.contract === NATIVE_TOKEN_CONTRACT && tradeEstimate
-        ? nativeSpendShortfall({
-            balance: fromToken.balance,
-            amount: quote.amountIn,
-            chi: tradeEstimate.supply,
-            chiRate: tradeChiRate
-          })
-        : null;
+    const { shortfall } = spend;
+    if (shortfall && shortfall.max !== "0" && isMax(tradeFromToken, tradeAmount)) {
+      tradeAmount = shortfall.max;
+      render(currentState?.unlocked ? currentState : state);
+      return await handleTradeReview(currentState?.unlocked ? currentState : state);
+    }
     if (shortfall) {
       setFlash(nativeShortfallMessage(shortfall), "warning");
       render(currentState?.unlocked ? currentState : state);
       return;
     }
+    tradeEstimate = spend.estimate;
+    tradeChiRate = spend.chiRate;
     tradeStep = "review";
     render(currentState?.unlocked ? currentState : state);
   } catch (error) {
@@ -3105,12 +3118,16 @@ async function importBackup(jsonSelector: string, passwordSelector: string): Pro
   await refresh({ tone: "success", message: "Wallet imported." });
 }
 
+/** Whether a new password was typed the same twice; if not, the user hears about it. */
+function isRepeated(password: string, confirmation: string): boolean {
+  if (value(password) === value(confirmation)) return true;
+  setFlash("The passwords do not match.", "warning");
+  root.querySelector<HTMLInputElement>(confirmation)?.select();
+  return false;
+}
+
 async function createWallet(): Promise<void> {
-  if (value("#setup-password") !== value("#setup-confirm")) {
-    setFlash("The passwords do not match.", "warning");
-    root.querySelector<HTMLInputElement>("#setup-confirm")?.select();
-    return;
-  }
+  if (!isRepeated("#setup-password", "#setup-confirm")) return;
   const result = await sendRuntimeMessage<WalletCreateRuntimeResult>({
     type: "wallet_create",
     password: value("#setup-password"),
@@ -3217,7 +3234,7 @@ function bindHome(state: PopupRuntimeState): void {
     clearFlash();
     tradeStep = "form";
     setActiveTab("trade");
-    void loadTradeSnapshot(state);
+    void loadTradeSnapshot(state, { force: true });
   });
   onClick("[data-back-home]", () => {
     clearFlash();
@@ -3381,12 +3398,7 @@ function bindTrade(state: PopupRuntimeState): void {
   );
   onClick("[data-pick-trade-from]", (row) => change(() => (tradeFromToken = row.dataset.pickTradeFrom!)));
   onClick("[data-pick-trade-to]", (row) => change(() => (tradeToToken = row.dataset.pickTradeTo!)));
-  onClick("[data-trade-max]", () => {
-    const token = tokenByContract(tradeSnapshot, tradeFromToken);
-    if (token) {
-      change(() => (tradeAmount = String(token.balance)));
-    }
-  });
+  onClick("[data-trade-max]", () => change(tradeMax));
   onClick("[data-trade-flip]", () =>
     change(() => {
       [tradeFromToken, tradeToToken] = [tradeToToken, tradeFromToken];
@@ -3422,7 +3434,10 @@ function bindSimpleSend(state: PopupRuntimeState): void {
   onClick("[data-max-amount]", () => {
     void (async () => {
       if (!(await reconcileLockedState())) {
-        change(() => (simpleAmount = (currentState ?? state).assetBalances[simpleToken] ?? "0"));
+        change(() => {
+          simpleAmount = (currentState ?? state).assetBalances[simpleToken] ?? "0";
+          filledByMax = { token: simpleToken, amount: simpleAmount };
+        });
       }
     })();
   });
@@ -3820,6 +3835,7 @@ function bindSecrets(state: PopupRuntimeState): void {
   bindBackupFileChooser("#import-backup-file", "#import-backup-json");
   onSubmit("#import-wallet-form", () => importBackup("#import-backup-json", "#import-backup-password"));
   onSubmit("#export-wallet-form", async (form) => {
+    if (!isRepeated("#backup-password", "#backup-confirm")) return;
     const backup = await sendRuntimeMessage<Record<string, unknown>>({
       type: "wallet_export",
       password: value("#backup-password")
@@ -4017,8 +4033,7 @@ function formatError(error: unknown): string {
 
 function isMissingContractError(error: unknown): boolean {
   const message = formatError(error);
-  return /ImportError\(['"]Module\s+[^'"]+\s+not found['"]\)/i.test(message) ||
-    /Module\s+\S+\s+not found/i.test(message);
+  return /Module\s.+\snot found/is.test(message);
 }
 
 /* ── Init ──────────────────────────────────────────────────── */

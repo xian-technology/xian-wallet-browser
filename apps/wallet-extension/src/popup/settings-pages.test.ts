@@ -85,6 +85,7 @@ describe("secret pages", () => {
 describe("the other pages", () => {
   it("export and import are separate choices with their own password", () => {
     expect(renderBackupPage()).toContain('id="backup-password"');
+    expect(renderBackupPage()).toMatch(/Repeat it[^/]*id="backup-confirm"/);
     expect(renderBackupPage()).toContain('id="import-backup-password"');
   });
 

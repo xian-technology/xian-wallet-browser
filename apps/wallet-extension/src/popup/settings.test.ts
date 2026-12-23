@@ -21,6 +21,12 @@ const rows = (change: Partial<SettingsModel> = {}) =>
 const row = (title: string, change: Partial<SettingsModel> = {}) =>
   rows(change).find((item) => item.title === title);
 
+it("shows what is wrong in place of the value: both do not fit beside the title", () => {
+  const html = renderSettingsRoot({ ...model, networkStatus: "unreachable" });
+  expect(html).toContain("Unreachable");
+  expect(html).not.toContain("Local node");
+});
+
 describe("settingsGroups", () => {
   it("files every settings page under exactly one category", () => {
     const pages = rows().flatMap((item) => ("page" in item.target ? [item.target.page] : []));

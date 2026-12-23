@@ -47,7 +47,12 @@ function transferSubtitle(tx: ActivityTx, kwargs: Kwargs, preposition: string): 
   return amount ? `${amount} ${tokenName(tx.contract)}${to ? ` ${preposition} ${truncateHash(to, 6, 4)}` : ""}` : "";
 }
 
-const swapSubtitle = (_tx: ActivityTx, kwargs: Kwargs) => `${formatTxAmount(kwargs.amountIn) ?? ""} ${tokenName(text(kwargs.src))}`.trim();
+/** The DEX names the pools a swap passes, by number; the call does not name the token that comes out. */
+const routeOf = (kwargs: Kwargs): string =>
+  Array.isArray(kwargs.path) ? kwargs.path.map((pool) => `Pool ${formatTxArgValue(pool)}`).join(" → ") : "";
+
+const amountIn = (kwargs: Kwargs) => `${formatTxAmount(kwargs.amountIn) ?? ""} ${tokenName(text(kwargs.src))}`.trim();
+const swapSubtitle = (_tx: ActivityTx, kwargs: Kwargs) => amountIn(kwargs);
 const pairSubtitle = (_tx: ActivityTx, kwargs: Kwargs) =>
   text(kwargs.tokenA) && text(kwargs.tokenB) ? `${tokenName(text(kwargs.tokenA))} / ${tokenName(text(kwargs.tokenB))}` : "";
 const sendSubtitle = (tx: ActivityTx, kwargs: Kwargs) => transferSubtitle(tx, kwargs, "to");
@@ -56,8 +61,6 @@ const SUBTITLES: Partial<Record<TxCategory, (tx: ActivityTx, kwargs: Kwargs) => 
   send: sendSubtitle,
   receive: sendSubtitle,
   approve: (tx, kwargs) => transferSubtitle(tx, kwargs, "for"),
-  buy: swapSubtitle,
-  sell: swapSubtitle,
   swap: swapSubtitle,
   add_liquidity: pairSubtitle,
   remove_liquidity: pairSubtitle,
@@ -128,12 +131,10 @@ function amountOf(tx: ActivityTx, kwargs: Kwargs): string | null {
 }
 
 function swapRows(_tx: ActivityTx, kwargs: Kwargs): DetailRow[] {
-  const path = Array.isArray(kwargs.path) ? kwargs.path.map(text).filter(Boolean).map(tokenName) : [];
-  const src = tokenName(text(kwargs.src));
   return [
-    { label: "Amount in", value: `${formatTxAmount(kwargs.amountIn) ?? ""} ${src}`.trim() },
+    { label: "Amount in", value: amountIn(kwargs) },
     { label: "Least received", value: formatTxAmount(kwargs.amountOutMin) },
-    { label: "Route", value: path.length > 0 ? [src, ...path].filter(Boolean).join(" → ") : null },
+    { label: "Route", value: routeOf(kwargs) },
     { label: "Recipient", value: text(kwargs.to), address: true }
   ];
 }
@@ -164,8 +165,6 @@ const DETAILS: Record<TxCategory, { rows: (tx: ActivityTx, kwargs: Kwargs) => De
     ],
     args: ["amount", "to"]
   },
-  buy: swap,
-  sell: swap,
   swap,
   add_liquidity: {
     rows: poolRows,

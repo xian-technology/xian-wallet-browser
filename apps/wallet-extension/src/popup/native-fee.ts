@@ -2,9 +2,9 @@ import { fixedText, fixedUnits } from "@xian-tech/dex";
 
 // Execution reserves a transaction's fee (chi_supplied / chi rate XIAN) from
 // the sender's XIAN balance before it runs, and the call spends from what is
-// left. The simulator does not reserve, so a XIAN spend that only fits
-// without the fee simulates fine: CheckTx rejects such a currency transfer,
-// but any other call (a swap from XIAN) executes, fails and pays its fee.
+// left. The node's simulation sets aside the fee of its own estimate, which is
+// a little less than the chi a wallet supplies: a XIAN spend that only fits
+// without the fee fails there, or passes and then fails on chain.
 
 /** The native token's contract: its balance pays every fee. */
 export const NATIVE_TOKEN_CONTRACT = "currency";
@@ -68,6 +68,40 @@ export function nativeSpendShortfall(input: NativeSpendInput): NativeSpendShortf
   const spendable = spend.balance - feeUnits(spend.chi + 1n, spend.rate);
   const max = spendable > 0n ? spendable - (spendable % SUGGESTED_STEP) : 0n;
   return { fee: fixedText(feeUnits(spend.chi, spend.rate)), max: fixedText(max) };
+}
+
+/** What a call that spends `amount` costs, and what its spender lacks for amount and fee together. */
+export interface SpendEstimate<E> {
+  estimate: E;
+  chiRate: number | null;
+  shortfall: NativeSpendShortfall | null;
+}
+
+/**
+ * Estimates a call that spends `amount`. `balance` is the XIAN balance when it
+ * spends XIAN, else null. The node sets the fee aside before it simulates, so a
+ * call that lacks only the fee fails there: half of what there is then tells the fee.
+ */
+export async function estimateSpend<E extends { supply: number }>(input: {
+  balance: string | null | undefined;
+  amount: string;
+  estimate: (amount: string) => Promise<E>;
+  chiRate: Promise<number | null>;
+}): Promise<SpendEstimate<E>> {
+  const { balance, amount } = input;
+  const spend = async (asked: string): Promise<SpendEstimate<E>> => {
+    const [estimate, chiRate] = await Promise.all([input.estimate(asked), input.chiRate]);
+    return { estimate, chiRate, shortfall: nativeSpendShortfall({ balance, amount, chi: estimate.supply, chiRate }) };
+  };
+  try {
+    return await spend(amount);
+  } catch (error) {
+    const [wanted, held] = [unitsOf(amount), unitsOf(balance)];
+    if (wanted == null || held == null) throw error;
+    const part = await spend(fixedText((wanted < held ? wanted : held) / 2n)).catch(() => null);
+    if (!part?.shortfall) throw error;
+    return part;
+  }
 }
 
 export function nativeShortfallMessage(shortfall: NativeSpendShortfall): string {
