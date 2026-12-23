@@ -1369,7 +1369,7 @@ export class WalletController {
       if (status === "legacy") await vault.assertLegacyMessageSigning(state.publicKey);
       const key = this.unlockedPrivateKey;
       if (status !== "active" && (status !== "legacy" || !key || new Ed25519Signer(key).address !== state.publicKey))
-        throw new Error("Activate a registered hybrid account in Account security before receiving funds.");
+        throw new Error("Activate a registered hybrid account in Settings → Hybrid account keys before receiving funds.");
       await this.requireUnlockedSessionKey();
       if (generation !== this.sessionGeneration || this.accountContext(this.requireStoredWallet(await this.loadWalletState())) !== this.accountContext(state))
         throw new Error("wallet changed while checking the receive address");

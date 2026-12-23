@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildApprovalView, unusedChiCost, unusedChiWarning } from "../src/approvals";
+import { buildApprovalView, formatNumber, unusedChiCost, unusedChiWarning } from "../src/approvals";
 import type { PendingApprovalRecord } from "../src/types";
 
 // Since execution revision 14 a paid transaction pays the chi it uses plus
@@ -73,8 +73,8 @@ describe("unusedChiWarning", () => {
   it("frames a budget that at least doubles the fee as an overpayment", () => {
     const cost = unusedChiCost({ supplied: 50_000, estimated: 312 })!;
     expect(unusedChiWarning(cost, 20)).toBe(
-      `This chi limit is ${(160).toLocaleString()}x what the call needs (312 chi). ` +
-        `Half of unused chi is charged: about ${(24_844).toLocaleString()} (~${(1_242.2).toLocaleString()} XIAN) extra.`
+      `This chi limit is ${(160).toLocaleString("en-US")}x what the call needs (312 chi). ` +
+        `Half of unused chi is charged: about ${(24_844).toLocaleString("en-US")} (~${(1_242.2).toLocaleString("en-US")} XIAN) extra.`
     );
   });
 
@@ -110,4 +110,9 @@ describe("send-call approvals with a site-chosen chi limit", () => {
     expect(view.warnings?.some((warning) => warning.includes("unused"))).toBe(false);
     expect(view.details?.find((detail) => detail.label === "Chi")?.tone).toBe("warning");
   });
+});
+
+it("writes a number the same whatever the browser's language", () => {
+  expect(formatNumber(1234.5)).toBe("1,234.5");
+  expect(formatNumber(1234567n)).toBe("1,234,567");
 });

@@ -19,7 +19,7 @@ function makeRecord(
 describe("@xian-tech/wallet-core approvals", () => {
   it("formats chi with the same approximate XIAN cost label used by send review", () => {
     expect(formatChiWithXianCost(500, 25)).toBe("500 (~20 XIAN)");
-    expect(formatChiWithXianCost(16, 25)).toBe(`16 (~${(0.64).toLocaleString()} XIAN)`);
+    expect(formatChiWithXianCost(16, 25)).toBe(`16 (~${(0.64).toLocaleString("en-US")} XIAN)`);
     expect(formatChiWithXianCost(16, null)).toBe("16");
   });
 
@@ -28,7 +28,7 @@ describe("@xian-tech/wallet-core approvals", () => {
       expect(formatChiWithXianCost(500, rate)).toBe("500");
     }
     expect(formatChiWithXianCost(Number.MAX_VALUE, Number.MIN_VALUE)).toBe(
-      Number.MAX_VALUE.toLocaleString()
+      Number.MAX_VALUE.toLocaleString("en-US")
     );
     expect(formatChiWithXianCost("lots", 25)).toBe("lots");
     for (const missing of [null, undefined, "", Number.NaN]) {
@@ -268,12 +268,12 @@ describe("@xian-tech/wallet-core approvals", () => {
 
   it("formats unsafe-integer chi exactly as it will be signed", () => {
     expect(formatChiWithXianCost(12345678901234567891n, null)).toBe(
-      (12345678901234567891n).toLocaleString()
+      (12345678901234567891n).toLocaleString("en-US")
     );
     expect(formatChiWithXianCost("12345678901234567891", null)).toBe(
-      (12345678901234567891n).toLocaleString()
+      (12345678901234567891n).toLocaleString("en-US")
     );
-    expect(formatChiWithXianCost(12_000, null)).toBe((12_000).toLocaleString());
+    expect(formatChiWithXianCost(12_000, null)).toBe((12_000).toLocaleString("en-US"));
     expect(formatChiWithXianCost("lots", null)).toBe("lots");
   });
 
@@ -571,6 +571,6 @@ describe("approval view details", () => {
 
   it("prices chi at any positive rate, including one chi per XIAN", () => {
     expect(formatChiWithXianCost(500, 1)).toBe("500 (~500 XIAN)");
-    expect(formatChiWithXianCost(500, 0.5)).toBe(`500 (~${(1000).toLocaleString()} XIAN)`);
+    expect(formatChiWithXianCost(500, 0.5)).toBe(`500 (~${(1000).toLocaleString("en-US")} XIAN)`);
   });
 });

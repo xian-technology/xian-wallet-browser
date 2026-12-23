@@ -66,18 +66,20 @@ function exactIntegerValue(value: unknown): bigint | null {
   return null;
 }
 
-function formatNumericValue(value: number): string {
-  return value.toLocaleString(undefined, {
-    maximumFractionDigits: 8
-  });
+/** A number as the wallet writes every amount: 1,234.5, whatever the browser's language. */
+export function formatNumber(
+  value: number | bigint,
+  options: Intl.NumberFormatOptions = { maximumFractionDigits: 8 }
+): string {
+  return typeof value === "bigint" ? value.toLocaleString("en-US") : value.toLocaleString("en-US", options);
 }
 
 function formatChiAmount(value: unknown, chi: number | null): string {
   const exactChi = exactIntegerValue(value);
   if (exactChi != null) {
-    return exactChi.toLocaleString();
+    return formatNumber(exactChi);
   }
-  return chi == null ? stringifyValue(value) : formatNumericValue(chi);
+  return chi == null ? stringifyValue(value) : formatNumber(chi);
 }
 
 export function formatChiWithXianCost(
@@ -95,7 +97,7 @@ export function formatChiWithXianCost(
   const chi = numericValue(value);
   const formattedChi = formatChiAmount(value, chi);
   const cost = xianCost(chi, chiRate);
-  return cost == null ? formattedChi : `${formattedChi} (~${formatNumericValue(cost)} XIAN)`;
+  return cost == null ? formattedChi : `${formattedChi} (~${formatNumber(cost)} XIAN)`;
 }
 
 /** Extra chi not worth a warning: half of the 10-chi margin a DEX adds to a swap. */
@@ -142,12 +144,12 @@ export function unusedChiWarning(
     return null;
   }
   const extra = formatChiWithXianCost(cost.extraChi, chiRate);
-  const needed = `${cost.estimated.toLocaleString()} chi`;
+  const needed = `${formatNumber(cost.estimated)} chi`;
   if (cost.severity === "high") {
-    const multiple = Math.round(cost.supplied / cost.estimated).toLocaleString();
+    const multiple = formatNumber(Math.round(cost.supplied / cost.estimated));
     return `This chi limit is ${multiple}x what the call needs (${needed}). Half of unused chi is charged: about ${extra} extra.`;
   }
-  return `This chi limit leaves ${cost.unused.toLocaleString()} chi unused. Half of unused chi is charged: about ${extra} more than the call needs (${needed}).`;
+  return `This chi limit leaves ${formatNumber(cost.unused)} chi unused. Half of unused chi is charged: about ${extra} more than the call needs (${needed}).`;
 }
 
 /** The XIAN that `chi` costs at `chiRate` chi per XIAN, or null when it has no finite value. */
