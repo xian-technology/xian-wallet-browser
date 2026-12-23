@@ -807,7 +807,7 @@ test("refuses a direct send whose simulation fails, before signing", async () =>
 
   try {
     await expect(popup.locator(".flash-toast")).toContainText(
-      "This transaction would fail: AssertionError('Not enough coins to send.')"
+      "This transaction would fail: Not enough coins to send."
     );
     await expect(popup.getByText("Transaction summary")).toHaveCount(0);
     expect(rpc.requests.some((request) => request.includes("broadcast_tx"))).toBe(false);
@@ -817,7 +817,7 @@ test("refuses a direct send whose simulation fails, before signing", async () =>
   }
 });
 
-test("refuses a XIAN send that leaves no balance for the fee, naming the most it can send", async () => {
+test("refuses a XIAN send that leaves no balance for the fee, and takes the fee out of Max", async () => {
   const rpc = await startMockRpcServer({
     chiRate: 20,
     chiEstimate: 255,
@@ -831,9 +831,10 @@ test("refuses a XIAN send that leaves no balance for the fee, naming the most it
     );
     await expect(popup.getByText("Transaction summary")).toHaveCount(0);
 
-    await popup.locator("#simple-amount").fill("87.1");
+    await popup.locator("[data-max-amount]").click();
     await popup.getByRole("button", { name: "Review" }).click();
     await expect(popup.getByText("Transaction summary")).toBeVisible();
+    await expect(popup.locator("#app")).toContainText("87.1 XIAN");
   } finally {
     await cleanupExtension(context, userDataDir);
     await rpc.close();

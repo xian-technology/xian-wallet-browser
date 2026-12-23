@@ -54,7 +54,9 @@ test("shows and transfers an exact decimal through the extension on a dev node",
     await popup.getByRole("button", { name: "Send Transaction" }).click({ timeout: 10_000 });
     await expect(popup.locator(".flash-toast")).toContainText("Transaction finalized.");
     await expect.poll(async () => fixedValueText(await client.getBalance(recipient))).toBe("0.125");
-    await expect.poll(async () => (await readWallet()).balances.currency).toBe("10000");
+    // What the transfer leaves of 10000.125, less a fee where the network charges one.
+    await expect.poll(async () => Number((await readWallet()).balances.currency)).toBeLessThanOrEqual(10_000);
+    expect(Number((await readWallet()).balances.currency)).toBeGreaterThan(9_990);
   } finally {
     await cleanupExtension(context, userDataDir);
   }

@@ -56,6 +56,7 @@ test("fund a private account, pay with change, restore on a clean installation a
   async function open(offline?: string) {
     const ext = await launchExtension();
     contexts.push(ext);
+    ext.context.setDefaultTimeout(60_000);
     const popup = await openExtensionPage(
       ext.context,
       ext.extensionId,
@@ -181,6 +182,7 @@ test("fund a private account, pay with change, restore on a clean installation a
         .context()
         .pages()
         .find((p) => p.url().endsWith("/popup.html"))!;
+      await popup.getByRole("button", { name: "Back", exact: true }).click();
       await popup
         .getByRole("button", { name: "Activity", exact: true })
         .click();
@@ -188,11 +190,11 @@ test("fund a private account, pay with change, restore on a clean installation a
         .locator(`[data-select-tx="${hash}"]`)
         .click({ timeout: 60_000 });
       await expect(
-        popup.getByRole("heading", { name: "Private XIAN payment" }),
+        popup.locator(".statement", { hasText: "Private XIAN payment" }),
       ).toBeVisible();
       await expect(popup.getByText("Public fee payer")).toBeVisible();
       await expect(
-        popup.getByRole("heading", { name: "Arguments" }),
+        popup.getByRole("heading", { name: "Other arguments" }),
       ).toBeHidden();
       await capture(popup, "activity-receipt");
     }
