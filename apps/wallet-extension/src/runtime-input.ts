@@ -31,14 +31,6 @@ function parseFixedInput(value: string): RuntimeFixed | null {
   }
 }
 
-export function isRuntimeFixed(value: unknown): value is RuntimeFixed {
-  return (
-    typeof value === "object" &&
-    value != null &&
-    typeof (value as { __fixed__?: unknown }).__fixed__ === "string"
-  );
-}
-
 export function isRecognizedXianRecipient(value: string): boolean {
   return (
     XIAN_ADDRESS_PATTERN.test(value) || XIAN_CONTRACT_NAME_PATTERN.test(value)

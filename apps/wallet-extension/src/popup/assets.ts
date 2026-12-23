@@ -133,18 +133,6 @@ export function visibleWatchedAssets(
     );
 }
 
-export function hiddenAssetCount(state: PopupRuntimeState): number {
-  return state.watchedAssets.filter((asset) =>
-    isAssetHiddenOnActiveNetwork(state, asset)
-  ).length;
-}
-
-export function unavailableAssetCount(state: PopupRuntimeState): number {
-  return state.watchedAssets.filter((asset) =>
-    isAssetUnavailableOnActiveNetwork(state, asset)
-  ).length;
-}
-
 export function unavailableAssetLabel(state: PopupRuntimeState): string {
   return state.activeNetworkName
     ? `Unavailable on ${state.activeNetworkName}`
