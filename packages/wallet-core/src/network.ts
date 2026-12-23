@@ -29,10 +29,10 @@ export function assertRpcTransportAllowed(
   try {
     parsed = new URL(rpcUrl);
   } catch {
-    throw new TypeError("network preset rpcUrl must be a valid URL");
+    throw new TypeError("Enter the full address of a node, like http://127.0.0.1:26657.");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new TypeError("network preset rpcUrl must use HTTP or HTTPS");
+    throw new TypeError("The node address must start with http:// or https://.");
   }
   if (
     parsed.protocol === "http:" &&

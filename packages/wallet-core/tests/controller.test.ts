@@ -193,7 +193,7 @@ describe("@xian-tech/wallet-core controller", () => {
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "test", store, createClient
     });
-    const refusal = "The wallet password needs at least 12 characters.";
+    const refusal = "The password needs at least 12 characters.";
     for (const input of [{ createWithMnemonic: true }, { privateKey: "11".repeat(32) }]) {
       await expect(
         controller.createOrImportWallet({ password: "12345678901", ...input })
@@ -1754,14 +1754,19 @@ describe("@xian-tech/wallet-core controller", () => {
     ]);
   });
 
-  it("marks watched assets unavailable when the active network is missing the contract", async () => {
+  // The text is what an older node says; the current one answers with nothing.
+  it.each([
+    ["an error text", "ImportError('Module con_missing not found')"],
+    ["nothing", null]
+  ])("marks watched assets unavailable when the network answers with %s", async (_answer, balance) => {
     const store = createStore();
     const client = createClient();
     client.getBalance = vi.fn(async (_address, options) =>
       options?.contract === "con_missing"
-        ? "ImportError('Module con_missing not found')"
+        ? balance
         : "12"
     );
+    client.getContractMethods = vi.fn(async () => []);
     const controller = new WalletController({
       wallet: {
         id: "xian-wallet",
@@ -1795,6 +1800,29 @@ describe("@xian-tech/wallet-core controller", () => {
         expect.objectContaining({ contract: "con_missing" })
       ])
     );
+  });
+
+  it("says when a token's contract does not exist, and keeps one that only has no name", async () => {
+    const client = createClient();
+    client.getTokenMetadata = vi.fn(async (contract: string) => ({ contract, name: null, symbol: null, logoUrl: null, logoSvg: null }));
+    client.getBalance = vi.fn(async () => null);
+    client.getContractMethods = vi.fn(async (contract: string) =>
+      contract === "con_plain" ? [{ name: "transfer", arguments: [] }] : []
+    );
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "0.1.0-test",
+      store: createStore(),
+      createClient: () => client
+    });
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+
+    await expect(controller.getTokenMetadata("con_nope")).rejects.toThrow("Module con_nope not found");
+    await expect(controller.getTokenMetadata("con_plain")).resolves.toMatchObject({ contract: "con_plain", name: null });
+    await controller.trackAsset({ contract: "con_plain" });
+    await controller.trackAsset({ contract: "con_nope" });
+    const { assetNetworkStates } = await controller.getAssetBalanceSnapshot();
+    expect(assetNetworkStates["local-node"]).toMatchObject({ con_plain: { status: "available" }, con_nope: { status: "not_found" } });
   });
 
   it("falls back to on-chain SVG metadata when no logo URL exists", async () => {
@@ -2553,7 +2581,7 @@ def private_helper():
     );
 
     await expect(controller.unlockWallet("wrong-secret")).rejects.toThrow(
-      "invalid password"
+      "That password is not right."
     );
 
     await expect(
@@ -3049,12 +3077,13 @@ def private_helper():
       makeActive: true
     });
 
-    const backup = await controller.exportWallet("backup-pass");
-    const decryptedBackup = await decryptWalletBackup(backup, "backup-pass");
+    await expect(controller.exportWallet("short")).rejects.toThrow("The password needs at least 12 characters.");
+    const backup = await controller.exportWallet("backup-password");
+    const decryptedBackup = await decryptWalletBackup(backup, "backup-password");
     expect(decryptedBackup.activeAccountIndex).toBe(accountTwo.activeAccountIndex);
     expect(decryptedBackup.activeNetworkId).toBe("mainnet-preset");
 
-    const restored = await controller.importWalletBackup(backup, "backup-pass");
+    const restored = await controller.importWalletBackup(backup, "backup-password");
     expect(restored.activeAccountIndex).toBe(accountTwo.activeAccountIndex);
     expect(restored.publicKey).toBe(accountTwo.publicKey);
     expect(restored.activeNetworkId).toBe("mainnet-preset");
@@ -3129,7 +3158,7 @@ def private_helper():
 
     await expect(controller.saveNetworkPreset({
       name: "Unsupported node", rpcUrl: "ftp://node.example", allowInsecureHttp: true, makeActive: true
-    })).rejects.toThrow("network preset rpcUrl must use HTTP or HTTPS");
+    })).rejects.toThrow("The node address must start with http:// or https://.");
     expect(store.current()).toEqual(before);
   });
 
@@ -3172,8 +3201,8 @@ def private_helper():
     );
     expect(updated.rpcUrl).toBe("http://[::1]:26657");
 
-    const backup = await controller.exportWallet("backup-pass");
-    const restored = await controller.importWalletBackup(backup, "backup-pass");
+    const backup = await controller.exportWallet("backup-password");
+    const restored = await controller.importWalletBackup(backup, "backup-password");
     expect(restored.activeNetworkId).toBe("ipv6-loopback-preset");
     expect(restored.rpcUrl).toBe("http://[::1]:26657");
   });
@@ -3897,7 +3926,7 @@ describe("wallet session cancellation", () => {
         controller.estimateTransactionChi({ contract: "currency", function: "transfer", kwargs: {} })
       ).rejects.toMatchObject({
         name: "SimulationError",
-        message: "This transaction would fail: AssertionError('Not enough coins to send.')"
+        message: "This transaction would fail: Not enough coins to send."
       });
     });
 
@@ -3926,7 +3955,7 @@ describe("wallet session cancellation", () => {
         status: "rejected",
         error: expect.objectContaining({
           name: "SimulationError",
-          message: "This transaction would fail: AssertionError('Not enough coins to send.')"
+          message: "This transaction would fail: Not enough coins to send."
         })
       });
       await expect(controller.listApprovalStates()).resolves.toEqual([]);
@@ -4162,7 +4191,7 @@ describe("approved provider requests", () => {
 // chain they sign for; an RPC that serves another chain (a wrong URL, a
 // hijacked endpoint) must not get signatures for its chain.
 describe("signing on the configured chain only", () => {
-  const MISMATCH = "the network RPC serves chain xian-local, not the configured xian-expected; refusing to sign";
+  const MISMATCH = "This node runs chain xian-local, but the network is set to xian-expected. Nothing was signed.";
 
   async function mismatchedController(rpcUrl = "http://127.0.0.1:36657") {
     const store = createStore();

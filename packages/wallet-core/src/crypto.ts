@@ -9,6 +9,9 @@ import type {
   WalletSeedSource
 } from "./types.js";
 
+const WRONG_PASSWORD = "That password is not right.";
+const INVALID_PRIVATE_KEY = "A private key has 64 characters: 0-9 and a-f.";
+const INVALID_PHRASE = "This is not a recovery phrase. Check every word and their order.";
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
 export const WALLET_KDF_ITERATIONS = 600_000;
@@ -188,7 +191,7 @@ async function decryptText(payload: string, password: string): Promise<string> {
     );
     return DECODER.decode(plaintext);
   } catch {
-    throw new Error("invalid password");
+    throw new Error(WRONG_PASSWORD);
   }
 }
 
@@ -234,7 +237,7 @@ async function decryptTextWithSessionKey(
     );
     return DECODER.decode(plaintext);
   } catch {
-    throw new Error("invalid password");
+    throw new Error(WRONG_PASSWORD);
   }
 }
 
@@ -250,7 +253,7 @@ export function normalizePrivateKeyInput(value?: string): string | undefined {
   }
   const normalized = value.trim().replace(/^0x/, "").toLowerCase();
   if (!isValidEd25519Key(normalized)) {
-    throw new Error("private key must be a 32-byte hex seed");
+    throw new Error(INVALID_PRIVATE_KEY);
   }
   return normalized;
 }
@@ -269,7 +272,7 @@ export function normalizeMnemonicInput(value?: string): string | undefined {
     return undefined;
   }
   if (!validateMnemonic(normalized, wordlist)) {
-    throw new Error("mnemonic must be a valid BIP39 English phrase");
+    throw new Error(INVALID_PHRASE);
   }
   return normalized;
 }
@@ -288,7 +291,7 @@ export async function derivePrivateKeyFromMnemonic(
   }
   const normalized = normalizeMnemonicInput(mnemonic);
   if (!normalized) {
-    throw new Error("mnemonic must be a valid BIP39 English phrase");
+    throw new Error(INVALID_PHRASE);
   }
   const seed = await mnemonicToSeed(normalized);
   const context = ENCODER.encode("xian-wallet-seed-v2");
@@ -414,7 +417,7 @@ export async function encryptPrivateKeyWithSessionKey(
 ): Promise<string> {
   const normalized = normalizePrivateKeyInput(privateKey);
   if (!normalized) {
-    throw new Error("private key must be a 32-byte hex seed");
+    throw new Error(INVALID_PRIVATE_KEY);
   }
   return encryptTextWithSessionKey(normalized, sessionKey);
 }
@@ -438,7 +441,7 @@ export async function encryptMnemonic(
 ): Promise<string> {
   const normalized = normalizeMnemonicInput(mnemonic);
   if (!normalized) {
-    throw new Error("mnemonic must be a valid BIP39 English phrase");
+    throw new Error(INVALID_PHRASE);
   }
   return encryptText(normalized, password);
 }
@@ -541,7 +544,7 @@ export async function decryptWalletBackup(
     if ((backup.version === 3) !== Boolean(payload.accountVault)) throw new Error("wallet backup version does not match account custody data");
     return payload;
   } catch (error) {
-    if (error instanceof Error && error.message === "invalid password") {
+    if (error instanceof Error && error.message === WRONG_PASSWORD) {
       throw error;
     }
     throw new Error("invalid wallet backup");
@@ -554,7 +557,7 @@ export async function encryptMnemonicWithSessionKey(
 ): Promise<string> {
   const normalized = normalizeMnemonicInput(mnemonic);
   if (!normalized) {
-    throw new Error("mnemonic must be a valid BIP39 English phrase");
+    throw new Error(INVALID_PHRASE);
   }
   return encryptTextWithSessionKey(normalized, sessionKey);
 }

@@ -35,7 +35,7 @@ describe("@xian-tech/wallet-core network URL helpers", () => {
 
   it("rejects invalid RPC URLs", () => {
     expect(() => assertRpcTransportAllowed("not a url", false)).toThrow(
-      "network preset rpcUrl must be a valid URL"
+      "Enter the full address of a node, like http://127.0.0.1:26657."
     );
   });
 
@@ -43,7 +43,7 @@ describe("@xian-tech/wallet-core network URL helpers", () => {
     "rejects non-HTTP RPC transport %s even with insecure HTTP enabled",
     (url) => {
       expect(() => assertRpcTransportAllowed(url, true)).toThrow(
-        "network preset rpcUrl must use HTTP or HTTPS"
+        "The node address must start with http:// or https://."
       );
     }
   );

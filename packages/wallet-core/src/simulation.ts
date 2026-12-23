@@ -17,10 +17,15 @@ export function simulationFailure(simulation: unknown): string | undefined {
   return typeof result === "string" ? result : JSON.stringify(result ?? "unknown failure");
 }
 
+/** What a contract says when it refuses, without the Python around it: AssertionError('Too late.') */
+function refusalText(failure: string): string {
+  return /^\w+\((['"])(.+)\1,?\)$/s.exec(failure)?.[2] ?? failure;
+}
+
 /** Refuses a failing simulation: sending that call would execute, fail and pay its chi. */
 export function assertSimulationSucceeds(simulation: unknown): void {
   const failure = simulationFailure(simulation);
   if (failure !== undefined) {
-    throw new SimulationError(`This transaction would fail: ${failure}`, simulation);
+    throw new SimulationError(`This transaction would fail: ${refusalText(failure)}`, simulation);
   }
 }

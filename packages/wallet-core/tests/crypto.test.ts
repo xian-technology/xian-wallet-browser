@@ -36,7 +36,7 @@ describe("@xian-tech/wallet-core crypto helpers", () => {
       privateKey
     );
     await expect(decryptPrivateKey(encrypted, "wrong-password")).rejects.toThrow(
-      "invalid password"
+      "That password is not right."
     );
   });
 
@@ -82,7 +82,7 @@ describe("@xian-tech/wallet-core crypto helpers", () => {
     const privateKey = createPrivateKey();
     expect(normalizePrivateKeyInput(`0x${privateKey}`)).toBe(privateKey);
     expect(() => normalizePrivateKeyInput("abc")).toThrow(
-      "private key must be a 32-byte hex seed"
+      "A private key has 64 characters: 0-9 and a-f."
     );
   });
 
@@ -90,7 +90,7 @@ describe("@xian-tech/wallet-core crypto helpers", () => {
     const mnemonic = generateMnemonicPhrase(12);
     expect(normalizeMnemonicInput(`  ${mnemonic.toUpperCase()}  `)).toBe(mnemonic);
     expect(() => normalizeMnemonicInput("hello world")).toThrow(
-      "mnemonic must be a valid BIP39 English phrase"
+      "This is not a recovery phrase. Check every word and their order."
     );
   });
 

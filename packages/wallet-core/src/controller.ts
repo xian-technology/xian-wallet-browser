@@ -456,10 +456,22 @@ function numberFromUnknown(value: unknown, fallback = 0): number {
   return fallback;
 }
 
+function assertNewPassword(password: string): void {
+  if (password.length < MIN_WALLET_PASSWORD_LENGTH) {
+    throw new Error(`The password needs at least ${MIN_WALLET_PASSWORD_LENGTH} characters.`);
+  }
+}
+
+/** The node answers a question about a contract it does not have with nothing, not with an error. */
+async function assertContractExists(client: Pick<WalletNetworkClient, "getContractMethods">, contract: string): Promise<void> {
+  if ((await client.getContractMethods(contract)).length === 0) {
+    throw new Error(`Module ${contract} not found`);
+  }
+}
+
 function isMissingContractResult(value: unknown): boolean {
   const message = messageFromUnknown(value);
-  return /ImportError\(['"]Module\s+[^'"]+\s+not found['"]\)/i.test(message) ||
-    /Module\s+\S+\s+not found/i.test(message);
+  return /Module\s.+\snot found/is.test(message);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1658,6 +1670,7 @@ export class WalletController {
     const normalizedContract = contract.trim();
     const client = this.currentClient(state);
     const metadata = await client.getTokenMetadata(normalizedContract);
+    if (!metadata.name && !metadata.symbol) await assertContractExists(client, normalizedContract);
 
     return {
       contract: normalizedContract,
@@ -1800,7 +1813,7 @@ export class WalletController {
     const configured = this.activeNetworkPreset(state).chainId;
     if (configured && configured !== chainId) {
       throw new ProviderChainMismatchError(
-        `the network RPC serves chain ${chainId}, not the configured ${configured}; refusing to sign`
+        `This node runs chain ${chainId}, but the network is set to ${configured}. Nothing was signed.`
       );
     }
     return chainId;
@@ -3678,6 +3691,7 @@ export class WalletController {
         const raw = await client.getBalance(state.publicKey, {
           contract: asset.contract
         });
+        if (raw == null) await assertContractExists(client, asset.contract);
         return { contract: asset.contract, raw };
       })
     );
@@ -3760,11 +3774,7 @@ export class WalletController {
   }
 
   async createOrImportWallet(input: WalletSetupInput): Promise<WalletCreateResult> {
-    if (input.password.length < MIN_WALLET_PASSWORD_LENGTH) {
-      throw new Error(
-        `The wallet password needs at least ${MIN_WALLET_PASSWORD_LENGTH} characters.`
-      );
-    }
+    assertNewPassword(input.password);
     const secret = await createWalletSecret({
       privateKey: input.privateKey,
       mnemonic: input.mnemonic,
@@ -3925,6 +3935,7 @@ export class WalletController {
   }
 
   async exportWallet(password: string): Promise<WalletBackup> {
+    assertNewPassword(password);
     const state = this.requireStoredWallet(await this.loadWalletState());
     const accounts = this.requireAccounts(state);
     await this.restoreUnlockedSession();
