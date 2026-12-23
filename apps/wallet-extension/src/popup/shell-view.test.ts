@@ -51,6 +51,19 @@ describe("renderHeader", () => {
   });
 });
 
+describe("the picture of the account in use", () => {
+  const profile = { account: accounts[0]!.publicKey, name: "alice", image: "data:image/png;base64,AAAA" };
+
+  it("shows in the header and beside that account only", () => {
+    expect(renderHeader(state, profile)).toContain(profile.image);
+    expect(renderAccountsSheet(state, profile).split(profile.image)).toHaveLength(2);
+  });
+
+  it("never shows for another account", () => {
+    expect(renderHeader({ ...state, activeAccountIndex: 1 }, profile)).not.toContain(profile.image);
+  });
+});
+
 describe("renderAccountsSheet", () => {
   it("marks the account in use and escapes names", () => {
     const html = renderAccountsSheet(state);

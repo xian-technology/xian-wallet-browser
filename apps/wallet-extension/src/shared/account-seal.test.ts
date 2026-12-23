@@ -33,5 +33,12 @@ describe("renderAccountSeal", () => {
     const svg = renderAccountSeal(alice);
     expect(svg.match(/h1v1h-1z/g)).toHaveLength(inked);
     expect(svg).toContain('aria-hidden="true"');
+    expect(svg).not.toContain("<img");
+  });
+
+  it("lays the account's picture over the seal, which stays if the picture does not load", () => {
+    const html = renderAccountSeal(alice, 'https://a.example/"><script>');
+    expect(html).toContain("h1v1h-1z");
+    expect(html).toContain('<img data-avatar-image src="https://a.example/&quot;&gt;&lt;script&gt;" alt="" />');
   });
 });

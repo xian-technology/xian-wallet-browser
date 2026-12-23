@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           repository: ${{ github.repository_owner }}/xian-js
-          ref: 58457fd58f344e351ad6b3f11d7f2d0df1eb2426
+          ref: faa9bdc7f9303da03caf546bf1546abc12200723
           path: xian-js
 
       - name: Check out xian-meta

@@ -40,6 +40,13 @@ describe("renderHome", () => {
     expect(html({ balancesLoading: true })).toContain("skeleton");
   });
 
+  it("shows the name of the account beside its address", () => {
+    const named = (account: string, name: string | null) => html({ profile: { account, name, image: null } });
+    expect(named("ab".repeat(32), "alice")).toContain("<strong>alice</strong>");
+    expect(named("cd".repeat(32), "alice")).not.toContain("alice");
+    expect(named("ab".repeat(32), null)).toBe(html());
+  });
+
   it("explains why swapping is off", () => {
     expect(html()).toContain("data-go-trade");
     const off = html({ swap: { status: "unavailable", reason: "No DEX here." } });

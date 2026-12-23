@@ -1,3 +1,5 @@
+import { escapeAttribute } from "./format";
+
 const SIZE = 5;
 const HALF = Math.ceil(SIZE / 2);
 /** Half of the independent cells are inked, so no address gets a blank or solid seal. */
@@ -15,6 +17,7 @@ function hash(text: string): number {
 /**
  * An account's carved seal: a mirrored 5×5 pattern derived from its address.
  * It helps to tell accounts apart at a glance; it never replaces the address.
+ * The picture of the account's name covers it once loaded.
  */
 export function accountSealCells(address: string): boolean[][] {
   const inked = new Set(
@@ -29,9 +32,10 @@ export function accountSealCells(address: string): boolean[][] {
   );
 }
 
-export function renderAccountSeal(address: string): string {
+export function renderAccountSeal(address: string, image: string | null = null): string {
   const path = accountSealCells(address)
     .flatMap((row, y) => row.map((inked, x) => (inked ? `M${x} ${y}h1v1h-1z` : "")))
     .join("");
-  return `<span class="account-seal" aria-hidden="true"><svg viewBox="0 0 ${SIZE} ${SIZE}" shape-rendering="crispEdges"><path d="${path}"/></svg></span>`;
+  const picture = image ? `<img data-avatar-image src="${escapeAttribute(image)}" alt="" />` : "";
+  return `<span class="account-seal" aria-hidden="true"><svg viewBox="0 0 ${SIZE} ${SIZE}" shape-rendering="crispEdges"><path d="${path}"/></svg>${picture}</span>`;
 }

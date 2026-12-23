@@ -22,6 +22,7 @@ describe("wallet session activity", () => {
     "wallet_get_detected_assets",
     "wallet_get_token_metadata",
     "wallet_get_chi_rate",
+    "wallet_lookup_account",
     "wallet_get_contract_methods",
     "wallet_get_dex_snapshot",
     "wallet_get_auto_lock",

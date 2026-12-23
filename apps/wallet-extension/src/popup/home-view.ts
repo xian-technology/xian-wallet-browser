@@ -1,3 +1,4 @@
+import type { NamedAccount } from "@xian-tech/client";
 import type { ApprovalView } from "@xian-tech/wallet-core";
 import { truncateAddress } from "@xian-tech/wallet-core";
 
@@ -25,6 +26,8 @@ export interface HomeModel {
   /** Whether the balance moved since the page was last drawn. */
   balanceChanged: boolean;
   phraseUnsaved: boolean;
+  /** The name on the chain of an account, if one was looked up. */
+  profile?: NamedAccount | null;
   swap: { status: "unknown" | "checking" | "available" | "unavailable"; reason: string | null };
 }
 
@@ -40,18 +43,19 @@ export function renderBalance(asset: DisplayedAsset, state: PopupRuntimeState, l
     : renderAmount(formatBalance(assetRawBalance(asset, state), asset.decimals));
 }
 
-function renderHero({ state, balancesLoading, balanceChanged }: HomeModel): string {
+function renderHero({ state, balancesLoading, balanceChanged, profile }: HomeModel): string {
   const xian = state.watchedAssets.find((asset) => asset.contract === "currency") ?? { contract: "currency", decimals: 8 };
   const raw = assetRawBalance(xian, state);
   const look = [balanceChanged && "is-changed", !raw && !balancesLoading && "is-unknown"].filter(Boolean);
   const length = formatBalance(raw, xian.decimals).length;
   const fiat = state.assetFiatValues.currency;
+  const accountName = profile?.account === state.publicKey ? profile?.name : null;
   return `
     <section class="hero">
       <span class="watermark" aria-hidden="true">${MARK}</span>
       <p class="${["hero-balance", ...look].join(" ")}" style="--length: ${balancesLoading ? 8 : length}">${renderBalance(xian, state, balancesLoading)}<span class="hero-unit">XIAN</span></p>
       ${fiat && !balancesLoading ? `<p class="hero-fiat">${escapeHtml(fiat)}</p>` : ""}
-      <button type="button" class="chip" data-copy-address title="Copy address"><span class="mono">${escapeHtml(truncateAddress(state.publicKey ?? ""))}</span>${ICONS.copy}</button>
+      <button type="button" class="chip" data-copy-address title="Copy address">${accountName ? `<strong>${escapeHtml(accountName)}</strong>` : ""}<span class="mono">${escapeHtml(truncateAddress(state.publicKey ?? ""))}</span>${ICONS.copy}</button>
     </section>
   `;
 }

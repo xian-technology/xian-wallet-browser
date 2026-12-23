@@ -1,5 +1,5 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { fixed, normalizeXianRecipient, XianClient, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
+import { fixed, normalizeXianRecipient, xianName, XianClient, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
 import {
   assertRpcTransportAllowed,
   formatChiWithXianCost,
@@ -249,6 +249,8 @@ let sendStep: SendStep = "draft";
 // Simple send
 let simpleToken = "currency";
 let simpleTo = "";
+/** The reviewed recipient of a simple send. */
+let simpleRecipient: NamedAccount | null = null;
 let simpleAmount = "";
 /** What Max filled in. As long as this is what is asked for, the fee may come out of it. */
 let filledByMax = { token: "", amount: "" };
@@ -309,6 +311,7 @@ function resetSendState(): void {
   sendStep = "draft";
   simpleToken = "currency";
   simpleTo = "";
+  simpleRecipient = null;
   simpleAmount = "";
   simpleReviewLoading = false;
   simpleReviewRequestId++;
@@ -1106,6 +1109,7 @@ async function removeWalletAndApplyState(shellMode: WalletShellMode): Promise<vo
 async function applyPopupState(state: PopupRuntimeState): Promise<void> {
   const contextChanged = popupSigningContextChanged(currentState, state);
   if (contextChanged) {
+    accountProfile = null;
     showReceive = false;
     resetSendState();
     resetTradeForm();
@@ -1157,6 +1161,7 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
   void syncBalanceSubscriptions();
   void refreshDetectedAssets();
   void refreshBalances();
+  void refreshAccountProfile();
 }
 
 const MAX_AUTO_LOCK_REFRESH_DELAY_MS = 2_147_483_647;
@@ -1264,6 +1269,31 @@ async function refreshBalances(): Promise<void> {
   }
   balancesLoading = false;
   renderPassiveWalletDataUpdate();
+}
+
+/** The name and picture of the account in use, as far as the network knows them. */
+let accountProfile: NamedAccount | null = null;
+
+async function refreshAccountProfile(): Promise<void> {
+  const key = openAccountKey();
+  if (!key) return;
+  const profile = await sendRuntimeMessage<NamedAccount | null>({
+    type: "wallet_lookup_account",
+    text: currentState!.publicKey!
+  }).catch(() => null);
+  if (openAccountKey() !== key || shownProfile(profile) === shownProfile(accountProfile)) return;
+  accountProfile = profile;
+  renderPassiveWalletDataUpdate();
+}
+
+/** The unlocked account on its network; null while the wallet is locked. */
+function openAccountKey(): string | null {
+  return currentState?.unlocked && currentState.publicKey ? activityKey(currentState, currentState.publicKey) : null;
+}
+
+/** An account without a name looks the same as one that was not looked up. */
+function shownProfile(profile: NamedAccount | null): string {
+  return [profile?.name, profile?.image].join("\n");
 }
 
 type TokenMetadata = Omit<Extract<AssetMetadata, { status: "loaded" }>, "status">;
@@ -1436,7 +1466,7 @@ const CANCEL = { label: "Cancel", className: "secondary", attributes: {} };
 function renderOverlay(state: PopupRuntimeState, open: Overlay): string {
   switch (open.kind) {
     case "accounts":
-      return renderAccountsSheet(state);
+      return renderAccountsSheet(state, accountProfile);
     case "sendToken":
       return renderSendTokenSheet(state);
     case "tradeToken":
@@ -1447,7 +1477,9 @@ function renderOverlay(state: PopupRuntimeState, open: Overlay): string {
       return renderDialog({
         id: "recipient-confirm-title",
         title: "Check the recipient",
-        copy: "This is neither a Xian address nor a contract name. What you send there may be lost.",
+        copy: xianName(open.recipient)
+          ? "Nobody on this network has this name. What you send there may be lost."
+          : "This is neither a Xian address nor a contract name. What you send there may be lost.",
         value: open.recipient,
         actions: [
           CANCEL,
@@ -1668,7 +1700,7 @@ function renderUnlocked(state: PopupRuntimeState): void {
 
   root.innerHTML = `
     <div class="wallet-app" ${overlayHtml ? "inert" : ""}>
-      ${renderHeader(state)}
+      ${renderHeader(state, accountProfile)}
       <div class="wallet-content" ${enter ? `data-enter="${enter}"` : ""}>${page}</div>
       ${view.depth === 0 ? renderNav(activeTab, lastTab) : ""}
     </div>
@@ -1736,13 +1768,14 @@ function renderHomeTab(state: PopupRuntimeState): string {
     balancesLoading,
     balanceChanged,
     phraseUnsaved: state.hasRecoveryPhrase && isPhraseUnsaved(),
+    profile: accountProfile,
     swap: { status: dexAvailabilityStatus, reason: dexAvailabilityError }
   });
 }
 
 /** An image that does not load leaves the letter behind it. */
 function bindImageFallbacks(): void {
-  for (const image of root.querySelectorAll<HTMLImageElement>("[data-token-icon-image], [data-app-favicon]")) {
+  for (const image of root.querySelectorAll<HTMLImageElement>("[data-token-icon-image], [data-app-favicon], [data-avatar-image]")) {
     const settle = () => {
       image.parentElement?.classList.toggle("is-loaded", image.naturalWidth > 0);
     };
@@ -2102,7 +2135,7 @@ function renderSimpleSend(state: PopupRuntimeState): string {
       <label>
         Recipient
         <span class="field-with-button">
-          <input id="simple-to" class="mono" value="${escapeAttribute(simpleTo)}" placeholder="Wallet address" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <input id="simple-to" class="mono" value="${escapeAttribute(simpleTo)}" placeholder="Name or address" autocomplete="off" autocapitalize="off" spellcheck="false" />
           ${renderIconButton("Contacts", ICONS.contacts, { "data-toggle-contacts": true })}
         </span>
       </label>
@@ -2159,7 +2192,7 @@ async function reviewSimpleSend(
   const activeState = currentState?.unlocked ? currentState : state;
   simpleTo = normalizeXianRecipient(simpleTo);
   if (!simpleTo) {
-    setFlash("Recipient address is required.", "warning");
+    setFlash("Enter a name or an address.", "warning");
     render(activeState);
     return;
   }
@@ -2170,19 +2203,6 @@ async function reviewSimpleSend(
     render(activeState);
     return;
   }
-  if (simpleTo === activeState.publicKey) {
-    setFlash("You can't send tokens to your own address.", "warning");
-    render(activeState);
-    return;
-  }
-  if (
-    !options.confirmedUnrecognized &&
-    !isRecognizedXianRecipient(simpleTo)
-  ) {
-    openOverlay({ kind: "recipient", recipient: simpleTo });
-    return;
-  }
-
   const amount = parseRuntimeNumberInput(simpleAmount);
   if (amount == null || !isPositiveRuntimeAmount(amount)) {
     setFlash("Enter a valid amount.", "warning");
@@ -2192,7 +2212,6 @@ async function reviewSimpleSend(
 
   sendContract = simpleToken;
   sendFunction = "transfer";
-  sendParsedKwargs = { to: simpleTo, amount };
   sendReviewedContext = signingContextForPopup(activeState);
   sendEstimateMode = true;
   simpleReviewLoading = true;
@@ -2210,7 +2229,28 @@ async function reviewSimpleSend(
     render(activeState);
   }, 15000);
 
+  const typed = simpleTo;
   try {
+    const recipient = await sendRuntimeMessage<NamedAccount | null>({ type: "wallet_lookup_account", text: typed })
+      ?? { account: typed, name: null, image: null };
+    if (requestId !== simpleReviewRequestId) {
+      return;
+    }
+    const isOwn = recipient.account === activeState.publicKey;
+    if (isOwn || (!options.confirmedUnrecognized && !isRecognizedXianRecipient(recipient.account))) {
+      clearTimeout(timeout);
+      simpleReviewLoading = false;
+      if (isOwn) {
+        setFlash("You can't send tokens to your own address.", "warning");
+      } else {
+        overlay = { kind: "recipient", recipient: typed };
+      }
+      render(currentState?.unlocked ? currentState : activeState);
+      return;
+    }
+    simpleRecipient = recipient;
+    sendParsedKwargs = { to: recipient.account, amount };
+
     const spend = await estimateSpend({
       balance: simpleToken === NATIVE_TOKEN_CONTRACT ? activeState.assetBalances[NATIVE_TOKEN_CONTRACT] : null,
       amount: runtimeNumericText(amount),
@@ -2218,7 +2258,7 @@ async function reviewSimpleSend(
         type: "wallet_estimate_transaction",
         contract: simpleToken,
         function: "transfer",
-        kwargs: { to: simpleTo, amount: parseRuntimeNumberInput(value) }
+        kwargs: { to: recipient.account, amount: parseRuntimeNumberInput(value) }
       }),
       chiRate: sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" })
     });
@@ -2370,11 +2410,15 @@ function renderTransferStatement(state: PopupRuntimeState): string {
   }
   const asset = state.watchedAssets.find((item) => item.contract === sendContract) ?? { contract: sendContract };
   const contact = contacts.find((item) => item.address.toLowerCase() === to.toLowerCase());
+  const known = simpleRecipient?.account === to ? simpleRecipient : null;
+  // A web picture would show its server who is about to pay; one from the chain does not.
+  const image = known?.image?.startsWith("data:") ? known.image : null;
+  const names = [...new Set([contact?.name, known?.name].filter(Boolean))].join(" · ");
   return `
     <div class="statement">
       ${renderTokenIcon({ ...asset, symbol: assetSymbol(asset), tracked: true, size: 44 })}
       <strong>${escapeHtml(formatTxArgValue(amount))} ${escapeHtml(assetSymbol(asset))}</strong>
-      <span class="muted">to ${contact ? escapeHtml(contact.name) : "this address"}</span>
+      <span class="statement-recipient muted">to ${names ? `${renderAccountSeal(to, image)}<strong>${escapeHtml(names)}</strong>` : "this address"}</span>
       ${renderAddress(to)}
     </div>
   `;
@@ -3641,6 +3685,15 @@ function resolveApproval(approvalId: string, approved: boolean, trust?: "exact" 
   });
 }
 
+/** Opens a request only once its data is here: a redraw before that would find nothing to show and close it. */
+async function openArrivedApproval(approvalId: string): Promise<void> {
+  const state = await sendRuntimeMessage<PopupRuntimeState>({ type: "wallet_get_popup_state" });
+  overlay = null;
+  clearFlash();
+  activeApprovalId = approvalId;
+  await applyPopupState(state);
+}
+
 function bindApproval(): void {
   onClick("[data-open-approval]", (row) => {
     activeApprovalId = row.dataset.openApproval!;
@@ -3685,15 +3738,6 @@ function bindAccounts(): void {
   });
   onClick("[data-add-account-prompt]", () => {
     overlay = null;
-/** Opens a request only once its data is here: a redraw before that would find nothing to show and close it. */
-async function openArrivedApproval(approvalId: string): Promise<void> {
-  const state = await sendRuntimeMessage<PopupRuntimeState>({ type: "wallet_get_popup_state" });
-  overlay = null;
-  clearFlash();
-  activeApprovalId = approvalId;
-  await applyPopupState(state);
-}
-
     void withErrorFlash(async () => {
       await sendRuntimeMessage<PopupState>({ type: "wallet_add_account" });
       await refresh({ tone: "success", message: "Account added." });

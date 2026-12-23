@@ -1023,6 +1023,53 @@ test("keeps settings position when actions re-render and updates auto-lock expir
   }
 });
 
+test("pays the account behind a name and warns about a name nobody has", async () => {
+  const account = "c".repeat(64);
+  const rpc = await startMockRpcServer({
+    balances: { currency: "100" }, chiRate: 25, chiEstimate: 500,
+    names: { alice: { account, avatar: "https://avatar.example/alice.png" } }
+  });
+  const { context, extensionId, userDataDir } = await launchExtension();
+  const webPictures: string[] = [];
+  await context.route("https://avatar.example/**", (route) => {
+    webPictures.push(route.request().url());
+    return route.abort();
+  });
+
+  try {
+    const popup = await openExtensionPage(context, extensionId, "popup.html");
+    await createWalletInPopup(popup, "correct horse battery");
+    await sendRuntimeMessage(popup, {
+      type: "wallet_update_settings", networkName: "Mock local node",
+      expectedChainId: rpc.chainId, rpcUrl: rpc.url, dashboardUrl: rpc.url
+    });
+    await popup.reload();
+    await popup.locator("[data-go-send]").click();
+    await popup.locator("#simple-amount").fill("1");
+    const review = popup.getByRole("button", { name: "Review", exact: true });
+
+    await popup.locator("#simple-to").fill("nobody");
+    await review.click();
+    await expect(popup.getByRole("dialog")).toContainText("Nobody on this network has this name.");
+    await popup.getByRole("button", { name: "Cancel" }).click();
+
+    await popup.locator("#simple-to").fill("Alice");
+    await review.click();
+    await expect(popup.locator(".statement")).toContainText("to alice");
+    await expect(popup.locator(".statement .address")).toHaveText(account);
+    await popup.getByRole("button", { name: "Edit" }).click();
+    await expect(popup.locator("#simple-to")).toHaveValue("Alice");
+    await review.click();
+    await popup.getByRole("button", { name: "Send Transaction" }).click();
+    await expect(popup.locator(".flash-toast")).toContainText("Transaction sent.");
+    expect(rpc.broadcastTransactions[0]?.payload.kwargs).toMatchObject({ to: account });
+    expect(webPictures).toEqual([]);
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
 test("keeps what is typed while wallet data refreshes", async () => {
   const rpc = await startMockRpcServer({ balances: { currency: "100" } });
   const { context, extensionId, userDataDir } = await launchExtension();

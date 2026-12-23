@@ -1,3 +1,4 @@
+import type { NamedAccount } from "@xian-tech/client";
 import type { PopupRuntimeState } from "../shared/messages";
 import { truncateAddress } from "@xian-tech/wallet-core";
 
@@ -42,9 +43,12 @@ export function canSwitchAccounts(state: PopupRuntimeState): boolean {
   return state.seedSource === "mnemonic" || state.accounts.length > 1;
 }
 
-export function renderHeader(state: PopupRuntimeState): string {
+const imageOf = (account: string | undefined, profile: NamedAccount | null): string | null =>
+  profile?.account === account ? profile?.image ?? null : null;
+
+export function renderHeader(state: PopupRuntimeState, profile: NamedAccount | null = null): string {
   const account = activeAccount(state);
-  const name = `${renderAccountSeal(account?.publicKey ?? "")}<span class="header-name">${escapeHtml(account?.name ?? "Account")}</span>`;
+  const name = `${renderAccountSeal(account?.publicKey ?? "", imageOf(account?.publicKey, profile))}<span class="header-name">${escapeHtml(account?.name ?? "Account")}</span>`;
   const network = state.activeNetworkName ?? "Network";
   return `
     <header class="wallet-header">
@@ -72,14 +76,14 @@ export function renderNav(active: string, previous: string): string {
   `;
 }
 
-export function renderAccountsSheet(state: PopupRuntimeState): string {
+export function renderAccountsSheet(state: PopupRuntimeState, profile: NamedAccount | null = null): string {
   const accounts = state.accounts.map((account) => {
     const active = account.index === state.activeAccountIndex;
     return renderRow({
       title: account.name,
       note: truncateAddress(account.publicKey),
       noteMono: true,
-      leadHtml: renderAccountSeal(account.publicKey),
+      leadHtml: renderAccountSeal(account.publicKey, imageOf(account.publicKey, profile)),
       endHtml: active ? `<span class="row-check">${ICONS.check}</span>` : "",
       attributes: { "data-switch-account": account.index, "aria-current": active ? "true" : undefined }
     });

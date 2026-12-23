@@ -24,6 +24,7 @@ const CONTROLLER_METHODS = [
   "getApprovalView",
   "getAssetBalanceSnapshot",
   "getChiRate",
+  "lookupAccount",
   "getContractMethods",
   "getDetectedAssets",
   "getDexSnapshot",
@@ -250,6 +251,7 @@ const CONTROLLER_PASSTHROUGH = {
     [{ contract: "currency", function: "transfer", kwargs: { amount: 1 } }]
   ],
   wallet_get_chi_rate: [{ type: "wallet_get_chi_rate" }, "getChiRate", []],
+  wallet_lookup_account: [{ type: "wallet_lookup_account", text: "alice" }, "lookupAccount", ["alice"]],
   wallet_send_direct_transaction: [
     {
       type: "wallet_send_direct_transaction",
@@ -349,7 +351,7 @@ describe("background runtime message listener", () => {
     expect(everyTypePinned).toBe(true);
     const passthrough = Object.keys(CONTROLLER_PASSTHROUGH);
     expect(passthrough.filter((type) => (DEDICATED as readonly string[]).includes(type))).toEqual([]);
-    expect(passthrough.length + DEDICATED.length).toBe(44);
+    expect(passthrough.length + DEDICATED.length).toBe(45);
   });
 
   it.each(Object.entries(CONTROLLER_PASSTHROUGH))(

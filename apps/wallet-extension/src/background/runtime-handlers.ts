@@ -68,6 +68,7 @@ function transactionHandlers({ controller }: RuntimeHandlerContext) {
         kwargs: message.kwargs
       }),
     wallet_get_chi_rate: () => controller.getChiRate(),
+    wallet_lookup_account: (message) => controller.lookupAccount(message.text),
     wallet_send_direct_transaction: (message) =>
       controller.sendDirectTransaction({
         contract: message.contract,

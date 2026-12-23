@@ -1802,6 +1802,23 @@ describe("@xian-tech/wallet-core controller", () => {
     );
   });
 
+  it("finds accounts by name on the network in use", async () => {
+    const client = createClient();
+    client.call = vi.fn(async ({ function: name }) => (name === "resolve" ? "c".repeat(64) : name === "get_records" ? {} : null));
+    client.getState = vi.fn(async () => null);
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "0.1.0-test",
+      store: createStore(),
+      createClient: () => client
+    });
+    await expect(controller.lookupAccount("alice")).rejects.toThrow();
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+
+    await expect(controller.lookupAccount("Alice")).resolves.toEqual({ account: "c".repeat(64), name: "alice", image: null });
+    expect(client.call).toHaveBeenCalledWith(expect.objectContaining({ contract: "con_nameservice", kwargs: { name: "alice" } }));
+  });
+
   it("says when a token's contract does not exist, and keeps one that only has no name", async () => {
     const client = createClient();
     client.getTokenMetadata = vi.fn(async (contract: string) => ({ contract, name: null, symbol: null, logoUrl: null, logoSvg: null }));

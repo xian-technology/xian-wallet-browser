@@ -236,12 +236,27 @@ export async function waitForInjectedProvider(page: Page): Promise<void> {
 /** The mock simulator's answer: a balance_of from `balances`, else the estimate (or failure). */
 function simulationValue(
   payloadHex: string,
-  options?: { chiEstimate?: number | null; balances?: Record<string, string>; simulationFailure?: string }
+  options?: {
+    chiEstimate?: number | null;
+    balances?: Record<string, string>;
+    simulationFailure?: string;
+    names?: Record<string, { account: string; avatar?: string }>;
+  }
 ): string | null {
   const call = JSON.parse(Buffer.from(payloadHex, "hex").toString("utf8")) as {
     contract?: string;
     function?: string;
+    kwargs: { name?: string; address?: string };
   };
+  if (options?.names && call.contract === "con_nameservice") {
+    const { names } = options;
+    const answers: Record<string, unknown> = {
+      resolve: names[call.kwargs.name ?? ""]?.account ?? null,
+      primary_name: Object.keys(names).find((name) => names[name]!.account === call.kwargs.address) ?? null,
+      get_records: { avatar: names[call.kwargs.name ?? ""]?.avatar }
+    };
+    return base64(JSON.stringify({ status: 0, chi_used: 1, result: answers[call.function ?? ""] }));
+  }
   const balance = call.function === "balance_of" ? options?.balances?.[call.contract ?? ""] : undefined;
   if (balance !== undefined) {
     return base64(JSON.stringify({ status: 0, chi_used: 0, result: { __fixed__: balance } }));
@@ -269,6 +284,8 @@ export async function startMockRpcServer(options?: {
   contractSources?: Record<string, string | null>;
   chiRate?: number | string | null;
   chiEstimate?: number | null;
+  /** The network's name registry; without it, the network has none. */
+  names?: Record<string, { account: string; avatar?: string }>;
   /** Committed XIAN and simulated token balances (decimal text). */
   balances?: Record<string, string>;
   /** Fails every simulated call except balance_of with this result. */

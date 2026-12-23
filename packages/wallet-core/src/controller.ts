@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { AccountVault, MasterAccountTransitionDraft, canonicalAccountJson, decodeRuntime, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation } from "@xian-tech/client";
+import { AccountVault, MasterAccountTransitionDraft, canonicalAccountJson, decodeRuntime, lookupAccount, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type NamedAccount } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -3420,6 +3420,12 @@ export class WalletController {
     } catch {
       return null;
     }
+  }
+
+  /** Who a name or an account is on the network in use; null for a name nobody has. */
+  async lookupAccount(text: string): Promise<NamedAccount | null> {
+    const state = this.requireStoredWallet(await this.loadWalletState());
+    return lookupAccount(this.currentClient(state) as NameLookupClient, text);
   }
 
   async sendDirectTransaction(intent: {

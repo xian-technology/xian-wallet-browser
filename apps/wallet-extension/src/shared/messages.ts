@@ -160,6 +160,12 @@ export interface WalletGetDetectedAssetsRuntimeMessage {
   type: "wallet_get_detected_assets";
 }
 
+export interface WalletLookupAccountRuntimeMessage {
+  type: "wallet_lookup_account";
+  /** A name or an account. */
+  text: string;
+}
+
 export interface WalletGetTokenMetadataRuntimeMessage {
   type: "wallet_get_token_metadata";
   contract: string;
@@ -318,6 +324,7 @@ export type RuntimeMessage =
   | WalletGetAssetBalancesRuntimeMessage
   | WalletGetDetectedAssetsRuntimeMessage
   | WalletGetTokenMetadataRuntimeMessage
+  | WalletLookupAccountRuntimeMessage
   | WalletTrackAssetRuntimeMessage
   | WalletUpdateAssetsRuntimeMessage
   | WalletUpdateAssetDecimalsRuntimeMessage
