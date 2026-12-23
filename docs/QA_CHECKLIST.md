@@ -26,6 +26,8 @@ Use a clean browser profile and a local mock/devnet RPC when testing flows that
 broadcast or prepare transactions.
 
 - Create a new wallet with a recovery phrase and confirm the wallet unlocks.
+- Confirm that a new wallet refuses a password below 12 characters and a
+  mistyped confirmation.
 - Import an existing wallet from a mnemonic and confirm the derived public key
   matches expectations.
 - Reveal the recovery phrase with the correct password and verify the wrong
@@ -37,6 +39,8 @@ broadcast or prepare transactions.
   locked state on the next popup open or wallet action.
 - Connect a new site and verify the approval window shows the correct site and
   chain summary.
+- Confirm that the approve button becomes active about half a second after an
+  approval appears, in a window and in the side panel.
 - Reject a connect request and confirm the page receives a provider error.
 - Close an approval window without acting and confirm the page receives an
   approval-dismissed error.

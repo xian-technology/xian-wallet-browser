@@ -187,6 +187,23 @@ function createClient(): WalletNetworkClient {
 }
 
 describe("@xian-tech/wallet-core controller", () => {
+  it("requires 12 characters for a new wallet, also when it imports a key", async () => {
+    const store = createStore();
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store, createClient
+    });
+    const refusal = "The wallet password needs at least 12 characters.";
+    for (const input of [{ createWithMnemonic: true }, { privateKey: "11".repeat(32) }]) {
+      await expect(
+        controller.createOrImportWallet({ password: "12345678901", ...input })
+      ).rejects.toThrow(refusal);
+    }
+    expect(store.current()).toBeNull();
+    await controller.createOrImportWallet({ password: "123456789012", createWithMnemonic: true });
+    expect(store.current()).not.toBeNull();
+  });
+
   it("returns a pre-CheckTx refusal without recording a pending transaction for the echoed hash", async () => {
     const store = createStore();
     const client = createClient();
@@ -200,7 +217,7 @@ describe("@xian-tech/wallet-core controller", () => {
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "test", store, createClient: () => client, recordTransactionActivity
     });
-    await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+    await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
 
     await expect(controller.sendDirectTransaction({
       reviewedContext: signingContextForPopup(await controller.getPopupState()),
@@ -219,7 +236,7 @@ describe("@xian-tech/wallet-core controller", () => {
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "test", store, createClient: () => client, recordTransactionActivity
     });
-    await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+    await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
     const secondary = await controller.addAccount();
     await controller.switchAccount(0);
     await controller.saveNetworkPreset({ id: "other", name: "Other", rpcUrl: "http://127.0.0.1:26659" });
@@ -271,7 +288,7 @@ describe("@xian-tech/wallet-core controller", () => {
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "0.1.0-test", store, createClient: () => client
     });
-    await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+    await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
     const second = await controller.addAccount();
     const first = await controller.switchAccount(0);
     let finish!: (chain: string) => void;
@@ -299,7 +316,7 @@ describe("@xian-tech/wallet-core controller", () => {
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "0.1.0-test", store, createClient: () => client
     });
-    const created = await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+    const created = await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
     const reviewedContext = signingContextForPopup(created.popupState);
     await controller.addAccount();
     await expect(controller.sendDirectTransaction({
@@ -315,7 +332,7 @@ describe("@xian-tech/wallet-core controller", () => {
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "0.1.0-test", store, createClient: () => client
     });
-    const created = await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+    const created = await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
     expect(popupSigningContextChanged(null, created.popupState)).toBe(false);
     expect(popupSigningContextChanged(created.popupState, { ...created.popupState })).toBe(false);
     expect(popupSigningContextChanged(created.popupState, { ...created.popupState, publicKey: undefined })).toBe(false);
@@ -334,7 +351,7 @@ describe("@xian-tech/wallet-core controller", () => {
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "0.1.0-test", store, createClient: () => client
     });
-    const created = await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+    const created = await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
     const state = created.popupState;
     const reviewedContext = {
       account: state.publicKey!,
@@ -372,7 +389,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     const created = await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     expect(created.popupState.hasWallet).toBe(true);
@@ -441,7 +458,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     await controller.startProviderRequest("request-1", ORIGIN, {
@@ -489,12 +506,12 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     const created = await controllerA.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       createWithMnemonic: true
     });
     expect(created.importedSeedSource).toBe("mnemonic");
     expect(created.generatedMnemonic).toBeDefined();
-    expect(await controllerA.revealMnemonic("secret")).toBe(created.generatedMnemonic);
+    expect(await controllerA.revealMnemonic("secret password")).toBe(created.generatedMnemonic);
 
     await controllerA.startProviderRequest("request-1", ORIGIN, {
       method: "xian_requestAccounts"
@@ -538,7 +555,7 @@ describe("@xian-tech/wallet-core controller", () => {
       onApprovalRequested: vi.fn(async () => undefined)
     });
 
-    await controllerB.unlockWallet("secret");
+    await controllerB.unlockWallet("secret password");
     await expect(controllerB.getApprovalView("approval-2")).resolves.toMatchObject({
       title: "Send contract call"
     });
@@ -611,7 +628,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     await controller.startProviderRequest("request-connect", ORIGIN, {
@@ -682,7 +699,7 @@ describe("@xian-tech/wallet-core controller", () => {
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "test", store, createClient: () => client
     });
-    const { popupState } = await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+    const { popupState } = await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
     const send = (to: string) => controller.sendDirectTransaction({
       reviewedContext: signingContextForPopup(popupState),
       contract: "currency", function: "transfer", kwargs: { to, amount: 1 }, chi: 500
@@ -726,7 +743,7 @@ describe("@xian-tech/wallet-core controller", () => {
     const controller = new WalletController(options);
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     await controller.startProviderRequest("request-connect", ORIGIN, {
@@ -800,7 +817,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       createWithMnemonic: true
     });
     await controller.startProviderRequest("request-connect", ORIGIN, {
@@ -872,7 +889,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controllerA.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     await controllerA.startProviderRequest("request-connect", ORIGIN, {
@@ -892,7 +909,7 @@ describe("@xian-tech/wallet-core controller", () => {
 
     await controllerA.switchNetwork("test-preset");
     const controllerB = new WalletController(options);
-    await controllerB.unlockWallet("secret");
+    await controllerB.unlockWallet("secret password");
     await expect(
       controllerB.startProviderRequest("request-accounts", ORIGIN, {
         method: "xian_accounts"
@@ -935,7 +952,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controllerA.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     await controllerA.startProviderRequest("request-connect", ORIGIN, {
@@ -958,7 +975,7 @@ describe("@xian-tech/wallet-core controller", () => {
       store,
       createClient: () => client
     });
-    await controllerB.unlockWallet("secret");
+    await controllerB.unlockWallet("secret password");
     await controllerB.resolveApproval("approval-legacy", true);
 
     await expect(
@@ -985,7 +1002,7 @@ describe("@xian-tech/wallet-core controller", () => {
       onApprovalRequested: vi.fn(async () => undefined),
       createId: vi.fn().mockReturnValueOnce("approval-connect").mockReturnValueOnce("approval-send")
     });
-    await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
     await controller.startProviderRequest("request-connect", ORIGIN, { method: "xian_requestAccounts" });
     await controller.resolveApproval("approval-connect", true);
 
@@ -1032,7 +1049,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1112,7 +1129,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1186,7 +1203,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1299,7 +1316,7 @@ describe("@xian-tech/wallet-core controller", () => {
         wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
         version: "test", store, createClient: () => client, onApprovalRequested
       });
-      await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+      await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
       const approve = async (id: string, request: XianProviderRequest, trust?: boolean) => {
         const start = await controller.startProviderRequest(id, ORIGIN, request);
         if (start.status !== "pending") throw new Error(`expected an approval, got ${start.status}`);
@@ -1387,7 +1404,7 @@ describe("@xian-tech/wallet-core controller", () => {
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "test", store, createClient
     });
-    await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+    await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
     const local = store.current()!.activeNetworkId;
     await controller.saveNetworkPreset({ id: "mine", name: "mine", rpcUrl: "http://127.0.0.1:1", makeActive: true });
     await controller.saveNetworkPreset({ id: "other", name: "other", rpcUrl: "http://127.0.0.1:2" });
@@ -1414,7 +1431,7 @@ describe("@xian-tech/wallet-core controller", () => {
 
     async function connected() {
       const setup = recordsSetup();
-      await setup.controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+      await setup.controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
       await approve(setup.controller, "connect", { method: "xian_requestAccounts" });
       return setup;
     }
@@ -1450,7 +1467,7 @@ describe("@xian-tech/wallet-core controller", () => {
       await approve(controller, "recent", message);
       expect(Object.keys(store.currentRequests())).toEqual(["connect", "recent"]);
       advance(10 * 60 * 1000 - 1);
-      await controller.unlockWallet("secret");
+      await controller.unlockWallet("secret password");
       await controller.startProviderRequest("next", ORIGIN, message);
       expect(Object.keys(store.currentRequests())).toEqual(["recent", "next"]);
     });
@@ -1498,7 +1515,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1577,7 +1594,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1624,7 +1641,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1665,7 +1682,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1721,7 +1738,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1758,7 +1775,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     await controller.trackAsset({
@@ -1803,7 +1820,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1889,7 +1906,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1941,7 +1958,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -1998,7 +2015,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2068,7 +2085,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2143,7 +2160,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2230,7 +2247,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2343,7 +2360,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     await controller.startProviderRequest("request-connect", ORIGIN, {
@@ -2444,7 +2461,7 @@ def private_helper():
     });
 
     await controllerA.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2475,7 +2492,7 @@ def private_helper():
       onApprovalRequested: vi.fn(async () => undefined)
     });
 
-    await controllerB.unlockWallet("secret");
+    await controllerB.unlockWallet("secret password");
     await expect(controllerB.getApprovalView("approval-sign")).resolves.toMatchObject({
       title: "Sign message"
     });
@@ -2511,7 +2528,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2565,7 +2582,7 @@ def private_helper():
       result: []
     });
 
-    const unlocked = await controller.unlockWallet("secret");
+    const unlocked = await controller.unlockWallet("secret password");
     expect(unlocked.unlocked).toBe(true);
     expect(onProviderEvent).toHaveBeenNthCalledWith(
       6,
@@ -2604,7 +2621,7 @@ def private_helper():
     });
 
     await controllerA.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     await store.saveState({
@@ -2628,7 +2645,7 @@ def private_helper():
 
     // The broadcast never settles, so an unlock that awaited it would never
     // resolve. No wall-clock race: the password KDF is slow under load.
-    const unlocked = await controllerB.unlockWallet("secret");
+    const unlocked = await controllerB.unlockWallet("secret password");
 
     expect(unlocked.unlocked).toBe(true);
     await vi.waitFor(() => expect(onProviderEvent).toHaveBeenCalled());
@@ -2650,7 +2667,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2695,7 +2712,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2748,7 +2765,7 @@ def private_helper():
     });
 
     const created = await controllerA.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2821,7 +2838,7 @@ def private_helper():
     });
 
     const created = await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2894,7 +2911,7 @@ def private_helper():
     });
 
     const created = await controllerA.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -2935,7 +2952,7 @@ def private_helper():
       getUnlockedSessionExpiry
     });
 
-    await controllerC.unlockWallet("secret");
+    await controllerC.unlockWallet("secret password");
 
     expect(store.currentSession()).toMatchObject({
       expiresAt: relockNow + UNLOCKED_SESSION_TIMEOUT_MS
@@ -2964,7 +2981,7 @@ def private_helper():
     });
 
     const created = await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       createWithMnemonic: true
     });
     const primaryPublicKey = created.popupState.publicKey;
@@ -3019,7 +3036,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       createWithMnemonic: true
     });
     const accountTwo = await controller.addAccount();
@@ -3069,7 +3086,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -3107,7 +3124,7 @@ def private_helper():
       createClient: () => createClient(),
       onApprovalRequested: vi.fn(async () => undefined)
     });
-    await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
     const before = structuredClone(store.current());
 
     await expect(controller.saveNetworkPreset({
@@ -3132,7 +3149,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
 
@@ -3177,7 +3194,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     await controller.startProviderRequest("request-connect", ORIGIN, {
@@ -3191,7 +3208,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret-2",
+      password: "second password",
       privateKey: "22".repeat(32)
     });
 
@@ -3224,7 +3241,7 @@ def private_helper():
     });
 
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY
     });
     await controller.startProviderRequest("request-connect", ORIGIN, {
@@ -3276,7 +3293,7 @@ async function pendingSendApproval(
     createId: vi.fn().mockReturnValueOnce("connect").mockReturnValueOnce("send")
   };
   const controller = new WalletController(options);
-  const { popupState } = await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+  const { popupState } = await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
   await controller.startProviderRequest("connect-request", ORIGIN, { method: "xian_requestAccounts" });
   await controller.resolveApproval("connect", true);
   const start = await controller.startProviderRequest("send-request", ORIGIN, {
@@ -3315,7 +3332,7 @@ describe("sender-bound calls", () => {
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "test", store: createStore(), createClient: () => client
     });
-    const { popupState } = await controller.createOrImportWallet({ password: "secret", createWithMnemonic: true });
+    const { popupState } = await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
     const connect = await controller.startProviderRequest("connect", ORIGIN, { method: "xian_requestAccounts" });
     if (connect.status !== "pending") throw new Error("expected a connection approval");
     await controller.resolveApproval(connect.approvalId, true);
@@ -3577,7 +3594,7 @@ describe("wallet session cancellation", () => {
     it("does not let dapp requests keep the wallet unlocked", async () => {
       const store = createStore();
       const { controller, clock } = makeClockedController(store, createClient());
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
       await connect(controller);
       const expiresAt = store.currentSession()?.expiresAt;
 
@@ -3597,7 +3614,7 @@ describe("wallet session cancellation", () => {
     it("extends the session when the user resolves an approval", async () => {
       const store = createStore();
       const { controller, clock } = makeClockedController(store, createClient());
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
       await connect(controller);
 
       clock.now += 4 * 60 * 1000;
@@ -3614,7 +3631,7 @@ describe("wallet session cancellation", () => {
     it("extends an unlocked session only on explicit wallet activity", async () => {
       const store = createStore();
       const { controller, clock } = makeClockedController(store, createClient());
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
 
       clock.now += 4 * 60 * 1000;
       await expect(controller.touchUnlockedSession()).resolves.toBe(true);
@@ -3650,7 +3667,7 @@ describe("wallet session cancellation", () => {
       const client = createClient();
       vi.mocked(client.estimateChi).mockRejectedValue(new Error("simulation unavailable"));
       const controller = makeController(store, client);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
       const connect = await controller.startProviderRequest("connect", ORIGIN, {
         method: "xian_requestAccounts"
       });
@@ -3668,7 +3685,7 @@ describe("wallet session cancellation", () => {
       const store = createStore();
       const client = createClient();
       const controller = makeController(store, client);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
       const connect = await controller.startProviderRequest("connect", ORIGIN, {
         method: "xian_requestAccounts"
       });
@@ -3721,7 +3738,7 @@ describe("wallet session cancellation", () => {
     it("keeps one pending connect request per site", async () => {
       const store = createStore();
       const controller = makeController(store);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
 
       const [first, second] = await Promise.all([
         controller.startProviderRequest("c1", ORIGIN, { method: "xian_requestAccounts" }),
@@ -3744,7 +3761,7 @@ describe("wallet session cancellation", () => {
     it("caps other pending approvals per site", async () => {
       const store = createStore();
       const controller = makeController(store);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
       const connect = await controller.startProviderRequest("connect", ORIGIN, {
         method: "xian_requestAccounts"
       });
@@ -3791,7 +3808,7 @@ describe("wallet session cancellation", () => {
       const client = createClient();
       vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 500 });
       const controller = makeController(store, client);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
       const connect = await controller.startProviderRequest("connect", ORIGIN, {
         method: "xian_requestAccounts"
       });
@@ -3816,7 +3833,7 @@ describe("wallet session cancellation", () => {
       const store = createStore();
       const client = createClient();
       const controller = makeController(store, client);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
 
       await controller.sendDirectTransaction({
         reviewedContext: signingContextForPopup(await controller.getPopupState()),
@@ -3853,7 +3870,7 @@ describe("wallet session cancellation", () => {
         })
       };
       const controller = makeController(createStore(), client, recordActivity);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
 
       await expect(controller.sendDirectTransaction({
         reviewedContext: signingContextForPopup(await controller.getPopupState()),
@@ -3874,7 +3891,7 @@ describe("wallet session cancellation", () => {
         simulation: { status: 1, chi_used: 130, result: "AssertionError('Not enough coins to send.')" }
       });
       const controller = makeController(store, client);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
 
       await expect(
         controller.estimateTransactionChi({ contract: "currency", function: "transfer", kwargs: {} })
@@ -3894,7 +3911,7 @@ describe("wallet session cancellation", () => {
         simulation: { status: 1, chi_used: 130, result: "AssertionError('Not enough coins to send.')" }
       });
       const controller = makeController(store, client);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
       const connect = await controller.startProviderRequest("connect", ORIGIN, {
         method: "xian_requestAccounts"
       });
@@ -3921,7 +3938,7 @@ describe("wallet session cancellation", () => {
       const client = createClient();
       vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 500 });
       const controller = makeController(store, client);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
 
       await expect(
         controller.estimateTransactionChi({ contract: "currency", function: "transfer", kwargs: {} })
@@ -3933,7 +3950,7 @@ describe("wallet session cancellation", () => {
       const client = createClient();
       vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 200_001 });
       const controller = makeController(store, client);
-      await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
 
       await expect(
         controller.estimateTransactionChi({ contract: "currency", function: "transfer", kwargs: {} })
@@ -3959,7 +3976,7 @@ describe("approved provider requests", () => {
       onApprovalRequested: vi.fn(async () => undefined),
       createId: () => `approval-${++next}`
     });
-    await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
     await controller.startProviderRequest("request-connect", ORIGIN, { method: "xian_requestAccounts" });
     await controller.resolveApproval("approval-1", true);
     return { controller, client, store };
@@ -4160,7 +4177,7 @@ describe("signing on the configured chain only", () => {
       createId: () => `approval-${++next}`
     });
     await controller.createOrImportWallet({
-      password: "secret",
+      password: "secret password",
       privateKey: PRIVATE_KEY,
       networkName: "Expected network",
       expectedChainId: "xian-expected",
@@ -4191,7 +4208,7 @@ describe("signing on the configured chain only", () => {
       }
     });
     await controller.createOrImportWallet({
-      password: "secret", privateKey: PRIVATE_KEY, expectedChainId: network
+      password: "secret password", privateKey: PRIVATE_KEY, expectedChainId: network
     });
     await expect(controller.accountSecurity({ action: "receive" })).resolves.toBeTruthy();
     network = "xian-local";
@@ -4407,7 +4424,7 @@ it("creates a strict native account with a verified backup and activates its add
 
 it("keeps private payments disabled until an operator profile is explicitly bound and rechecks lock",async()=>{
   const controller=new WalletController({wallet:{id:"xian-wallet",name:"Xian Wallet",rdns:"org.xian.wallet"},version:"test",store:createStore(),createClient:()=>createClient()});
-  await controller.createOrImportWallet({password:"secret",privateKey:PRIVATE_KEY});
+  await controller.createOrImportWallet({password:"secret password",privateKey:PRIVATE_KEY});
   expect(await controller.privatePayments({action:"status"})).toMatchObject({configured:false,exists:false});
   await expect(controller.privatePayments({action:"invoice",password:"test"})).rejects.toThrow(/disabled/i);
   await controller.lockWallet();
@@ -4429,7 +4446,7 @@ describe("private payment fee policy", () => {
       version: "test", store, createClient: () => client, privateEngine: { feeCap, execute, history },
       recordTransactionActivity
     });
-    const created = await controller.createOrImportWallet({ password: "secret", privateKey: PRIVATE_KEY });
+    const created = await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
     const state = store.current()!;
     const pin = { version: 1, trust: "validating-node", rpc_url: new URL(state.rpcUrl).href,
       chain_id: "xian-local", pool_id: "a".repeat(64), first_block_hash: "b".repeat(64) } as const;

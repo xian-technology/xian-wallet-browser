@@ -205,7 +205,8 @@ export async function createWalletInPopup(
   await expect(
     popup.getByRole("button", { name: "Create wallet" })
   ).toBeVisible();
-  await popup.getByLabel("Password").fill(password);
+  await popup.getByLabel("Password", { exact: true }).fill(password);
+  await popup.getByLabel("Confirm password").fill(password);
   await popup.getByRole("button", { name: createButtonLabel }).click();
   await expect(popup.locator(".recovery-phrase").first()).toBeVisible();
   await expect

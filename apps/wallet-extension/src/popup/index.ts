@@ -6,6 +6,7 @@ import {
   signingContextForPopup,
   popupSigningContextChanged,
   truncateAddress,
+  MIN_WALLET_PASSWORD_LENGTH,
   type ApprovalView,
   type ApprovalContext,
   type WalletBackup,
@@ -34,6 +35,7 @@ import {
   parseArgValue,
   parseRuntimeNumberInput
 } from "../runtime-input";
+import { holdApproveButton } from "../shared/approve-delay";
 import { activityNetworkKey as activityKey, normalizedActivityTxHash } from "../shared/activity";
 import {
   walletStorageSigningContextChanged,
@@ -1789,8 +1791,19 @@ function renderSetup(state: PopupRuntimeState | null): void {
         <form id="setup-form" class="stack">
           <label>
             ${backupSelected ? "Backup password" : "Password"}
-            <input id="setup-password" type="password" required autocomplete="new-password" />
+            <input id="setup-password" type="password" required autocomplete="${backupSelected ? "current-password" : "new-password"}" />
           </label>
+          ${
+            backupSelected
+              ? ""
+              : `
+                  <label>
+                    Confirm password
+                    <input id="setup-confirm-password" type="password" required autocomplete="new-password" />
+                  </label>
+                  <p class="muted text-sm">At least ${MIN_WALLET_PASSWORD_LENGTH} characters. Nobody can reset it for you.</p>
+                `
+          }
 
           ${
             createSelected
@@ -5090,9 +5103,13 @@ function bindSetupEvents(): void {
           return;
         }
 
+        const password = value("#setup-password");
+        if (password !== value("#setup-confirm-password")) {
+          throw new Error("The passwords do not match.");
+        }
         const result = await sendRuntimeMessage<WalletCreateRuntimeResult>({
           type: "wallet_create",
-          password: value("#setup-password"),
+          password,
           createWithMnemonic: setupMode !== "importPrivateKey",
           mnemonic:
             setupMode === "importMnemonic"
@@ -6292,6 +6309,13 @@ function bindUnlockedEvents(state: PopupRuntimeState): void {
           disclosureOpen: (event.currentTarget as HTMLDetailsElement).open
         });
       });
+  }
+
+  const approveInline = root.querySelector<HTMLButtonElement>(
+    "[data-approve-inline]"
+  );
+  if (approveInline?.dataset.approveInline) {
+    holdApproveButton(approveInline, approveInline.dataset.approveInline);
   }
 
   for (const input of root.querySelectorAll<HTMLInputElement>("[data-trust-inline]")) {

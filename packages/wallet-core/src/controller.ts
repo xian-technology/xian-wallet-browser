@@ -63,6 +63,7 @@ import {
   LOCAL_NETWORK_PRESET_NAME,
   DEFAULT_WALLET_CAPABILITIES,
   LOCAL_NETWORK_PRESET_ID,
+  MIN_WALLET_PASSWORD_LENGTH,
   UNLOCKED_SESSION_TIMEOUT_MS
 } from "./constants.js";
 import { assertRpcTransportAllowed } from "./network.js";
@@ -3759,6 +3760,11 @@ export class WalletController {
   }
 
   async createOrImportWallet(input: WalletSetupInput): Promise<WalletCreateResult> {
+    if (input.password.length < MIN_WALLET_PASSWORD_LENGTH) {
+      throw new Error(
+        `The wallet password needs at least ${MIN_WALLET_PASSWORD_LENGTH} characters.`
+      );
+    }
     const secret = await createWalletSecret({
       privateKey: input.privateKey,
       mnemonic: input.mnemonic,

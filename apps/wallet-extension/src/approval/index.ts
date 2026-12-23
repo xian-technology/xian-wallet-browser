@@ -3,6 +3,7 @@ import {
   type ApprovalView
 } from "@xian-tech/wallet-core";
 
+import { holdApproveButton } from "../shared/approve-delay";
 import { sendRuntimeMessage } from "../shared/messages";
 
 const appRoot = document.querySelector<HTMLElement>("#app");
@@ -19,6 +20,7 @@ if (!approvalIdParam) {
 
 const approvalId = approvalIdParam;
 let currentView: ApprovalView | null = null;
+let cancelApproveDelay = (): void => {};
 
 type ApprovalTrustScope = NonNullable<ApprovalView["trustSuggestion"]>["exactScope"];
 
@@ -335,11 +337,14 @@ async function render(): Promise<void> {
     </div>
   `;
 
-  root
-    .querySelector<HTMLButtonElement>("#approve-button")
-    ?.addEventListener("click", async () => {
+  const approveButton =
+    root.querySelector<HTMLButtonElement>("#approve-button");
+  if (approveButton) {
+    cancelApproveDelay = holdApproveButton(approveButton, approvalId);
+    approveButton.addEventListener("click", async () => {
       await resolveApproval(true);
     });
+  }
 
   root
     .querySelector<HTMLButtonElement>("#reject-button")
@@ -372,6 +377,7 @@ async function resolveApproval(
 }
 
 function disableButtons(): void {
+  cancelApproveDelay();
   for (const button of root.querySelectorAll<HTMLButtonElement>("button")) {
     button.disabled = true;
   }
