@@ -6,6 +6,7 @@ import {
   renderBroadTrustDialog,
   selectedTrust
 } from "../shared/approval-view";
+import { holdApproveButton } from "../shared/approve-delay";
 import { escapeHtml } from "../shared/format";
 import { sendRuntimeMessage } from "../shared/messages";
 
@@ -17,10 +18,13 @@ if (!root || !approvalId) {
   throw new Error("missing approval root or id");
 }
 
+let cancelApproveDelay = (): void => {};
+
 const dialogRoot = document.createElement("div");
 document.body.append(dialogRoot);
 
 async function resolveApproval(approved: boolean, trust?: ApprovalTrustScope): Promise<void> {
+  cancelApproveDelay();
   for (const button of document.querySelectorAll<HTMLButtonElement>("button")) {
     button.disabled = true;
   }
@@ -49,7 +53,12 @@ async function render(): Promise<void> {
   root!.innerHTML = renderApproval(view);
   bindTrustOptions(root!);
   root!.querySelector("[data-reject]")?.addEventListener("click", () => void resolveApproval(false));
-  root!.querySelector("[data-approve]")?.addEventListener("click", () => {
+  const approveButton = root!.querySelector<HTMLButtonElement>("[data-approve]");
+  if (!approveButton) {
+    return;
+  }
+  cancelApproveDelay = holdApproveButton(approveButton, approvalId!);
+  approveButton.addEventListener("click", () => {
     const trust = selectedTrust(root!);
     if (trust === "broad") {
       confirmBroadTrust(view);

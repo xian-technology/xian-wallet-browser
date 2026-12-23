@@ -1,4 +1,4 @@
-import { truncateAddress } from "@xian-tech/wallet-core";
+import { MIN_WALLET_PASSWORD_LENGTH, truncateAddress } from "@xian-tech/wallet-core";
 
 import { renderAccountSeal } from "../shared/account-seal";
 import { MARK, renderSeal } from "../shared/brand";
@@ -118,7 +118,7 @@ function renderPasswordFields(form: SetupForm): string {
   return `
     <label>
       Password
-      <input id="setup-password" type="password" required autocomplete="new-password" />
+      <input id="setup-password" type="password" placeholder="At least ${MIN_WALLET_PASSWORD_LENGTH} characters" required autocomplete="new-password" />
     </label>
     <label>
       Repeat it

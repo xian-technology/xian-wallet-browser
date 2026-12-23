@@ -1065,7 +1065,7 @@ test("reminds of an unsaved recovery phrase until it is saved", async () => {
     await popup.locator("#setup-password").fill("correct horse battery");
     await popup.locator("#setup-confirm").fill("another password");
     await popup.getByRole("button", { name: "Create wallet" }).click();
-    await expect(popup.locator(".flash-toast")).toContainText("The two passwords differ.");
+    await expect(popup.locator(".flash-toast")).toContainText("The passwords do not match.");
     await popup.locator("#setup-confirm").fill("correct horse battery");
     await popup.getByRole("button", { name: "Create wallet" }).click();
     await popup.getByRole("button", { name: "Later" }).click();

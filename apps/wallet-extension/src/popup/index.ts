@@ -80,6 +80,7 @@ import {
   renderBroadTrustDialog,
   selectedTrust
 } from "../shared/approval-view";
+import { holdApproveButton } from "../shared/approve-delay";
 import { renderSeal } from "../shared/brand";
 import {
   escapeAttribute,
@@ -3106,7 +3107,7 @@ async function importBackup(jsonSelector: string, passwordSelector: string): Pro
 
 async function createWallet(): Promise<void> {
   if (value("#setup-password") !== value("#setup-confirm")) {
-    setFlash("The two passwords differ.", "warning");
+    setFlash("The passwords do not match.", "warning");
     root.querySelector<HTMLInputElement>("#setup-confirm")?.select();
     return;
   }
@@ -3646,6 +3647,10 @@ function bindApproval(): void {
     return;
   }
   bindTrustOptions(root);
+  const approveButton = root.querySelector<HTMLButtonElement>("[data-approve]");
+  if (approveButton) {
+    holdApproveButton(approveButton, approvalId);
+  }
   onClick("[data-reject]", () => resolveApproval(approvalId, false));
   onClick("[data-approve]", () => {
     const trust = selectedTrust(root);

@@ -28,6 +28,12 @@ describe("first run", () => {
     expect(renderSetupForm("importBackup", network)).toContain("Backup password");
   });
 
+  it("says how long a new password must be, but not for a backup's", () => {
+    for (const form of forms) {
+      expect(renderSetupForm(form, network).includes("At least 12 characters")).toBe(form !== "importBackup");
+    }
+  });
+
   it("returns from an import form to the list of imports, and from creating to the start", () => {
     expect(renderSetupForm("create", network)).toMatch(/aria-label="Back"[^>]* data-setup-mode="welcome"/);
     expect(renderSetupForm("importMnemonic", network)).toMatch(/aria-label="Back"[^>]* data-setup-mode="import"/);
