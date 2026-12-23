@@ -1,165 +1,150 @@
+/* The full page for private XIAN: the wallet's own components in one column. */
+
 body {
   min-width: 0;
 }
+
 main {
-  width: min(100%, 36rem);
+  width: min(100%, 34rem);
   margin: 0 auto;
-  padding: 1.25rem clamp(1rem, 5vw, 2rem) 3rem;
+  padding: 18px clamp(18px, 5vw, 32px) 48px;
 }
+
 header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  border-bottom: 1px solid var(--line-strong);
-  padding-bottom: 0.8rem;
-  font-size: 0.85rem;
+  gap: 12px;
 }
-header span {
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-a {
-  color: var(--accent);
-  text-underline-offset: 0.2em;
-}
-h1 {
-  margin: 1.5rem 0 0.45rem;
-  font-size: clamp(1.7rem, 6vw, 2.25rem);
-  letter-spacing: -0.035em;
-  line-height: 1.15;
-}
-h2 {
-  margin: 0 0 0.6rem;
-  font-size: 1.15rem;
-}
-p {
-  color: var(--text-secondary);
-  font-size: 0.9rem;
-  margin: 0.4rem 0 0.9rem;
-  overflow-wrap: anywhere;
-}
-#status {
-  color: var(--text);
-  background: var(--bg-2);
-  border-radius: 0.65rem;
-  padding: 0.7rem 0.85rem;
-  margin: 1rem 0;
-}
-#status:empty {
-  display: none;
-}
-section,
-fieldset {
-  margin: 1rem 0;
-  padding: 1.1rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 0.95rem;
-  background: var(--card);
-  min-width: 0;
-}
-fieldset section {
-  background: var(--bg-2);
-}
-label {
-  display: grid;
-  gap: 0.4rem;
-  margin-bottom: 0.9rem;
-  color: var(--text);
-}
-input,
-textarea {
-  width: 100%;
-  min-width: 0;
-}
-textarea {
-  min-height: 4.5rem;
-  resize: vertical;
-  font: 0.78rem/1.5 var(--font-mono);
-}
-input[type="file"] {
-  font-size: 0.78rem;
-}
-details {
-  margin-top: 1rem;
-}
-summary {
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 0.25rem 0;
-  font-size: 0.9rem;
-}
-details[open] > summary {
-  margin-bottom: 0.7rem;
-}
-button {
-  min-height: 42px;
-}
-#manage button {
-  margin: 0.2rem 0.2rem 0.4rem 0;
-}
-nav {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
-  margin: 0 0 1.25rem;
-}
-nav a {
+
+.brand {
   display: flex;
   align-items: center;
-  min-height: 44px;
-  padding: 0.55rem 0.65rem;
-  border-radius: 0.6rem;
-  background: var(--bg-3);
-  font-size: 0.9rem;
-  text-decoration: none;
+  gap: 10px;
+  font-weight: 650;
 }
-a:hover,
-summary:hover {
-  text-decoration: underline;
+
+h1 {
+  margin: 34px 0 8px;
+  font-size: clamp(28px, 7vw, 38px);
+  font-weight: 800;
+  font-stretch: 118%;
+  letter-spacing: -0.04em;
 }
+
+h2 {
+  font-size: 18px;
+  font-weight: 750;
+}
+
+p {
+  overflow-wrap: anywhere;
+}
+
+#description {
+  margin-bottom: 20px;
+}
+
+#status {
+  margin-bottom: 18px;
+}
+
+/* Every block that holds fields or actions spaces them the same way. */
+:is(section, fieldset, #onboard, #payment, #enroll, #manage, #receive, #invoice-box) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+section.s-card {
+  padding: 18px;
+}
+
+:is(section, #onboard, #manage, #invoice-box) > p:not(.mono, .banner, #review-amount) {
+  color: var(--ink-2);
+}
+
+.disclosure {
+  min-width: 0;
+}
+
+.disclosure[open] {
+  display: grid;
+}
+
+#actions .row::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid var(--muted);
+  border-width: 1.8px 1.8px 0 0;
+  transform: rotate(45deg);
+}
+
 #invoice-box {
-  margin-top: 1.25rem;
-}
-#review-amount {
-  font-size: 1.7rem;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-dl {
-  margin: 1rem 0;
-}
-dt {
-  font-weight: 600;
-  font-size: 0.85rem;
-}
-dd {
-  margin: 0.15rem 0 0.7rem;
-  color: var(--text-secondary);
-  font-size: 0.85rem;
-  overflow-wrap: anywhere;
-}
-.identifier {
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-}
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-[hidden] {
-  display: none !important;
+  margin-top: 8px;
 }
 
 #invoice-fingerprint {
-  min-height: 5rem;
+  height: 5.4rem;
   resize: none;
-  overflow-wrap: anywhere;
   word-break: break-all;
 }
-#review-network {
-  margin-bottom: 1rem;
+
+.action-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+#review-title:focus-visible {
+  outline: none;
+}
+
+#review-amount {
+  font-size: 32px;
+  font-weight: 800;
+  font-stretch: 114%;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+
+#review:not([hidden]) {
+  animation: rise 0.4s var(--ease);
+}
+
+dl {
+  margin: 0;
+}
+
+dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+dd {
+  margin: 2px 0 12px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+dd details {
+  font-weight: 400;
+}
+
+dd summary {
+  cursor: pointer;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 12px;
 }

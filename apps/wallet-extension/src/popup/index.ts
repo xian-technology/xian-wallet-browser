@@ -3,10 +3,9 @@ import { fixed, normalizeXianRecipient, XianClient, type TransactionSubmission, 
 import {
   assertRpcTransportAllowed,
   formatChiWithXianCost,
+  formatNumber,
   signingContextForPopup,
   popupSigningContextChanged,
-  truncateAddress,
-  type ApprovalView,
   type ApprovalContext,
   type WalletBackup,
   type WalletDexTokenInfo,
@@ -57,20 +56,9 @@ document.body.appendChild(toastRoot);
 
 /* ── Types ─────────────────────────────────────────────────── */
 
-type PopupTab = "home" | "send" | "trade" | "activity" | "apps" | "security";
-type SetupMode = "create" | "importMnemonic" | "importPrivateKey" | "importBackup";
+type PopupTab = NavTab | "send" | "trade";
 type FlashTone = "info" | "success" | "danger" | "warning";
 type FlashIcon = "info" | "success" | "danger" | "warning" | "none";
-
-interface NetworkDraft {
-  id?: string;
-  name: string;
-  chainId: string;
-  rpcUrl: string;
-  dashboardUrl: string;
-  allowInsecureHttp: boolean;
-  makeActive: boolean;
-}
 
 interface FlashMessage {
   message: string;
@@ -85,52 +73,94 @@ interface FlashMessage {
   durationMs?: number;
 }
 
-/* ── Icons (Feather-style SVGs) ────────────────────────────── */
-
-import { ICONS } from "./icons";
+import { renderAccountSeal } from "../shared/account-seal";
 import {
-  assetGradient,
-  assetRawBalance,
-  balanceStateKey,
-  findDisplayedAsset,
-  hiddenAssetCount,
-  isDetectedAsset,
-  isAssetHiddenOnActiveNetwork,
-  isAssetUnavailableOnActiveNetwork,
-  normalizeLiveBalance,
-  renderTokenIcon,
-  assetSubline,
-  unavailableAssetCount,
-  unavailableAssetLabel,
-  visibleAssetContracts,
-  visibleDetectedAssets,
-  visibleWatchedAssets,
-  type DisplayedAsset
-} from "./assets";
-import { renderAppFavicon } from "./app-favicon";
-import { renderUnusedChiBanner } from "./unused-chi";
+  bindTrustOptions,
+  renderApproval,
+  renderBroadTrustDialog,
+  selectedTrust
+} from "../shared/approval-view";
+import { renderSeal } from "../shared/brand";
 import {
   escapeAttribute,
   escapeHtml,
   formatBalance,
-  formatTimestamp,
-  generateQrSvg,
   isValidXianAddress,
   safeOriginLabel,
   truncateHash
-} from "./format";
+} from "../shared/format";
+import { ICONS } from "../shared/icons";
+import { keepForm } from "../shared/keep-form";
+import { loadTheme, saveTheme, type Theme } from "../shared/theme";
 import {
-  activityKwargs,
-  type ActivityTx,
-  type TxCategory,
-  type TxClassification,
-  TX_ACCENT_BG,
-  TX_ACCENT_FG,
-  classifyTx,
-  formatTxAmount,
-  formatTxArgValue,
-  formatTxTimestamp,
-} from "./tx-classify";
+  renderCard,
+  renderDialog,
+  renderEmpty,
+  renderFeeCard,
+  renderGroup,
+  renderIconButton,
+  renderPageHeader,
+  renderRow,
+  renderSheet,
+  renderSummaryRow,
+  rowIcon
+} from "../shared/ui";
+import { renderActivityList, renderTxDetail } from "./activity-view";
+import { renderApps } from "./apps-view";
+import { renderAssetDetail, type AssetMetadata } from "./asset-view";
+import {
+  assetSubline,
+  assetSymbol,
+  balanceStateKey,
+  findDisplayedAsset,
+  isAssetHiddenOnActiveNetwork,
+  normalizeLiveBalance,
+  renderTokenIcon,
+  visibleAssetContracts,
+  visibleDetectedAssets,
+  visibleWatchedAssets
+} from "./assets";
+import { renderAddress, renderHome, renderManageAssets, renderReceive } from "./home-view";
+import {
+  renderChoices,
+  renderSettingsRoot,
+  SHELL_MODE_LABELS,
+  THEME_LABELS,
+  type SettingsPage
+} from "./settings";
+import {
+  renderAccountsPage,
+  renderBackupPage,
+  renderContactsPage,
+  renderHybridPage,
+  renderNetworkForm,
+  renderNetworksPage,
+  renderRemovePage,
+  renderSecretPage,
+  renderSettingsPage,
+  type Contact,
+  type NetworkDraft
+} from "./settings-pages";
+import {
+  renderImportChoices,
+  renderLoadingScreen,
+  renderLockScreen,
+  renderPhraseScreen,
+  renderSetupForm,
+  renderWelcome,
+  type SetupMode
+} from "./setup-view";
+import {
+  canSwitchAccounts,
+  enterDirection,
+  renderAccountsSheet,
+  renderHeader,
+  renderNav,
+  type NavTab,
+  type View
+} from "./shell-view";
+import { renderUnusedChiBanner } from "./unused-chi";
+import { formatTxArgValue, type ActivityTx } from "./tx-classify";
 import {
   shouldCloseReview,
   transactionAccepted,
@@ -143,14 +173,7 @@ import {
   nativeShortfallMessage,
   nativeSpendShortfall
 } from "./native-fee";
-import {
-  activityStatusLabel,
-  activityTxTimestampMillis,
-  failedActivityMessage,
-  hasIndexedActivityTx,
-  isLocalUnindexedTx,
-  mergeActivityTxs
-} from "./activity";
+import { hasIndexedActivityTx, isLocalUnindexedTx, mergeActivityTxs } from "./activity";
 import {
   DEFAULT_DEADLINE_MINUTES,
   DEFAULT_SLIPPAGE_BPS,
@@ -170,38 +193,27 @@ import {
 /* ── State ─────────────────────────────────────────────────── */
 
 let currentState: PopupRuntimeState | null = null;
+/** A new wallet's phrase, until the user is done with the page that shows it. */
 let generatedMnemonic: string | null = null;
-let revealedMnemonic: string | null = null;
-let revealedPrivateKey: string | null = null;
+let phraseUncovered = false;
+/** The secret on the open settings page, once the password was right. */
+let revealedSecret: string | null = null;
 let activeTab: PopupTab = "home";
-let setupMode: SetupMode = "create";
+let setupMode: SetupMode = "welcome";
 let flash: FlashMessage | null = null;
-let networkDraft: NetworkDraft | null = null;
 let balancesLoading = false;
 let balanceGeneration = 0;
 let selectedAsset: string | null = null;
-let tokenMeta: {
-  name: string | null;
-  symbol: string | null;
-  logoUrl: string | null;
-  logoSvg: string | null;
-} | null = null;
-let tokenMetaLoading = false;
-let tokenMetaGeneration = 0;
+let assetMetadata: AssetMetadata = { status: "loading" };
+let assetMetadataGeneration = 0;
 let showReceive = false;
 let managingAssets = false;
 let activeApprovalId: string | null = null;
-let inlineApprovalUiState: InlineApprovalUiState | null = null;
-let inlineApprovalRestoreGeneration = 0;
-let pendingInlineApprovalRestoreGeneration: number | null = null;
-let pendingBroadTrustApprovalId: string | null = null;
-let showAccountMenu = false;
+let settingsPage: SettingsPage | null = null;
+/** Where a settings page was opened from: closing it goes back there. */
+let settingsReturn: { tab: PopupTab } = { tab: "security" };
+let networkDraft: NetworkDraft | null = null;
 let renamingAccountIndex: number | null = null;
-let confirmDeleteAccountIndex: number | null = null;
-let confirmDeleteContactId: string | null = null;
-let confirmRemoveSelectedAsset = false;
-let confirmWalletRemoval = false;
-let showImportBackupDialog = false;
 let autoLockEnabled = DEFAULT_AUTO_LOCK;
 let autoLockRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let lockStateCheck: Promise<boolean> | null = null;
@@ -233,25 +245,14 @@ let sendStep: SendStep = "draft";
 
 // Simple send
 let simpleToken = "currency";
-let showTokenPicker = false;
 let simpleTo = "";
 let simpleAmount = "";
-let pendingUnrecognizedRecipient: string | null = null;
-let pendingUnavailableTokenContract: string | null = null;
 let simpleReviewLoading = false;
 let simpleReviewRequestId = 0;
 
 // Contacts
-interface Contact {
-  id: string;
-  name: string;
-  address: string;
-}
 let contacts: Contact[] = [];
 let contactsLoaded = false;
-let showContactPicker = false;
-let editingContacts = false;
-let pendingContact: { name: string; address: string } | null = null;
 let sendContract = "";
 let sendFunction = "";
 let sendArgs: TxArg[] = [];
@@ -263,7 +264,6 @@ let sendEstimate: { estimated: number; supply: number } | null = null;
 // The simulation of a call sent with a manual chi limit, to say what its unused chi costs.
 let sendManualEstimate: { estimated: number; supply: number } | null = null;
 let sendChiRate: number | null = null;
-let sendResult: SendTransactionResult | null = null;
 let argIdCounter = 0;
 let contractMethods: ContractMethod[] = [];
 let contractMethodsLoading = false;
@@ -298,21 +298,15 @@ let tradeQuoteForReview: DexQuote | null = null;
 let tradeKwargsForReview: Record<string, unknown> | null = null;
 let tradeReviewedContext: ApprovalContext | null = null;
 let tradeApprovalNotice: string | null = null;
-let tradeTokenPicker: TradeTokenSide | null = null;
 
 function resetSendState(): void {
   sendMode = "simple";
   sendStep = "draft";
   simpleToken = "currency";
-  showTokenPicker = false;
   simpleTo = "";
   simpleAmount = "";
-  pendingUnrecognizedRecipient = null;
   simpleReviewLoading = false;
   simpleReviewRequestId++;
-  showContactPicker = false;
-  editingContacts = false;
-  pendingContact = null;
   sendContract = "";
   sendFunction = "";
   sendArgs = [];
@@ -323,7 +317,6 @@ function resetSendState(): void {
   sendEstimate = null;
   sendManualEstimate = null;
   sendChiRate = null;
-  sendResult = null;
   contractMethods = [];
   contractMethodsLoading = false;
   contractMethodsError = null;
@@ -341,35 +334,28 @@ function resetTradeForm(): void {
   tradeKwargsForReview = null;
   tradeReviewedContext = null;
   tradeApprovalNotice = null;
-  tradeTokenPicker = null;
 }
 
 function resetNoWalletUiState(): void {
   activeTab = "home";
-  setupMode = "create";
+  setupMode = "welcome";
+  overlay = null;
+  settingsPage = null;
   generatedMnemonic = null;
-  revealedMnemonic = null;
-  revealedPrivateKey = null;
+  phraseUncovered = false;
+  revealedSecret = null;
+  setPhraseUnsaved(false);
   networkDraft = null;
   balancesLoading = false;
   balanceGeneration++;
   selectedAsset = null;
-  tokenMeta = null;
-  tokenMetaLoading = false;
-  tokenMetaGeneration++;
+  assetMetadataGeneration++;
   showReceive = false;
   managingAssets = false;
-  setActiveApprovalId(null);
-  showAccountMenu = false;
+  activeApprovalId = null;
   renamingAccountIndex = null;
-  confirmDeleteAccountIndex = null;
-  confirmDeleteContactId = null;
-  confirmRemoveSelectedAsset = false;
-  confirmWalletRemoval = false;
-  showImportBackupDialog = false;
   contacts = [];
   contactsLoaded = false;
-  pendingUnavailableTokenContract = null;
   transactionFlashGeneration++;
   dexAvailabilityStatus = "unknown";
   dexAvailabilityNetworkKey = null;
@@ -666,13 +652,6 @@ async function loadContractMethodsForSend(
 
 /* ── Utilities ─────────────────────────────────────────────── */
 
-function selectedAssetIsTracked(state: PopupRuntimeState): boolean {
-  if (!selectedAsset) {
-    return false;
-  }
-  return state.watchedAssets.some((asset) => asset.contract === selectedAsset);
-}
-
 function activePresetAllowsInsecureHttp(state: PopupRuntimeState): boolean {
   return (
     state.networkPresets.find((preset) => preset.id === state.activeNetworkId)
@@ -727,9 +706,11 @@ function applyVisibleBalanceUpdate(contract: string, value: unknown): void {
   renderPassiveWalletDataUpdate();
 }
 
+/** Balances arrive while the user types: only pages that show them are redrawn, with the input kept. */
 function renderPassiveWalletDataUpdate(): void {
-  if (currentState && activeApprovalId === null) {
-    render(currentState);
+  const shown = activeTab === "home" || (activeTab === "send" && sendMode === "simple" && sendStep === "draft");
+  if (currentState && shown && !root.querySelector(".dragging")) {
+    renderKeepingInput();
   }
 }
 
@@ -1043,7 +1024,7 @@ async function withErrorFlash<T>(action: () => Promise<T>): Promise<T | undefine
     return await action();
   } catch (error) {
     setFlash(formatError(error), "danger");
-    render(currentState);
+    renderKeepingInput();
     return undefined;
   }
 }
@@ -1052,17 +1033,15 @@ async function withErrorFlash<T>(action: () => Promise<T>): Promise<T | undefine
 
 function setActiveTab(tab: PopupTab): void {
   activeTab = tab;
+  overlay = null;
   selectedAsset = null;
-  tokenMeta = null;
-  tokenMetaLoading = false;
   showReceive = false;
-  setActiveApprovalId(null);
-  revealedPrivateKey = null;
+  managingAssets = false;
+  settingsPage = null;
+  networkDraft = null;
+  activeApprovalId = null;
+  revealedSecret = null;
   selectedTxHash = null;
-  pendingUnrecognizedRecipient = null;
-  pendingUnavailableTokenContract = null;
-  confirmDeleteContactId = null;
-  confirmRemoveSelectedAsset = false;
   if (tab === "activity" && currentState?.publicKey) {
     if (activityStateKey !== activityKey(currentState, currentState.publicKey)) {
       resetActivityState();
@@ -1072,11 +1051,6 @@ function setActiveTab(tab: PopupTab): void {
   if (currentState) {
     render(currentState);
   }
-}
-
-function setSetupMode(mode: SetupMode): void {
-  setupMode = mode;
-  render(currentState);
 }
 
 function draftFromPreset(
@@ -1095,25 +1069,13 @@ function draftFromPreset(
 
 function defaultNetworkDraft(state: PopupRuntimeState): NetworkDraft {
   return {
-    name: "Custom network",
+    name: "",
     chainId: "",
     rpcUrl: state.rpcUrl,
     dashboardUrl: state.dashboardUrl ?? "",
     allowInsecureHttp: false,
     makeActive: true
   };
-}
-
-function resetNetworkDraft(): void {
-  networkDraft = null;
-}
-
-function setNetworkDraft(nextDraft: NetworkDraft): void {
-  networkDraft = nextDraft;
-  if (currentState) {
-    activeTab = "security";
-    render(currentState);
-  }
 }
 
 /* ── Refresh ───────────────────────────────────────────────── */
@@ -1132,7 +1094,6 @@ async function removeWalletAndApplyState(shellMode: WalletShellMode): Promise<vo
   const removedState = await sendRuntimeMessage<PopupState>({
     type: "wallet_remove"
   });
-  confirmWalletRemoval = false;
   flash = {
     tone: "info",
     message: "Wallet removed."
@@ -1143,16 +1104,13 @@ async function removeWalletAndApplyState(shellMode: WalletShellMode): Promise<vo
   });
 }
 
-function resetReviewsForContextChange(previous: PopupRuntimeState | null, next: PopupRuntimeState): void {
-  if (popupSigningContextChanged(previous, next)) {
+async function applyPopupState(state: PopupRuntimeState): Promise<void> {
+  const contextChanged = popupSigningContextChanged(currentState, state);
+  if (contextChanged) {
     showReceive = false;
     resetSendState();
     resetTradeForm();
   }
-}
-
-async function applyPopupState(state: PopupRuntimeState): Promise<void> {
-  resetReviewsForContextChange(currentState, state);
   const nextActivityKey =
     state.unlocked && state.publicKey ? activityKey(state, state.publicKey) : null;
   const activityContextChanged =
@@ -1168,28 +1126,32 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
     contactsLoaded = true;
   }
 
-  if (!state.hasWallet || !state.unlocked) {
-    revealedMnemonic = null;
-    networkDraft = null;
-  }
   if (!state.hasWallet) {
     resetNoWalletUiState();
   }
   if (!state.unlocked) {
     balanceGeneration++;
+    overlay = null;
+    settingsPage = null;
+    networkDraft = null;
     generatedMnemonic = null;
+    phraseUncovered = false;
+    revealedSecret = null;
     resetSendState();
     resetActivityState();
     contactsLoaded = false;
     contacts = [];
-    confirmDeleteContactId = null;
   }
 
   balancesLoading =
     state.unlocked &&
     (state.watchedAssets.length > 0 ||
       visibleDetectedAssets(state).length > 0);
-  render(state);
+  if (contextChanged) {
+    render(state);
+  } else {
+    renderKeepingInput(state);
+  }
   if (activityContextChanged && state.publicKey) {
     void fetchActivityTxs(state.publicKey);
   }
@@ -1305,32 +1267,17 @@ async function refreshBalances(): Promise<void> {
   renderPassiveWalletDataUpdate();
 }
 
-async function fetchTokenMeta(contract: string): Promise<void> {
-  const gen = ++tokenMetaGeneration;
-  try {
-    const meta = await sendRuntimeMessage<{
-      contract: string;
-      name: string | null;
-      symbol: string | null;
-      logoUrl: string | null;
-      logoSvg: string | null;
-    }>({
-      type: "wallet_get_token_metadata",
-      contract
-    });
-    if (gen !== tokenMetaGeneration) {
-      return;
-    }
-    tokenMeta = meta;
-  } catch {
-    if (gen !== tokenMetaGeneration) {
-      return;
-    }
-    tokenMeta = null;
-  }
-  tokenMetaLoading = false;
-  if (currentState) {
-    render(currentState);
+type TokenMetadata = Omit<Extract<AssetMetadata, { status: "loaded" }>, "status">;
+
+async function fetchAssetMetadata(contract: string): Promise<void> {
+  const generation = ++assetMetadataGeneration;
+  const metadata = await sendRuntimeMessage<TokenMetadata>({ type: "wallet_get_token_metadata", contract }).then(
+    (loaded): AssetMetadata => ({ status: "loaded", ...loaded }),
+    (): AssetMetadata => ({ status: "unavailable" })
+  );
+  if (generation === assetMetadataGeneration) {
+    assetMetadata = metadata;
+    renderKeepingInput();
   }
 }
 
@@ -1338,37 +1285,15 @@ async function addTokenToWallet(
   contract: string,
   options: { confirmedInactive?: boolean } = {}
 ): Promise<void> {
-  let metadata:
-    | {
-        contract: string;
-        name: string | null;
-        symbol: string | null;
-        logoUrl: string | null;
-        logoSvg: string | null;
-      }
-    | null = null;
-
+  let metadata: TokenMetadata | null = null;
   try {
-    metadata = await sendRuntimeMessage<{
-      contract: string;
-      name: string | null;
-      symbol: string | null;
-      logoUrl: string | null;
-      logoSvg: string | null;
-    }>({
-      type: "wallet_get_token_metadata",
-      contract
-    });
+    metadata = await sendRuntimeMessage<TokenMetadata>({ type: "wallet_get_token_metadata", contract });
   } catch (error) {
-    if (isMissingContractError(error) && !options.confirmedInactive) {
-      pendingUnavailableTokenContract = contract;
-      if (currentState) render(currentState);
-      return;
-    }
-
     if (!isMissingContractError(error)) {
-      setFlash(formatError(error), "danger");
-      if (currentState) render(currentState);
+      throw error;
+    }
+    if (!options.confirmedInactive) {
+      openOverlay({ kind: "inactiveToken", contract });
       return;
     }
   }
@@ -1390,298 +1315,440 @@ async function addTokenToWallet(
         : `Added ${contract}.`,
     "success"
   );
-  pendingUnavailableTokenContract = null;
+  overlay = null;
+  const field = root.querySelector<HTMLInputElement>("#add-token-input");
+  if (field) {
+    field.value = "";
+  }
   await refresh(null);
-  managingAssets = true;
-  render(currentState);
+}
+
+/* ── Overlays ──────────────────────────────────────────────── */
+
+/** What lies over the page: at most one dialog or picker at a time. */
+type Overlay =
+  | { kind: "accounts" }
+  | { kind: "sendToken" }
+  | { kind: "contacts" }
+  | { kind: "tradeToken"; side: TradeTokenSide }
+  | { kind: "recipient"; recipient: string }
+  | { kind: "inactiveToken"; contract: string }
+  | { kind: "contact"; name: string; address: string }
+  | { kind: "deleteContact"; id: string }
+  | { kind: "deleteAccount"; index: number }
+  | { kind: "deleteNetwork"; id: string }
+  | { kind: "removeAsset"; contract: string }
+  | { kind: "broadTrust"; approvalId: string }
+  | { kind: "removeLocked" };
+
+let overlay: Overlay | null = null;
+
+function openOverlay(next: Overlay): void {
+  overlay = next;
+  renderKeepingInput();
+}
+
+function closeOverlay(): void {
+  overlay = null;
+  renderKeepingInput();
+}
+
+function renderTokenChoices(
+  tokens: Array<{ contract: string; symbol: string; name?: string | null; icon?: string | null; tracked: boolean }>,
+  selected: string,
+  attribute: string
+): string {
+  return renderGroup(
+    tokens
+      .map((token) =>
+        renderRow({
+          title: token.symbol,
+          note: assetSubline(token),
+          leadHtml: renderTokenIcon(token),
+          endHtml: token.contract === selected ? `<span class="row-check">${ICONS.check}</span>` : "",
+          attributes: { [attribute]: token.contract, "aria-pressed": String(token.contract === selected) }
+        })
+      )
+      .join("")
+  );
+}
+
+function renderSendTokenSheet(state: PopupRuntimeState): string {
+  const tokens = visibleWatchedAssets(state).map((asset) => ({ ...asset, symbol: assetSymbol(asset), tracked: true }));
+  return renderSheet({
+    id: "send-token-title",
+    title: "Asset to send",
+    bodyHtml: renderTokenChoices(tokens, simpleToken, "data-pick-token"),
+    close: {}
+  });
+}
+
+function renderTradeTokenSheet(state: PopupRuntimeState, side: TradeTokenSide): string {
+  const [selected, other] = side === "from" ? [tradeFromToken, tradeToToken] : [tradeToToken, tradeFromToken];
+  const tracked = new Set(state.watchedAssets.map((asset) => asset.contract));
+  const tokens = sortedDexTokens(tradeSnapshot)
+    .filter((token) => token.contract !== other)
+    .map((token) => ({
+      contract: token.contract,
+      name: token.name,
+      symbol: tokenSymbol(token),
+      icon: token.logoSvg ?? token.logoUrl,
+      tracked: tracked.has(token.contract)
+    }));
+  return renderSheet({
+    id: "trade-token-title",
+    title: side === "from" ? "Pay with" : "Receive",
+    bodyHtml: tokens.length > 0
+      ? renderTokenChoices(tokens, selected, `data-pick-trade-${side}`)
+      : renderEmpty(ICONS.layers, "No tokens", "There is nothing to trade on this network yet."),
+    close: {}
+  });
+}
+
+function renderContactSheet(): string {
+  const rows = contacts.map((contact) =>
+    renderRow({
+      title: contact.name,
+      note: truncateHash(contact.address, 8, 6),
+      noteMono: true,
+      leadHtml: renderAccountSeal(contact.address),
+      attributes: { "data-pick-contact": contact.address }
+    })
+  );
+  const manage = renderRow({
+    title: contacts.length > 0 ? "Manage contacts" : "Add a contact",
+    leadHtml: rowIcon(contacts.length > 0 ? ICONS.pencil : ICONS.plus),
+    attributes: { "data-settings-page": "contacts" }
+  });
+  return renderSheet({
+    id: "contacts-title",
+    title: "Contacts",
+    bodyHtml: (rows.length > 0 ? renderGroup(rows.join("")) : "") + renderGroup(manage),
+    close: {}
+  });
+}
+
+const CANCEL = { label: "Cancel", className: "secondary", attributes: {} };
+
+function renderOverlay(state: PopupRuntimeState, open: Overlay): string {
+  switch (open.kind) {
+    case "accounts":
+      return renderAccountsSheet(state);
+    case "sendToken":
+      return renderSendTokenSheet(state);
+    case "tradeToken":
+      return renderTradeTokenSheet(state, open.side);
+    case "contacts":
+      return renderContactSheet();
+    case "recipient":
+      return renderDialog({
+        id: "recipient-confirm-title",
+        title: "Check the recipient",
+        copy: "This is neither a Xian address nor a contract name. What you send there may be lost.",
+        value: open.recipient,
+        actions: [
+          CANCEL,
+          { label: "Send anyway", className: "danger", attributes: { "data-confirm-unrecognized-recipient": true } }
+        ]
+      });
+    case "inactiveToken":
+      return renderDialog({
+        id: "token-unavailable-title",
+        title: "Token not found",
+        copy: `There is no such contract on ${state.activeNetworkName ?? "the current network"}. You can add it anyway and it stays inactive until it exists.`,
+        value: open.contract,
+        actions: [CANCEL, { label: "Add inactive", attributes: { "data-confirm-unavailable-token": true } }]
+      });
+    case "contact":
+      return renderDialog({
+        id: "contact-confirm-title",
+        title: "Save this address?",
+        copy: "It does not look like a Xian address, which has 64 hexadecimal characters.",
+        value: open.address,
+        actions: [CANCEL, { label: "Save anyway", attributes: { "data-confirm-contact": true } }]
+      });
+    case "deleteContact":
+      return renderDialog({
+        id: "contact-delete-title",
+        title: "Remove contact?",
+        copy: "Only the saved name goes. The address and your transactions are not affected.",
+        value: contacts.find((contact) => contact.id === open.id)?.name,
+        actions: [CANCEL, { label: "Remove", className: "danger", attributes: { "data-confirm-delete-contact": open.id } }]
+      });
+    case "deleteAccount":
+      return renderDialog({
+        id: "account-delete-title",
+        title: "Remove account?",
+        copy: "Export an encrypted backup first, and keep any hybrid account backups. The funds stay on the network, but this wallet can no longer spend them.",
+        value: state.accounts.find((account) => account.index === open.index)?.name,
+        actions: [CANCEL, { label: "Remove", className: "danger", attributes: { "data-confirm-delete-account": open.index } }]
+      });
+    case "deleteNetwork":
+      return renderDialog({
+        id: "network-delete-title",
+        title: "Delete network?",
+        copy: "This removes the saved connection. Your accounts are not affected.",
+        value: state.networkPresets.find((preset) => preset.id === open.id)?.name,
+        actions: [CANCEL, { label: "Delete", className: "danger", attributes: { "data-confirm-delete-network": open.id } }]
+      });
+    case "removeAsset":
+      return renderDialog({
+        id: "asset-remove-title",
+        title: "Remove from wallet?",
+        copy: "The asset leaves your list. Your balance stays on the network and you can add it again.",
+        value: open.contract,
+        actions: [CANCEL, { label: "Remove", className: "danger", attributes: { "data-confirm-remove-selected-asset": open.contract } }]
+      });
+    case "broadTrust": {
+      const approval = state.pendingApprovals.find((item) => item.id === open.approvalId);
+      return approval ? renderBroadTrustDialog(approval) : "";
+    }
+    case "removeLocked":
+      return "";
+  }
 }
 
 /* ── Render dispatch ───────────────────────────────────────── */
 
-interface InlineApprovalUiState {
-  approvalId: string;
-  scrollTop: number;
-  disclosureOpen: boolean;
-  exactTrustChecked: boolean;
-  broadTrustChecked: boolean;
+let lastView: View | null = null;
+let lastTab: PopupTab = "home";
+let lastOverlay: Overlay["kind"] | null = null;
+let lastBalance: string | null = null;
+/** Where each page was left, to return to it. */
+const scrollByView = new Map<string, number>();
+
+function homeView(): View {
+  if (selectedAsset) return { key: `asset:${selectedAsset}`, depth: managingAssets ? 2 : 1 };
+  if (showReceive) return { key: "receive", depth: 1 };
+  return managingAssets ? { key: "assets", depth: 1 } : { key: "home", depth: 0 };
 }
 
-function emptyInlineApprovalUiState(approvalId: string): InlineApprovalUiState {
-  return {
-    approvalId,
-    scrollTop: 0,
-    disclosureOpen: false,
-    exactTrustChecked: false,
-    broadTrustChecked: false
-  };
+const SEND_DEPTH: Record<SendStep, number> = { draft: 1, review: 3, sending: 4 };
+const TRADE_DEPTH: Record<TradeStep, number> = { form: 1, review: 2, approving: 3, swapping: 3 };
+
+function settingsView(): View {
+  if (!settingsPage) return { key: "settings", depth: 0 };
+  return networkDraft ? { key: "settings:network", depth: 2 } : { key: `settings:${settingsPage}`, depth: 1 };
 }
 
-function setActiveApprovalId(approvalId: string | null): void {
-  if (activeApprovalId === approvalId) {
-    return;
+function currentView(): View {
+  if (activeApprovalId) {
+    return { key: `approval:${activeApprovalId}`, depth: 1 };
   }
-  activeApprovalId = approvalId;
-  inlineApprovalUiState = approvalId
-    ? emptyInlineApprovalUiState(approvalId)
-    : null;
-  pendingInlineApprovalRestoreGeneration = null;
-}
-
-function updateInlineApprovalUiState(
-  approvalId: string,
-  update: Partial<Omit<InlineApprovalUiState, "approvalId">>
-): void {
-  const current =
-    inlineApprovalUiState?.approvalId === approvalId
-      ? inlineApprovalUiState
-      : emptyInlineApprovalUiState(approvalId);
-  inlineApprovalUiState = { ...current, ...update };
-}
-
-function captureInlineApprovalUiState(): InlineApprovalUiState | null {
-  const view = root.querySelector<HTMLElement>("[data-inline-approval-id]");
-  const walletContent = root.querySelector<HTMLElement>(".wallet-content");
-  const approvalId = view?.dataset.inlineApprovalId;
-  if (!view || !walletContent || !approvalId) {
-    return null;
+  switch (activeTab) {
+    case "home":
+      return homeView();
+    case "send":
+      return sendStep === "draft"
+        ? { key: `send:${sendMode}`, depth: sendMode === "simple" ? 1 : 2 }
+        : { key: `send:${sendStep}`, depth: SEND_DEPTH[sendStep] };
+    case "trade":
+      return { key: `trade:${tradeStep}`, depth: TRADE_DEPTH[tradeStep] };
+    case "activity":
+      return selectedTxHash ? { key: `tx:${selectedTxHash}`, depth: 1 } : { key: "activity", depth: 0 };
+    case "apps":
+      return { key: "apps", depth: 0 };
+    case "security":
+      return settingsView();
   }
-
-  return {
-    approvalId,
-    scrollTop: walletContent.scrollTop,
-    disclosureOpen:
-      view.querySelector<HTMLDetailsElement>("details.disclosure")?.open ?? false,
-    exactTrustChecked:
-      view.querySelector<HTMLInputElement>("[data-trust-inline]")?.checked ?? false,
-    broadTrustChecked:
-      view.querySelector<HTMLInputElement>("[data-trust-broad-inline]")?.checked ?? false
-  };
 }
 
-function restoreInlineApprovalUiState(approvalId: string): void {
-  const generation = ++inlineApprovalRestoreGeneration;
-  pendingInlineApprovalRestoreGeneration = generation;
-  let restoredView: HTMLElement | null = null;
+function walletContent(): HTMLElement | null {
+  return root.querySelector<HTMLElement>(".wallet-content");
+}
 
-  const captureControlsFromRestoredView = () => {
-    const view = root.querySelector<HTMLElement>("[data-inline-approval-id]");
-    if (
-      !view ||
-      view !== restoredView ||
-      view.dataset.inlineApprovalId !== approvalId
-    ) {
-      return;
-    }
-    updateInlineApprovalUiState(approvalId, {
-      disclosureOpen:
-        view.querySelector<HTMLDetailsElement>("details.disclosure")?.open ??
-        false,
-      exactTrustChecked:
-        view.querySelector<HTMLInputElement>("[data-trust-inline]")?.checked ??
-        false,
-      broadTrustChecked:
-        view.querySelector<HTMLInputElement>("[data-trust-broad-inline]")
-          ?.checked ?? false
-    });
-  };
-
-  const restore = () => {
-    const state = inlineApprovalUiState;
-    const view = root.querySelector<HTMLElement>("[data-inline-approval-id]");
-    const walletContent = root.querySelector<HTMLElement>(".wallet-content");
-    if (
-      !state ||
-      state.approvalId !== approvalId ||
-      !view ||
-      !walletContent ||
-      view.dataset.inlineApprovalId !== approvalId
-    ) {
-      return;
-    }
-    restoredView = view;
-
-    const disclosure =
-      view.querySelector<HTMLDetailsElement>("details.disclosure");
-    if (disclosure) {
-      disclosure.open = state.disclosureOpen;
-    }
-    const exactTrust =
-      view.querySelector<HTMLInputElement>("[data-trust-inline]");
-    if (exactTrust) {
-      exactTrust.checked = state.exactTrustChecked;
-    }
-    const broadTrust =
-      view.querySelector<HTMLInputElement>("[data-trust-broad-inline]");
-    if (broadTrust) {
-      broadTrust.checked = state.broadTrustChecked;
-    }
-    walletContent.scrollTop = state.scrollTop;
-  };
-
-  restore();
-  requestAnimationFrame(() => {
-    if (pendingInlineApprovalRestoreGeneration !== generation) {
-      return;
-    }
-    captureControlsFromRestoredView();
-    restore();
-    requestAnimationFrame(() => {
-      if (pendingInlineApprovalRestoreGeneration !== generation) {
-        return;
-      }
-      captureControlsFromRestoredView();
-      restore();
-      pendingInlineApprovalRestoreGeneration = null;
-    });
-  });
+function restoreScroll(): void {
+  const content = walletContent();
+  if (content && lastView) {
+    content.scrollTop = scrollByView.get(lastView.key) ?? 0;
+  }
 }
 
 function render(state: PopupRuntimeState | null): void {
-  const capturedInlineApprovalUiState =
-    pendingInlineApprovalRestoreGeneration === null
-      ? captureInlineApprovalUiState()
-      : null;
-  if (capturedInlineApprovalUiState) {
-    inlineApprovalUiState = capturedInlineApprovalUiState;
-  }
-  const securityScrollTop =
-    !capturedInlineApprovalUiState &&
-    activeApprovalId === null &&
-    activeTab === "security"
-      ? root.querySelector<HTMLElement>(".wallet-content")?.scrollTop
-      : undefined;
-
   if (state?.hasWallet && popupSessionExpired(state)) {
     void reconcileLockedState();
   }
+  if (lastView) {
+    scrollByView.set(lastView.key, walletContent()?.scrollTop ?? 0);
+  }
 
-  if (!state || !state.hasWallet) {
-    renderSetup(state);
-  } else if (!state.unlocked) {
-    renderLocked(state);
-  } else {
+  if (state?.hasWallet && state.unlocked && !generatedMnemonic) {
     renderUnlocked(state);
-    if (
-      activeApprovalId &&
-      inlineApprovalUiState?.approvalId === activeApprovalId
-    ) {
-      restoreInlineApprovalUiState(activeApprovalId);
-    } else if (typeof securityScrollTop === "number" && activeTab === "security") {
-      const walletContent =
-        root.querySelector<HTMLElement>(".wallet-content");
-      if (walletContent) {
-        walletContent.scrollTop = securityScrollTop;
-        requestAnimationFrame(() => {
-          walletContent.scrollTop = securityScrollTop;
-        });
-      }
-    }
+  } else {
+    lastView = null;
+    renderOutside(state);
   }
   renderToast();
   scheduleAutoLockRefresh(state);
 }
 
-function renderLoading(): void {
+/** Draws the page again without losing what the user typed into it. */
+function renderKeepingInput(state = currentState): void {
+  const restore = keepForm(root);
+  render(state);
+  restore();
+  // Details that are open again make the page long enough to scroll to where it was.
+  restoreScroll();
+}
+
+/** The pages without the wallet's frame: first run, the new phrase, the lock. */
+function renderOutside(state: PopupRuntimeState | null): void {
+  if (!state?.hasWallet) {
+    renderSetup(state);
+  } else if (!state.unlocked) {
+    renderLocked(state);
+  } else {
+    root.innerHTML = renderPhraseScreen(generatedMnemonic!, phraseUncovered);
+    bindPhraseScreen();
+  }
+}
+
+function renderSetup(state: PopupRuntimeState | null): void {
+  root.innerHTML =
+    setupMode === "welcome"
+      ? renderWelcome()
+      : setupMode === "import"
+        ? renderImportChoices()
+        : renderSetupForm(setupMode, { rpcUrl: state?.rpcUrl ?? "", dashboardUrl: state?.dashboardUrl ?? "" });
+  bindSetupEvents();
+}
+
+function renderLocked(state: PopupRuntimeState): void {
+  root.innerHTML = renderLockScreen({
+    address: state.publicKey ?? "",
+    banner: popupStateBanner(state),
+    confirmRemoval: overlay?.kind === "removeLocked"
+  });
+
+  root.querySelector<HTMLFormElement>("#unlock-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void unlock();
+  });
+  onClick("[data-lock-remove-wallet]", () => openOverlay({ kind: "removeLocked" }));
+  onClick("[data-lock-confirm-remove]", () => {
+    void withErrorFlash(() => removeWalletAndApplyState(state.shellMode));
+  });
+}
+
+async function unlock(): Promise<void> {
+  const field = root.querySelector<HTMLInputElement>("#unlock-password")!;
+  try {
+    await sendRuntimeMessage<PopupState>({ type: "wallet_unlock", password: field.value.trim() });
+  } catch {
+    setFlash("Wrong password.", "danger");
+    field.select();
+    field.classList.remove("is-wrong");
+    void field.offsetWidth;
+    field.classList.add("is-wrong");
+    return;
+  }
+  activeTab = "home";
+  await refresh(null);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   UNLOCKED – WALLET SHELL
+   ═══════════════════════════════════════════════════════════ */
+
+function renderUnlocked(state: PopupRuntimeState): void {
+  resetDexAvailabilityForNetwork(state);
+  if (activeTab === "home" && dexAvailabilityStatus === "unknown") {
+    void ensureDexAvailability(state);
+  }
+
+  // Drawing a page may correct the state it is drawn from (an asset or request that is gone).
+  const page = renderTabPanel(state);
+  const view = currentView();
+  const enter = enterDirection(lastView, view);
+  const overlayHtml = overlay ? renderOverlay(state, overlay) : "";
+  const overlayKind = overlay?.kind ?? null;
+
   root.innerHTML = `
-    <div class="lock-screen">
-      <div class="lock-avatar"><img src="icon.png" alt="" style="width: 32px; height: 32px; object-fit: contain" /></div>
-      <h1>Xian Wallet</h1>
-      <div class="spinner" style="margin-top: 16px"></div>
+    <div class="wallet-app" ${overlayHtml ? "inert" : ""}>
+      ${renderHeader(state)}
+      <div class="wallet-content" ${enter ? `data-enter="${enter}"` : ""}>${page}</div>
+      ${view.depth === 0 ? renderNav(activeTab, lastTab) : ""}
     </div>
+    <div class="overlay" ${overlayKind !== lastOverlay ? "data-enter" : ""}>${overlayHtml}</div>
   `;
+
+  if (enter === "forward" || enter === "fade") {
+    scrollByView.set(view.key, 0);
+  }
+  lastView = view;
+  restoreScroll();
+  if (overlayHtml && overlayKind !== lastOverlay) {
+    root.querySelector<HTMLElement>("[role=dialog] .rows button, [role=dialog] button")?.focus();
+  }
+  lastTab = view.depth === 0 ? activeTab : lastTab;
+  lastOverlay = overlayKind;
+  bindUnlockedEvents(state);
 }
 
-function renderAccountMenu(state: PopupRuntimeState): string {
-  return `
-    <div class="account-menu">
-      ${state.accounts
-        .map((a) => {
-          if (renamingAccountIndex === a.index) {
-            return `
-              <div class="account-menu-rename">
-                <input class="account-rename-input" data-rename-input="${a.index}" value="${escapeAttribute(a.name)}" />
-                <button class="ghost-sm" data-save-rename="${a.index}">Save</button>
-                <button class="ghost-sm" data-cancel-rename>Cancel</button>
-              </div>
-            `;
-          }
-          return `
-            <div class="account-menu-item ${a.index === state.activeAccountIndex ? "is-active" : ""}">
-              <button class="account-menu-main" data-switch-account="${a.index}">
-                <span class="account-menu-name">${escapeHtml(a.name)}</span>
-                <span class="account-menu-addr mono">${escapeHtml(truncateHash(a.publicKey, 6, 4))}</span>
-              </button>
-              <button class="account-menu-action" data-start-rename="${a.index}" title="Rename">Rename</button>
-            </div>
-          `;
-        })
-        .join("")}
-      <button class="account-menu-item account-menu-add" data-add-account-prompt ${state.seedSource !== "mnemonic" ? "disabled" : ""}>
-        <span class="account-menu-name">${ICONS.plus} Add account</span>
-      </button>
-    </div>
-  `;
+function renderTabPanel(state: PopupRuntimeState): string {
+  const approval = state.pendingApprovals.find((item) => item.id === activeApprovalId);
+  if (approval) {
+    return `${renderPageHeader("Request", { "data-close-approval": true })}${renderApproval(approval)}`;
+  }
+  activeApprovalId = null;
+  switch (activeTab) {
+    case "home":
+      return renderHomeTab(state);
+    case "send":
+      return renderSendTab(state);
+    case "trade":
+      return renderTradeTab(state);
+    case "activity":
+      return renderActivityTab(state);
+    case "apps":
+      return renderApps(state);
+    case "security":
+      return renderSettings(state);
+  }
 }
 
-function renderUnrecognizedRecipientDialog(recipient: string): string {
-  return `
-    <div class="app-dialog-backdrop" role="presentation">
-      <div class="app-dialog" role="dialog" aria-modal="true" aria-labelledby="recipient-confirm-title">
-        <div class="app-dialog-icon">${ICONS.alertTriangle}</div>
-        <h3 id="recipient-confirm-title" class="app-dialog-title">Confirm recipient</h3>
-        <p class="app-dialog-copy">This recipient is not a standard Xian address or contract name. Send funds to it anyway?</p>
-        <div class="app-dialog-value mono">${escapeHtml(recipient)}</div>
-        <div class="app-dialog-actions">
-          <button class="secondary full-width" data-cancel-unrecognized-recipient>Cancel</button>
-          <button class="danger full-width" data-confirm-unrecognized-recipient>Send Anyway</button>
-        </div>
-      </div>
-    </div>
-  `;
+function renderHomeTab(state: PopupRuntimeState): string {
+  const asset = selectedAsset ? findDisplayedAsset(state, selectedAsset) : null;
+  if (asset) {
+    return renderAssetDetail({
+      state,
+      asset,
+      tracked: state.watchedAssets.some((item) => item.contract === asset.contract),
+      balancesLoading,
+      metadata: assetMetadata
+    });
+  }
+  selectedAsset = null;
+  if (showReceive) {
+    return renderReceive(state.publicKey ?? "");
+  }
+  if (managingAssets) {
+    return renderManageAssets(state);
+  }
+  const balance = state.assetBalances.currency ?? null;
+  const balanceChanged = lastBalance !== null && balance !== null && balance !== lastBalance;
+  lastBalance = balance;
+  return renderHome({
+    state,
+    balancesLoading,
+    balanceChanged,
+    phraseUnsaved: state.hasRecoveryPhrase && isPhraseUnsaved(),
+    swap: { status: dexAvailabilityStatus, reason: dexAvailabilityError }
+  });
 }
 
-function renderUnavailableTokenDialog(contract: string, state: PopupRuntimeState): string {
-  return `
-    <div class="app-dialog-backdrop" role="presentation">
-      <div class="app-dialog" role="dialog" aria-modal="true" aria-labelledby="token-unavailable-title">
-        <div class="app-dialog-icon">${ICONS.alertTriangle}</div>
-        <h3 id="token-unavailable-title" class="app-dialog-title">Token unavailable</h3>
-        <p class="app-dialog-copy">This token contract was not found on ${escapeHtml(state.activeNetworkName ?? "the current network")}. Add it as an inactive token anyway?</p>
-        <div class="app-dialog-value mono">${escapeHtml(contract)}</div>
-        <div class="app-dialog-actions">
-          <button class="secondary full-width" data-cancel-unavailable-token>Cancel</button>
-          <button class="full-width" data-confirm-unavailable-token>Add Inactive</button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderImportBackupDialog(): string {
-  return `
-    <div class="app-dialog-backdrop" role="presentation">
-      <div class="app-dialog app-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="import-backup-title">
-        <div class="app-dialog-icon">${ICONS.arrowDown}</div>
-        <h3 id="import-backup-title" class="app-dialog-title">Import Backup</h3>
-        <p class="app-dialog-copy">Choose an encrypted wallet backup file or paste the backup JSON.</p>
-        <label class="backup-file-picker">
-          Backup file
-          <input id="import-backup-file" type="file" accept=".json,application/json" />
-        </label>
-        <textarea
-          id="import-backup-json"
-          class="app-dialog-textarea mono"
-          rows="8"
-          placeholder="Paste backup JSON"
-          spellcheck="false"
-        ></textarea>
-        <div class="app-dialog-actions">
-          <button class="secondary full-width" data-cancel-import-backup>Cancel</button>
-          <button class="full-width" data-confirm-import-backup>Import</button>
-        </div>
-      </div>
-    </div>
-  `;
+/** An image that does not load leaves the letter behind it. */
+function bindImageFallbacks(): void {
+  for (const image of root.querySelectorAll<HTMLImageElement>("[data-token-icon-image], [data-app-favicon]")) {
+    const settle = () => {
+      image.parentElement?.classList.toggle("is-loaded", image.naturalWidth > 0);
+    };
+    image.addEventListener("load", settle);
+    image.addEventListener("error", settle);
+    if (image.complete) {
+      settle();
+    }
+  }
 }
 
 function parseWalletBackupJson(text: string): WalletBackup {
@@ -1751,899 +1818,6 @@ function bindBackupFileChooser(inputSelector: string, textareaSelector: string):
 }
 
 /* ═══════════════════════════════════════════════════════════
-   SETUP SCREEN
-   ═══════════════════════════════════════════════════════════ */
-
-function renderSetup(state: PopupRuntimeState | null): void {
-  const createSelected = setupMode === "create";
-  const mnemonicSelected = setupMode === "importMnemonic";
-  const privateKeySelected = setupMode === "importPrivateKey";
-  const backupSelected = setupMode === "importBackup";
-  const defaultRpc = state?.rpcUrl ?? "";
-  const defaultDashboard = state?.dashboardUrl ?? "";
-
-  root.innerHTML = `
-    <div class="setup-screen">
-      <div class="setup-top">
-        <div class="setup-logo"><img src="icon.png" alt="" style="width: 32px; height: 32px; object-fit: contain" /></div>
-        <h1>Xian Wallet</h1>
-        <p class="muted text-sm">Self-custody for Xian. Keys encrypted locally.</p>
-      </div>
-
-      <div class="setup-form">
-        <div class="segmented tab-bar" role="tablist" aria-label="Wallet setup mode">
-          <button type="button" class="tab-button ${createSelected ? "is-active" : ""}" data-setup-mode="create">
-            Create
-          </button>
-          <button type="button" class="tab-button ${mnemonicSelected ? "is-active" : ""}" data-setup-mode="importMnemonic">
-            Seed
-          </button>
-          <button type="button" class="tab-button ${privateKeySelected ? "is-active" : ""}" data-setup-mode="importPrivateKey">
-            Key
-          </button>
-          <button type="button" class="tab-button ${backupSelected ? "is-active" : ""}" data-setup-mode="importBackup">
-            Backup
-          </button>
-        </div>
-
-        <form id="setup-form" class="stack">
-          <label>
-            ${backupSelected ? "Backup password" : "Password"}
-            <input id="setup-password" type="password" required autocomplete="new-password" />
-          </label>
-
-          ${
-            createSelected
-              ? `
-                  <div class="surface surface-quiet">
-                    <strong>New recovery seed</strong>
-                    <p class="muted text-sm">A BIP39 seed phrase will be generated. Back it up before closing.</p>
-                  </div>
-                `
-              : ""
-          }
-
-          ${
-            mnemonicSelected
-              ? `
-                  <label>
-                    Recovery seed
-                    <textarea id="setup-mnemonic" placeholder="Enter your 12 or 24 word BIP39 seed phrase" required autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-                  </label>
-                `
-              : ""
-          }
-
-          ${
-            privateKeySelected
-              ? `
-                  <label>
-                    Private key
-                    <input id="setup-private-key" placeholder="32-byte hex seed" required autocomplete="off" spellcheck="false" />
-                  </label>
-                `
-              : ""
-          }
-
-          ${
-            backupSelected
-              ? `
-                  <label>
-                    Backup JSON
-                    <span class="backup-file-picker">
-                      <span>Backup file</span>
-                      <input id="setup-backup-file" type="file" accept=".json,application/json" />
-                    </span>
-                    <textarea id="setup-backup-json" class="mono" placeholder="Paste encrypted backup JSON" rows="8" spellcheck="false" required></textarea>
-                  </label>
-                `
-              : `
-                  <details class="disclosure">
-                    <summary>Network settings</summary>
-                    <div class="stack">
-                      <label>
-                        Network label
-                        <input id="setup-network-name" value="Local node" />
-                      </label>
-                      <label>
-                        Expected chain ID
-                        <input id="setup-expected-chain-id" placeholder="Optional, e.g. xian-local-1" />
-                      </label>
-                      <label>
-                        RPC URL
-                        <input id="setup-rpc-url" value="${escapeAttribute(defaultRpc)}" />
-                      </label>
-                      <label>
-                        Dashboard URL
-                        <input id="setup-dashboard-url" value="${escapeAttribute(defaultDashboard)}" />
-                      </label>
-                      <label class="inline-check">
-                        <input id="setup-allow-insecure-http" type="checkbox" />
-                        <span>Allow HTTP data transfers</span>
-                      </label>
-                    </div>
-                  </details>
-                `
-          }
-
-          <button type="submit" class="full-width">
-            ${
-              createSelected
-                ? "Create wallet"
-                : mnemonicSelected
-                  ? "Import recovery seed"
-                  : privateKeySelected
-                    ? "Import private key"
-                    : "Import backup"
-            }
-          </button>
-        </form>
-      </div>
-    </div>
-  `;
-
-  bindSetupEvents();
-}
-
-/* ═══════════════════════════════════════════════════════════
-   LOCK SCREEN
-   ═══════════════════════════════════════════════════════════ */
-
-function renderLocked(state: PopupRuntimeState): void {
-  root.innerHTML = `
-    <div class="lock-screen">
-      <div class="lock-avatar"><img src="icon.png" alt="" style="width: 32px; height: 32px; object-fit: contain" /></div>
-      <h1>Xian Wallet</h1>
-      <div class="balance-address-pill" style="margin-top: 8px">
-        ${escapeHtml(truncateAddress(state.publicKey ?? ""))}
-      </div>
-      <p class="muted text-sm" style="margin-top: 8px">${escapeHtml(popupStateBanner(state))}</p>
-      <form id="unlock-form" class="lock-body">
-        <label>
-          Password
-          <input id="unlock-password" type="password" required autocomplete="current-password" />
-        </label>
-        <button type="submit" class="full-width">Unlock</button>
-      </form>
-      ${
-        confirmWalletRemoval
-          ? `
-            <div class="banner banner-danger" style="margin-top: 12px; text-align: left">
-              Permanently remove the wallet and all data?
-              <div style="display: flex; gap: 8px; margin-top: 8px">
-                <button class="ghost-sm full-width" data-lock-confirm-remove style="color: var(--danger); border-color: rgba(255,77,79,0.2)">Yes, remove</button>
-                <button class="ghost-sm full-width" data-lock-cancel-remove>Cancel</button>
-              </div>
-            </div>
-          `
-          : `<button class="send-footer-link" data-lock-remove-wallet style="margin-top: 12px">Forgot password? Remove wallet</button>`
-      }
-    </div>
-  `;
-
-  root
-    .querySelector<HTMLFormElement>("#unlock-form")
-    ?.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      try {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_unlock",
-          password: value("#unlock-password")
-        });
-        activeTab = "home";
-        await refresh({
-          tone: "success",
-          message: "Wallet unlocked."
-        });
-      } catch {
-        setFlash("Invalid password.", "danger");
-        render(currentState);
-      }
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-lock-remove-wallet]")
-    ?.addEventListener("click", () => {
-      confirmWalletRemoval = true;
-      render(currentState);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-lock-cancel-remove]")
-    ?.addEventListener("click", () => {
-      confirmWalletRemoval = false;
-      render(currentState);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-lock-confirm-remove]")
-    ?.addEventListener("click", () => {
-      void withErrorFlash(async () => {
-        await removeWalletAndApplyState(state.shellMode);
-      });
-    });
-}
-
-/* ═══════════════════════════════════════════════════════════
-   UNLOCKED – WALLET SHELL
-   ═══════════════════════════════════════════════════════════ */
-
-function shellModeLabel(mode: WalletShellMode): string {
-  return mode === "sidePanel" ? "Chrome side panel" : "Toolbar popup";
-}
-
-function renderUnlocked(state: PopupRuntimeState): void {
-  resetDexAvailabilityForNetwork(state);
-  if (activeTab === "home" && dexAvailabilityStatus === "unknown") {
-    void ensureDexAvailability(state);
-  }
-
-  const networkTone = toneForNetworkStatus(state.networkStatus);
-  const dotClass =
-    networkTone === "info"
-      ? ""
-      : networkTone === "warning"
-        ? " header-dot-warning"
-        : " header-dot-danger";
-  const activeNetworkLabel = state.activeNetworkName ?? "Network";
-
-  const activeAccount = state.accounts.find((a) => a.index === state.activeAccountIndex) ?? state.accounts[0];
-  const accountLabel = activeAccount?.name ?? "Account";
-  const hasMultipleAccounts = state.accounts.length > 1;
-  const isMnemonic = state.seedSource === "mnemonic";
-
-  root.innerHTML = `
-    <div class="wallet-app">
-      <header class="wallet-header">
-        <div class="header-left">
-          <img src="icon.png" alt="Xian" class="header-logo" />
-          ${
-            (isMnemonic || hasMultipleAccounts)
-              ? `<button class="header-account" data-toggle-account-menu title="Switch account">${escapeHtml(accountLabel)} ${ICONS.chevronDown}</button>`
-              : `<span class="header-account-label">${escapeHtml(accountLabel)}</span>`
-          }
-        </div>
-        <div class="header-right">
-          <button class="header-network" data-refresh title="Refresh wallet data">
-            <span class="header-dot${dotClass}"></span>
-            ${escapeHtml(activeNetworkLabel)}
-          </button>
-          <button class="header-icon-btn" data-open-dashboard title="Open explorer">${ICONS.globe}</button>
-          <button class="header-icon-btn" data-lock title="Lock wallet">${ICONS.lock}</button>
-        </div>
-      </header>
-      ${showAccountMenu ? renderAccountMenu(state) : ""}
-
-      <div class="wallet-content">
-        ${renderTabPanel(state)}
-      </div>
-      <nav class="wallet-nav">
-        <button class="nav-item ${activeTab === "home" ? "is-active" : ""}" data-tab="home">
-          ${ICONS.home}
-          Home
-        </button>
-        <button class="nav-item ${activeTab === "activity" ? "is-active" : ""}" data-tab="activity">
-          ${ICONS.clock}
-          Activity
-        </button>
-        <button class="nav-item ${activeTab === "apps" ? "is-active" : ""}" data-tab="apps">
-          ${ICONS.grid}
-          Apps
-        </button>
-        <button class="nav-item ${activeTab === "security" ? "is-active" : ""}" data-tab="security">
-          ${ICONS.settings}
-          Settings
-        </button>
-      </nav>
-      ${pendingUnrecognizedRecipient ? renderUnrecognizedRecipientDialog(pendingUnrecognizedRecipient) : ""}
-      ${pendingUnavailableTokenContract ? renderUnavailableTokenDialog(pendingUnavailableTokenContract, state) : ""}
-      ${showImportBackupDialog ? renderImportBackupDialog() : ""}
-    </div>
-  `;
-
-  bindUnlockedEvents(state);
-}
-
-function renderTabPanel(state: PopupRuntimeState): string {
-  if (activeApprovalId) {
-    const approval = state.pendingApprovals.find(
-      (a) => a.id === activeApprovalId
-    );
-    if (approval) {
-      return renderApprovalInline(approval);
-    }
-    setActiveApprovalId(null);
-  }
-  switch (activeTab) {
-    case "home":
-      return renderHomeTab(state);
-    case "send":
-      return renderSendTab(state);
-    case "trade":
-      return renderTradeTab(state);
-    case "activity":
-      return renderActivityTab(state);
-    case "apps":
-      return renderAppsTab(state);
-    case "security":
-      return renderSecurityTab(state);
-  }
-}
-
-/* ═══════════════════════════════════════════════════════════
-   HOME TAB
-   ═══════════════════════════════════════════════════════════ */
-
-function renderReceiveView(state: PopupRuntimeState): string {
-  const address = state.publicKey ?? "";
-  return `
-    <div class="receive-view">
-      <button class="detail-back" data-close-receive style="align-self: flex-start">
-        ${ICONS.chevronLeft} Back
-      </button>
-      <div class="privacy-choice" aria-label="Receive method"><span>Public address</span><a href="private-payments.html#receive" target="_blank" rel="noopener">Receive privately</a></div>
-      <div class="qr-frame">${generateQrSvg(address)}</div>
-      <p class="muted text-sm" style="margin: 0">Your Xian address</p>
-      <div class="receive-address">${
-        [0, 1, 2, 3]
-          .map(
-            (row) =>
-              `<div class="addr-row">${[0, 1, 2, 3]
-                .map((col) => {
-                  const i = row * 4 + col;
-                  const chunk = address.slice(i * 4, i * 4 + 4);
-                  return `<span class="${i % 2 === 0 ? "addr-bright" : "addr-dim"}">${escapeHtml(chunk)}</span>`;
-                })
-                .join("")}</div>`
-          )
-          .join("")
-      }</div>
-      <button class="secondary full-width" data-copy-address>Copy Address</button>
-    </div>
-  `;
-}
-
-function renderHomeTab(state: PopupRuntimeState): string {
-  if (selectedAsset) {
-    return renderTokenDetail(state);
-  }
-  if (showReceive) {
-    return renderReceiveView(state);
-  }
-
-  const hasPending = state.pendingApprovals.length > 0;
-
-  const pendingHtml = hasPending
-    ? `
-        <div class="section-hd">
-          <span class="section-hd-label">Pending</span>
-          <span class="section-hd-badge">${state.pendingApprovals.length}</span>
-        </div>
-        <div class="token-list">
-          ${state.pendingApprovals.map((a) => renderApprovalItem(a)).join("")}
-        </div>
-      `
-    : "";
-
-  const sortedAssets = [...state.watchedAssets].sort(
-    (a, b) => (a.order ?? 0) - (b.order ?? 0)
-  );
-  const visibleAssets = visibleWatchedAssets(state);
-
-  const trackedAssetsHtml =
-    visibleAssets.length === 0 && !managingAssets
-      ? `<div class="token-list"><div style="padding: 24px 0; text-align: center" class="muted text-sm">${state.watchedAssets.length > 0 ? "No assets available on this network." : "No assets tracked yet."}</div></div>`
-      : managingAssets
-        ? `<div class="token-list" id="manage-asset-list">${sortedAssets.map((a, i) => renderManageAssetRow(a, state, i)).join("")}</div>`
-        : `<div class="token-list">${visibleAssets.map((a) => renderAssetItem(a, state)).join("")}</div>`;
-
-  const detectedAssets = visibleDetectedAssets(state);
-  const detectedAssetsHtml =
-    detectedAssets.length === 0 || !managingAssets
-      ? ""
-      : `
-          <div class="section-hd">
-            <span class="section-hd-label">Detected</span>
-            <span class="section-hd-badge">${detectedAssets.length}</span>
-          </div>
-          <div class="token-list">${detectedAssets.map((asset) => renderAssetItem(asset, state)).join("")}</div>
-        `;
-
-  const hiddenCount = hiddenAssetCount(state);
-  const unavailableCount = unavailableAssetCount(state);
-  const secondaryAssetCount =
-    hiddenCount > 0 || unavailableCount > 0
-      ? ` · ${[
-          hiddenCount > 0 ? `${hiddenCount} hidden` : "",
-          unavailableCount > 0 ? `${unavailableCount} unavailable` : ""
-        ].filter(Boolean).join(" · ")}`
-      : "";
-  const tradeEnabled = dexAvailabilityStatus === "available";
-  const tradeChecking = dexAvailabilityStatus === "checking";
-  const tradeTitle = tradeEnabled
-    ? "Swap tokens"
-    : tradeChecking
-      ? "Checking DEX availability"
-      : dexAvailabilityError ?? "DEX is not deployed on this network yet";
-
-  return `
-    <div class="balance-hero">
-      <div class="balance-address-pill" data-copy-address>
-        ${escapeHtml(truncateAddress(state.publicKey ?? ""))}
-        ${ICONS.copy}
-      </div>
-    </div>
-
-    <div class="quick-actions">
-      <button class="quick-action" data-go-send>
-        <div class="quick-action-circle">${ICONS.arrowUp}</div>
-        <span>Send</span>
-      </button>
-      <button class="quick-action" data-show-receive>
-        <div class="quick-action-circle">${ICONS.arrowDown}</div>
-        <span>Receive</span>
-      </button>
-      <button class="quick-action ${tradeEnabled ? "" : "quick-action-disabled"}" ${tradeEnabled ? "data-go-trade" : "disabled"} title="${escapeAttribute(tradeTitle)}">
-        <div class="quick-action-circle">${ICONS.repeat}</div>
-        <span>${tradeChecking ? "Checking" : "Swap"}</span>
-      </button>
-    </div>
-
-    ${pendingHtml}
-
-    <div class="section-hd">
-      <span class="section-hd-label">Assets</span>
-      <span class="section-hd-badge">${managingAssets ? state.watchedAssets.length : visibleAssets.length}${!managingAssets ? secondaryAssetCount : ""}</span>
-    </div>
-    ${trackedAssetsHtml}
-    ${detectedAssetsHtml}
-    ${managingAssets ? `
-      <div style="padding: 8px 16px">
-        <div style="display: flex; gap: 6px">
-          <input id="add-token-input" class="ide-input" style="flex: 1; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-0); color: var(--fg); font-size: 12px; font-family: var(--font-mono)" placeholder="Contract name" />
-          <button class="ghost-sm" data-add-token>Add</button>
-        </div>
-      </div>
-    ` : ""}
-    <div class="manage-assets-footer">
-      <button class="send-footer-link" data-toggle-manage-assets>${managingAssets ? "Done" : "Manage assets"}</button>
-    </div>
-  `;
-}
-
-function renderAssetItem(asset: DisplayedAsset, state: PopupRuntimeState): string {
-  const symbol = asset.symbol ?? asset.contract.slice(0, 6);
-  const color =
-    asset.contract === "currency"
-      ? "var(--accent-dim)"
-      : assetGradient(asset.contract);
-  const rawBalance = assetRawBalance(asset, state);
-  const fiat = state.assetFiatValues[asset.contract];
-  const balanceHtml = balancesLoading
-    ? `<span class="skeleton">0,000.00</span>`
-    : escapeHtml(formatBalance(rawBalance, asset.decimals));
-  const fiatHtml = balancesLoading
-    ? `<span class="skeleton">$0.00</span>`
-    : fiat
-      ? escapeHtml(fiat)
-      : "";
-  const isDetectedUntracked = isDetectedAsset(asset) && !asset.tracked;
-
-  return `
-    <div class="token-item${isDetectedUntracked ? " is-detected" : ""}" data-select-token="${escapeAttribute(asset.contract)}">
-      ${renderTokenIcon({
-        contract: asset.contract,
-        symbol,
-        icon: asset.icon ?? null,
-        tracked: !isDetectedUntracked,
-        background: color
-      })}
-      <div class="token-body">
-        <div class="token-name">${escapeHtml(symbol)}</div>
-        <div class="token-sub">${escapeHtml(assetSubline(asset))}</div>
-      </div>
-      <div class="token-end">
-        <div class="token-balance">${balanceHtml}</div>
-        <div class="token-fiat">${
-          isDetectedUntracked
-            ? `<button class="track-pill" data-track-asset="${escapeAttribute(asset.contract)}">Track</button>`
-            : fiatHtml
-        }</div>
-      </div>
-    </div>
-  `;
-}
-
-function renderManageAssetRow(
-  asset: {
-    contract: string;
-    name?: string;
-    symbol?: string;
-    icon?: string;
-    hidden?: boolean;
-  },
-  state: PopupRuntimeState,
-  index: number
-): string {
-  const symbol = asset.symbol ?? asset.contract.slice(0, 6);
-  const color = asset.contract === "currency" ? "var(--accent-dim)" : assetGradient(asset.contract);
-  const isHidden = isAssetHiddenOnActiveNetwork(state, asset);
-  const isUnavailable = isAssetUnavailableOnActiveNetwork(state, asset);
-  const statusText = isUnavailable
-    ? `<div class="token-status">${escapeHtml(unavailableAssetLabel(state))}</div>`
-    : "";
-  const toggleTitle = isUnavailable
-    ? "Unavailable on this network"
-    : isHidden ? "Show" : "Hide";
-
-  return `
-    <div class="manage-asset-row ${isHidden ? "is-hidden" : ""} ${isUnavailable ? "is-unavailable" : ""}" draggable="true" data-drag-contract="${escapeAttribute(asset.contract)}" data-drag-index="${index}">
-      <span class="drag-handle">${ICONS.grip}</span>
-      ${renderTokenIcon({
-        contract: asset.contract,
-        symbol,
-        icon: asset.icon ?? null,
-        tracked: true,
-        background: color,
-        size: 28,
-        fontSize: 12
-      })}
-      <div class="token-body" style="flex: 1; min-width: 0">
-        <div class="token-name">${escapeHtml(symbol)}</div>
-        <div class="token-sub">${escapeHtml(assetSubline(asset))}</div>
-        ${statusText}
-      </div>
-      <button class="icon-action" data-toggle-hide="${escapeAttribute(asset.contract)}" title="${escapeAttribute(toggleTitle)}" ${isUnavailable ? "disabled" : ""}>
-        ${isHidden ? ICONS.eyeOff : ICONS.eye}
-      </button>
-    </div>
-  `;
-}
-
-function renderTokenDetail(state: PopupRuntimeState): string {
-  const asset = selectedAsset ? findDisplayedAsset(state, selectedAsset) : null;
-  if (!asset) {
-    selectedAsset = null;
-    return renderHomeTab(state);
-  }
-
-  const symbol = asset.symbol ?? asset.contract.slice(0, 6);
-  const color =
-    asset.contract === "currency"
-      ? "var(--accent-dim)"
-      : assetGradient(asset.contract);
-  const detailIcon =
-    asset.icon ??
-    tokenMeta?.logoUrl ??
-    tokenMeta?.logoSvg ??
-    null;
-  const isPinned = asset.contract === "currency";
-  const tracked = selectedAssetIsTracked(state);
-  const rawBalance = assetRawBalance(asset, state);
-  const fiat = state.assetFiatValues[asset.contract];
-  const balanceHtml = balancesLoading
-    ? `<span class="skeleton">0,000.00</span>`
-    : escapeHtml(formatBalance(rawBalance, asset.decimals));
-  const fiatHtml = balancesLoading
-    ? `<span class="skeleton">$0.00</span>`
-    : fiat
-      ? escapeHtml(fiat)
-      : "";
-
-  const metaRows = tokenMetaLoading
-    ? `
-        <div class="s-row"><span class="s-row-key">Token name</span><span class="s-row-val"><span class="skeleton">Loading</span></span></div>
-        <div class="s-row"><span class="s-row-key">Symbol</span><span class="s-row-val"><span class="skeleton">Loading</span></span></div>
-        <div class="s-row"><span class="s-row-key">Logo URL</span><span class="s-row-val"><span class="skeleton">Loading</span></span></div>
-        <div class="s-row"><span class="s-row-key">On-chain SVG</span><span class="s-row-val"><span class="skeleton">Loading</span></span></div>
-      `
-    : tokenMeta
-      ? `
-          <div class="s-row"><span class="s-row-key">Token name</span><span class="s-row-val">${escapeHtml(tokenMeta.name ?? "—")}</span></div>
-          <div class="s-row"><span class="s-row-key">Symbol</span><span class="s-row-val">${escapeHtml(tokenMeta.symbol ?? "—")}</span></div>
-          <div class="s-row"><span class="s-row-key">Logo URL</span><span class="s-row-val mono">${escapeHtml(tokenMeta.logoUrl ?? "—")}</span></div>
-          <div class="s-row"><span class="s-row-key">On-chain SVG</span><span class="s-row-val">${tokenMeta.logoSvg ? "Available" : "—"}</span></div>
-        `
-      : `
-          <div class="s-row"><span class="s-row-key">Token name</span><span class="s-row-val muted">Unavailable</span></div>
-          <div class="s-row"><span class="s-row-key">Symbol</span><span class="s-row-val muted">Unavailable</span></div>
-          <div class="s-row"><span class="s-row-key">Logo URL</span><span class="s-row-val muted">Unavailable</span></div>
-          <div class="s-row"><span class="s-row-key">On-chain SVG</span><span class="s-row-val muted">Unavailable</span></div>
-        `;
-
-  return `
-    <div class="token-detail">
-      <button class="detail-back" data-back-to-list>
-        ${ICONS.chevronLeft} Back
-      </button>
-
-      <div class="token-detail-hero">
-        ${renderTokenIcon({
-          contract: asset.contract,
-          symbol,
-          icon: detailIcon,
-          tracked,
-          background: color,
-          size: 48,
-          fontSize: 20,
-          style: "margin: 0 auto"
-        })}
-        <div class="token-detail-symbol">${escapeHtml(symbol)}</div>
-        <div class="token-detail-name">${escapeHtml(assetSubline(asset))}</div>
-        <div class="token-detail-balance">${balanceHtml}</div>
-        <div class="token-detail-fiat">${fiatHtml}</div>
-      </div>
-
-      <div class="s-card">
-        <div class="s-card-head">
-          <div><h3 class="s-card-title">Details</h3></div>
-        </div>
-        <div class="s-card-body">
-          <div class="s-row">
-            <span class="s-row-key">Contract</span>
-            <span class="s-row-val mono">${escapeHtml(asset.contract)}</span>
-          </div>
-          ${metaRows}
-        </div>
-      </div>
-
-      ${
-        tracked
-          ? `
-              <div class="s-card">
-                <div class="s-card-head">
-                  <div><h3 class="s-card-title">Display</h3></div>
-                </div>
-                <div class="s-card-body">
-                  <form id="decimals-form" class="stack">
-                    <label>
-                      Decimal places shown in token list
-                      <input id="decimals-input" type="number" min="0" max="18" value="${asset.decimals ?? 8}" />
-                    </label>
-                    <button type="submit" class="secondary">Save</button>
-                  </form>
-                </div>
-              </div>
-            `
-          : `
-              <button class="secondary full-width" data-track-selected-asset>Add To Wallet</button>
-            `
-      }
-
-      ${
-        tracked && !isPinned
-          ? confirmRemoveSelectedAsset
-            ? `<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
-                 <button class="secondary" data-cancel-remove-selected-asset>Cancel</button>
-                 <button class="danger" data-confirm-remove-selected-asset>Remove</button>
-               </div>`
-            : `<button class="secondary full-width" data-remove-selected-asset>Remove from wallet</button>`
-          : ""
-      }
-    </div>
-  `;
-}
-
-function renderApprovalItem(approval: ApprovalView): string {
-  return `
-    <div class="token-item">
-      <div class="token-icon" style="background: var(--accent-soft); color: var(--accent)">!</div>
-      <div class="token-body">
-        <div class="token-name">${escapeHtml(approval.title)}</div>
-        <div class="token-sub">${escapeHtml(safeOriginLabel(approval.origin))}</div>
-      </div>
-      <button class="ghost-sm" data-open-approval="${escapeAttribute(approval.id)}">Review</button>
-    </div>
-  `;
-}
-
-/* ═══════════════════════════════════════════════════════════
-   APPS TAB
-   ═══════════════════════════════════════════════════════════ */
-
-function renderAppsTab(state: PopupRuntimeState): string {
-  const connectedOrigins = Array.isArray(state.connectedOrigins)
-    ? state.connectedOrigins
-    : [];
-  const trustedDappPolicies = Array.isArray(state.trustedDappPolicies)
-    ? state.trustedDappPolicies
-    : [];
-  const rawConnectedDappMetadata = (state as {
-    connectedDappMetadata?: unknown;
-  }).connectedDappMetadata;
-  const connectedDappMetadata =
-    rawConnectedDappMetadata &&
-    typeof rawConnectedDappMetadata === "object"
-      ? rawConnectedDappMetadata as PopupRuntimeState["connectedDappMetadata"]
-      : {};
-
-  if (connectedOrigins.length === 0) {
-    return `
-      <div class="section-hd">
-        <span class="section-hd-label">Connected apps</span>
-      </div>
-      <div class="app-list">
-        <div style="padding: 32px 0; text-align: center" class="muted text-sm">No connected sites.</div>
-      </div>
-    `;
-  }
-
-  return `
-    <div class="section-hd">
-      <span class="section-hd-label">Connected apps</span>
-      <span class="section-hd-badge">${connectedOrigins.length}</span>
-    </div>
-    ${
-      connectedOrigins.length > 1
-        ? `<div style="padding: 0 16px"><button class="ghost full-width" data-disconnect-all>Disconnect all</button></div>`
-        : ""
-    }
-    <div class="app-list">
-      ${connectedOrigins.map((o) =>
-        renderOriginItem(
-          o,
-          trustedDappPolicies,
-          connectedDappMetadata[o]
-        )
-      ).join("")}
-    </div>
-  `;
-}
-
-function renderOriginItem(
-  origin: string,
-  trustedDappPolicies: PopupRuntimeState["trustedDappPolicies"],
-  metadata?: PopupRuntimeState["connectedDappMetadata"][string]
-): string {
-  const hostname = safeOriginLabel(origin);
-  const displayName = metadata?.name?.trim() || hostname;
-  const displaySubtitle =
-    displayName === hostname ? origin : `${hostname} · ${origin}`;
-  const favicon = renderAppFavicon({
-    letter: (displayName.charAt(0) || "?").toUpperCase(),
-    background: assetGradient(origin),
-    iconUrl: metadata?.iconUrl
-  });
-  const policies = trustedDappPolicies.filter(
-    (policy) => policy.origin === origin
-  );
-
-  return `
-    <div class="app-group">
-      <div class="app-item">
-        ${favicon}
-        <div class="app-item-info">
-          <div class="app-item-host">${escapeHtml(displayName)}</div>
-          <div class="app-item-url">${escapeHtml(displaySubtitle)}</div>
-          ${
-            policies.length > 0
-              ? `<div class="app-item-url">${policies.length} auto-approval rule${policies.length === 1 ? "" : "s"}</div>`
-              : ""
-          }
-        </div>
-        <button class="ghost-sm" data-disconnect-origin="${escapeAttribute(origin)}">Disconnect</button>
-      </div>
-      ${
-        policies.length > 0
-          ? `
-              <div class="app-policy-list">
-                ${policies.map(renderTrustedDappPolicy).join("")}
-              </div>
-            `
-          : ""
-      }
-    </div>
-  `;
-}
-
-function bindAppFaviconFallbacks(): void {
-  for (const image of root.querySelectorAll<HTMLImageElement>("[data-app-favicon]")) {
-    const frame = image.closest<HTMLElement>(".app-favicon-frame");
-    if (!frame) {
-      continue;
-    }
-
-    const showImage = () => {
-      frame.classList.add("is-loaded");
-    };
-    const showPlaceholder = () => {
-      frame.classList.remove("is-loaded");
-    };
-
-    image.addEventListener("load", () => {
-      if (image.naturalWidth > 0) {
-        showImage();
-      } else {
-        showPlaceholder();
-      }
-    });
-    image.addEventListener("error", showPlaceholder);
-
-    if (image.complete) {
-      if (image.naturalWidth > 0) {
-        showImage();
-      } else {
-        showPlaceholder();
-      }
-    }
-  }
-}
-
-function bindTokenIconFallbacks(): void {
-  for (const image of root.querySelectorAll<HTMLImageElement>(
-    "[data-token-icon-image]"
-  )) {
-    const frame = image.closest<HTMLElement>("[data-token-icon-frame]");
-    const placeholder = image.nextElementSibling as HTMLElement | null;
-    if (!frame || !placeholder) {
-      continue;
-    }
-
-    const showImage = () => {
-      image.hidden = false;
-      placeholder.hidden = true;
-    };
-    const showPlaceholder = () => {
-      image.hidden = true;
-      frame.style.background = frame.dataset.fallbackBg ?? "";
-      placeholder.hidden = false;
-    };
-
-    image.addEventListener("load", () => {
-      if (image.naturalWidth > 0) {
-        showImage();
-      } else {
-        showPlaceholder();
-      }
-    });
-    image.addEventListener("error", showPlaceholder);
-
-    if (image.complete) {
-      if (image.naturalWidth > 0) {
-        showImage();
-      } else {
-        showPlaceholder();
-      }
-    }
-  }
-}
-
-function renderTrustedDappPolicy(policy: PopupRuntimeState["trustedDappPolicies"][number]): string {
-  const methodLabel = policy.methods
-    .map((method) => method.replace("xian_", ""))
-    .join(", ");
-  const scope = [
-    policy.contract && policy.function
-      ? `${policy.contract}.${policy.function}`
-      : policy.label,
-    methodLabel,
-    policy.chainId
-  ].filter(Boolean).join(" · ");
-  const expires =
-    policy.expiresAt != null
-      ? `Expires ${formatTimestamp(policy.expiresAt)}`
-      : "No expiry";
-  const lastUsed =
-    policy.lastUsedAt != null
-      ? ` · Used ${formatTimestamp(policy.lastUsedAt)}`
-      : "";
-  const argumentScope =
-    policy.argumentScope === "any"
-      ? "Any arguments"
-      : `Exact arguments${policy.kwargs ? ` (${Object.keys(policy.kwargs).length})` : ""}`;
-
-  return `
-    <div class="app-policy-row">
-      <div>
-        <div class="app-policy-title">${escapeHtml(scope)}</div>
-        <div class="app-policy-meta">${escapeHtml(argumentScope)} · ${escapeHtml(expires)}${escapeHtml(lastUsed)}</div>
-      </div>
-      <button class="ghost-sm" data-remove-trusted-policy="${escapeAttribute(policy.id)}">Revoke</button>
-    </div>
-  `;
-}
-
-/* ═══════════════════════════════════════════════════════════
    ACTIVITY TAB
    ═══════════════════════════════════════════════════════════ */
 
@@ -2662,58 +1836,6 @@ async function loadLocalActivityForKey(networkKey: string): Promise<ActivityTx[]
   } catch {
     return [];
   }
-}
-
-function formatActivityListTime(tx: ActivityTx): string {
-  const raw = tx.created_at ?? tx.block_time;
-  const timestamp = activityTxTimestampMillis(tx);
-  if (timestamp <= 0) {
-    return formatTxTimestamp(raw) ?? "";
-  }
-  const diff = Date.now() - timestamp;
-  if (diff < 0) {
-    return formatTxTimestamp(raw) ?? "";
-  }
-  if (diff < 60_000) return "just now";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`;
-  return new Date(timestamp).toLocaleDateString();
-}
-
-function activitySubtitle(tx: ActivityTx, cls: TxClassification): string {
-  const kwargs = activityKwargs(tx);
-  const to = typeof kwargs.to === "string" ? kwargs.to : "";
-  if (cls.category === "send" || cls.category === "receive") {
-    const amount = formatTxAmount(kwargs.amount);
-    if (amount && to) {
-      return `${amount} ${tx.contract} to ${truncateHash(to, 6, 4)}`;
-    }
-    if (amount) {
-      return `${amount} ${tx.contract}`;
-    }
-  } else if (cls.category === "approve") {
-    const amount = formatTxAmount(kwargs.amount);
-    if (amount && to) {
-      return `${amount} ${tx.contract} for ${truncateHash(to, 6, 4)}`;
-    }
-    if (amount) {
-      return `${amount} ${tx.contract}`;
-    }
-  } else if (cls.category === "buy" || cls.category === "sell" || cls.category === "swap") {
-    const amountIn = formatTxAmount(kwargs.amountIn);
-    const src = typeof kwargs.src === "string" ? (kwargs.src as string) : "";
-    if (amountIn) return `${amountIn}${src ? ` ${src}` : ""}`;
-  } else if (cls.category === "add_liquidity" || cls.category === "remove_liquidity") {
-    const a = typeof kwargs.tokenA === "string" ? (kwargs.tokenA as string) : "";
-    const b = typeof kwargs.tokenB === "string" ? (kwargs.tokenB as string) : "";
-    if (a && b) return `${a} / ${b}`;
-  } else if (cls.category === "create_token") {
-    const sym = typeof kwargs.token_symbol === "string" ? (kwargs.token_symbol as string) : "";
-    const name = typeof kwargs.token_name === "string" ? (kwargs.token_name as string) : "";
-    return sym || name || "";
-  }
-  return `${tx.contract}.${tx.function}`;
 }
 
 function normalizeActivityPayload(value: unknown): ActivityTx[] {
@@ -2902,491 +2024,32 @@ function handleWalletActivityChanged(message: WalletActivityChangedRuntimeMessag
 
 let selectedTxHash: string | null = null;
 
-function renderTxDetail(tx: ActivityTx, state: PopupRuntimeState): string {
-  const cls = classifyTx(tx);
-  const kwargs = activityKwargs(tx);
-  const explorerBase = state.dashboardUrl
-    ? state.dashboardUrl.replace(/\/+$/, "") + "/explorer/tx/"
-    : null;
-
-  const rows: string[] = [];
-  const addRow = (key: string, val: string, mono = false) => {
-    rows.push(
-      `<div class="s-row"><span class="s-row-key">${escapeHtml(key)}</span><span class="s-row-val${mono ? " mono" : ""}" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeAttribute(val.replace(/<[^>]+>/g, ""))}">${val}</span></div>`
-    );
-  };
-
-  const addressLink = (addr: string): string => {
-    const short = truncateHash(addr, 8, 6);
-    if (state.dashboardUrl) {
-      const base = state.dashboardUrl.replace(/\/+$/, "") + "/explorer/address/";
-      return `<a href="${escapeAttribute(base + addr)}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none">${escapeHtml(short)}</a>`;
-    }
-    return escapeHtml(short);
-  };
-
-  const tokenLabel = (contractName: string | null | undefined): string => {
-    if (!contractName) return "—";
-    return escapeHtml(contractName);
-  };
-
-  switch (cls.category) {
-    case "private_pool": {
-      addRow("Public fee payer", addressLink(tx.sender));
-      break;
-    }
-    case "send":
-    case "receive": {
-      const amount = formatTxAmount(kwargs.amount);
-      const to = typeof kwargs.to === "string" ? (kwargs.to as string) : null;
-      const mainAccount =
-        typeof kwargs.main_account === "string"
-          ? (kwargs.main_account as string)
-          : null;
-      if (amount) {
-        addRow("Amount", `${escapeHtml(amount)} ${tokenLabel(tx.contract)}`);
-      }
-      addRow("From", addressLink(tx.sender));
-      if (to) addRow("To", addressLink(to));
-      if (mainAccount) addRow("On behalf of", addressLink(mainAccount));
-      break;
-    }
-    case "approve": {
-      const amount = formatTxAmount(kwargs.amount);
-      const to = typeof kwargs.to === "string" ? (kwargs.to as string) : null;
-      if (amount) {
-        addRow("Amount", `${escapeHtml(amount)} ${tokenLabel(tx.contract)}`);
-      }
-      if (to) addRow("Spender", addressLink(to));
-      addRow("Owner", addressLink(tx.sender));
-      break;
-    }
-    case "buy":
-    case "sell":
-    case "swap": {
-      const amountIn = formatTxAmount(kwargs.amountIn);
-      const amountOutMin = formatTxAmount(kwargs.amountOutMin);
-      const src = typeof kwargs.src === "string" ? (kwargs.src as string) : null;
-      const path = Array.isArray(kwargs.path)
-        ? (kwargs.path as unknown[])
-            .filter((p): p is string => typeof p === "string")
-        : null;
-      const to = typeof kwargs.to === "string" ? (kwargs.to as string) : null;
-      if (amountIn) addRow("Amount in", `${escapeHtml(amountIn)}${src ? ` ${escapeHtml(src)}` : ""}`);
-      if (amountOutMin) addRow("Min out", escapeHtml(amountOutMin));
-      if (path && path.length > 0) {
-        const full = src ? [src, ...path] : path;
-        addRow("Route", escapeHtml(full.join(" → ")));
-      }
-      if (to) addRow("Recipient", addressLink(to));
-      break;
-    }
-    case "add_liquidity":
-    case "remove_liquidity": {
-      const tokenA = typeof kwargs.tokenA === "string" ? (kwargs.tokenA as string) : null;
-      const tokenB = typeof kwargs.tokenB === "string" ? (kwargs.tokenB as string) : null;
-      if (tokenA && tokenB) {
-        addRow("Pair", `${escapeHtml(tokenA)} / ${escapeHtml(tokenB)}`);
-      }
-      const amountA = formatTxAmount(kwargs.amountADesired ?? kwargs.amountA);
-      const amountB = formatTxAmount(kwargs.amountBDesired ?? kwargs.amountB);
-      const liquidity = formatTxAmount(kwargs.liquidity);
-      if (amountA) addRow("Amount A", escapeHtml(amountA));
-      if (amountB) addRow("Amount B", escapeHtml(amountB));
-      if (liquidity) addRow("Liquidity", escapeHtml(liquidity));
-      break;
-    }
-    case "create_token": {
-      const tokenContract =
-        typeof kwargs.token_contract === "string"
-          ? (kwargs.token_contract as string)
-          : null;
-      const tokenName =
-        typeof kwargs.token_name === "string" ? (kwargs.token_name as string) : null;
-      const tokenSymbol =
-        typeof kwargs.token_symbol === "string"
-          ? (kwargs.token_symbol as string)
-          : null;
-      const supply = formatTxAmount(kwargs.initial_supply);
-      if (tokenName) addRow("Name", escapeHtml(tokenName));
-      if (tokenSymbol) addRow("Symbol", escapeHtml(tokenSymbol));
-      if (tokenContract) addRow("Contract", escapeHtml(tokenContract));
-      if (supply) addRow("Initial supply", escapeHtml(supply));
-      break;
-    }
-    case "contract":
-    default:
-      break;
-  }
-
-  // Generic footer rows
-  const hashDisplay = explorerBase
-    ? `<a href="${escapeAttribute(explorerBase + tx.tx_hash)}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none">${escapeHtml(truncateHash(tx.tx_hash))}</a>`
-    : escapeHtml(truncateHash(tx.tx_hash));
-  addRow("Hash", hashDisplay, true);
-  addRow("Contract", `${escapeHtml(tx.contract)}.${escapeHtml(tx.function)}`);
-  if (tx.block_height !== null && tx.block_height !== undefined) {
-    addRow("Block", String(tx.block_height));
-  }
-  if (tx.chi_used !== null && tx.chi_used !== undefined) {
-    const chi = Number(tx.chi_used);
-    addRow("Chi used", Number.isFinite(chi) ? chi.toLocaleString() : String(tx.chi_used));
-  }
-  const when = formatTxTimestamp(tx.created_at ?? tx.block_time);
-  if (when) addRow("Time", escapeHtml(when));
-
-  // Extra kwargs not covered above (best-effort dump for transparency)
-  const knownKeys: Record<TxCategory, string[]> = {
-    send: ["amount", "to", "main_account"],
-    receive: ["amount", "to", "main_account"],
-    approve: ["amount", "to"],
-    buy: ["amountIn", "amountOutMin", "src", "path", "to"],
-    sell: ["amountIn", "amountOutMin", "src", "path", "to"],
-    swap: ["amountIn", "amountOutMin", "src", "path", "to"],
-    add_liquidity: ["tokenA", "tokenB", "amountADesired", "amountBDesired", "amountA", "amountB", "amountAMin", "amountBMin", "to", "deadline", "feeBps"],
-    remove_liquidity: ["tokenA", "tokenB", "liquidity", "amountAMin", "amountBMin", "to", "deadline"],
-    create_token: ["token_contract", "token_name", "token_symbol", "initial_supply", "token_logo_url", "token_logo_svg", "token_website", "initial_holder", "operator_address"],
-    private_pool: ["record"],
-    contract: []
-  };
-  const extraKwargRows: string[] = [];
-  const known = new Set(knownKeys[cls.category]);
-  for (const [k, v] of Object.entries(kwargs)) {
-    if (known.has(k)) continue;
-    const label = k;
-    const formatted = formatTxArgValue(v);
-    if (formatted.length > 60) {
-      extraKwargRows.push(
-        `<div class="s-row" style="align-items:flex-start"><span class="s-row-key">${escapeHtml(label)}</span><span class="s-row-val mono" style="text-align:right;word-break:break-all;white-space:normal;max-width:180px">${escapeHtml(formatted)}</span></div>`
-      );
-    } else {
-      extraKwargRows.push(
-        `<div class="s-row"><span class="s-row-key">${escapeHtml(label)}</span><span class="s-row-val mono" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeAttribute(formatted)}">${escapeHtml(formatted)}</span></div>`
-      );
-    }
-  }
-
-  const status = activityStatusLabel(tx);
-  const resultMessage = cls.category === "private_pool"
-    ? (status === "Failed" ? "The private pool transaction failed. The public receipt identifies this attempt." : null)
-    : failedActivityMessage(tx);
-
-  return `
-    <div class="settings-wrap">
-      <button class="detail-back" data-close-tx-detail>${ICONS.chevronLeft} Back</button>
-      <div class="s-card">
-        <div class="s-card-head">
-          <div style="display:flex;align-items:center;gap:12px;min-width:0">
-            <div class="token-icon" style="background:${TX_ACCENT_BG[cls.accent]};color:${TX_ACCENT_FG[cls.accent]};width:40px;height:40px">${cls.icon}</div>
-            <div style="min-width:0">
-              <h3 class="s-card-title">${escapeHtml(cls.label)}</h3>
-              <p class="s-card-desc">${escapeHtml(tx.contract)}.${escapeHtml(tx.function)}</p>
-            </div>
-          </div>
-          <span class="pill ${status === "Failed" ? "pill-danger" : "pill-info"}">${status}</span>
-        </div>
-        <div class="s-card-body">
-          ${rows.join("")}
-        </div>
-      </div>
-      ${
-        resultMessage
-          ? `<div class="s-card"><div class="s-card-head"><div><h3 class="s-card-title">Error</h3></div></div><div class="s-card-body"><div class="s-row" style="align-items:flex-start"><span class="s-row-val mono" style="text-align:left;word-break:break-all;white-space:normal">${escapeHtml(resultMessage)}</span></div></div></div>`
-          : ""
-      }
-      ${
-        extraKwargRows.length > 0
-          ? `<div class="s-card"><div class="s-card-head"><div><h3 class="s-card-title">Arguments</h3></div></div><div class="s-card-body">${extraKwargRows.join("")}</div></div>`
-          : ""
-      }
-    </div>
-  `;
-}
-
 function renderActivityTab(state: PopupRuntimeState): string {
-  if (selectedTxHash) {
-    const expectedHash = selectedTxHash;
-    const tx = activityTxs.find(
-      (item) =>
-        normalizedActivityTxHash(item.tx_hash) ===
-        normalizedActivityTxHash(expectedHash)
-    );
-    if (tx) {
-      return renderTxDetail(tx, state);
-    }
-    selectedTxHash = null;
+  const expectedHash = selectedTxHash && normalizedActivityTxHash(selectedTxHash);
+  const selected = expectedHash
+    ? activityTxs.find((tx) => normalizedActivityTxHash(tx.tx_hash) === expectedHash)
+    : undefined;
+  if (selected) {
+    return renderTxDetail(selected, state.dashboardUrl);
   }
+  selectedTxHash = null;
+  return `<div class="page"><h1 class="tab-title">Activity</h1>${renderActivityBody()}</div>`;
+}
 
+function renderActivityBody(): string {
+  const retry = `<button type="button" class="button small secondary" data-retry-activity>Try again</button>`;
   if (activityLoading) {
-    return `<div class="send-centered"><div class="spinner"></div><p class="muted text-sm">Loading transactions...</p></div>`;
+    return `<div class="rows is-loading" role="status" aria-label="Loading transactions">${`<div class="row"><span class="skeleton row-icon"></span><span class="skeleton">Loading transactions</span></div>`.repeat(4)}</div>`;
   }
-
   if (activityTxs.length === 0) {
-    if (activityError) {
-      return `
-        <div class="send-centered" style="padding: 48px 0; gap: 12px">
-          <p class="muted text-sm" style="color: var(--danger)">${escapeHtml(activityError)}</p>
-          <p class="muted text-sm" style="opacity: 0.6">Check the RPC endpoint and try again.</p>
-          <button class="secondary activity-retry-btn" data-retry-activity>${ICONS.repeat} Retry</button>
-        </div>
-      `;
-    }
-    return `
-      <div class="send-centered" style="padding: 48px 0">
-        <p class="muted text-sm">No transactions on this network yet.</p>
-        <p class="muted text-sm" style="opacity: 0.6">Send or receive tokens to see activity here.</p>
-      </div>
-    `;
+    return activityError
+      ? renderEmpty(ICONS.alertTriangle, "Activity could not be loaded", activityError, retry)
+      : renderEmpty(ICONS.clock, "Nothing here yet", "Transactions you sign on this network show up here.");
   }
-
-  const noticeHtml = activityNotice
-    ? `<div class="activity-notice">${ICONS.alertTriangle}<span>${escapeHtml(activityNotice)}</span><button class="ghost-sm" data-retry-activity>Retry</button></div>`
+  const notice = activityNotice
+    ? `<div class="banner banner-warning banner-action"><span>${escapeHtml(activityNotice)}</span>${retry}</div>`
     : "";
-
-  return `
-    ${noticeHtml}
-    <div class="token-list">
-      ${activityTxs.map((tx) => {
-        const cls = classifyTx(tx);
-        const subtitle = activitySubtitle(tx, cls);
-        const when = formatActivityListTime(tx);
-        const status = activityStatusLabel(tx);
-        const statusHint = status === "Failed"
-          ? ' <span style="color:var(--danger);font-weight:500;font-size:11px">· Failed</span>'
-          : isLocalUnindexedTx(tx)
-            ? ` <span style="color:var(--warning);font-weight:500;font-size:11px">· ${status}</span>`
-            : "";
-        return `
-          <div class="token-item" data-select-tx="${escapeAttribute(tx.tx_hash)}" style="cursor:pointer">
-            <div class="token-icon" style="background:${TX_ACCENT_BG[cls.accent]};color:${TX_ACCENT_FG[cls.accent]}">
-              ${cls.icon}
-            </div>
-            <div class="token-body">
-              <div class="token-name">${escapeHtml(cls.label)}${statusHint}</div>
-              <div class="token-sub">${escapeHtml(subtitle)}</div>
-            </div>
-            <div class="token-end">
-              <div class="token-fiat" style="font-size:10px">${escapeHtml(when)}</div>
-            </div>
-          </div>
-        `;
-      }).join("")}
-    </div>
-  `;
-}
-
-/* ═══════════════════════════════════════════════════════════
-   INLINE APPROVAL
-   ═══════════════════════════════════════════════════════════ */
-
-function approvalTone(
-  kind: ApprovalView["kind"]
-): "info" | "warning" | "danger" {
-  switch (kind) {
-    case "connect":
-      return "info";
-    case "switchChain":
-    case "watchAsset":
-    case "signMessage":
-      return "warning";
-    case "sendCall":
-    case "sendTransaction":
-    case "signTransaction":
-      return "danger";
-  }
-}
-
-function approvalRiskLabel(kind: ApprovalView["kind"]): string {
-  switch (kind) {
-    case "connect":
-      return "Connection";
-    case "switchChain":
-      return "Network change";
-    case "watchAsset":
-      return "Asset";
-    case "signMessage":
-      return "Signature";
-    case "signTransaction":
-      return "Prepared signature";
-    case "sendTransaction":
-      return "Broadcast";
-    case "sendCall":
-      return "Contract call";
-  }
-}
-
-type ApprovalDetailItem = NonNullable<ApprovalView["details"]>[number];
-
-function splitFeeDetail(details: ApprovalDetailItem[]): {
-  summaryDetails: ApprovalDetailItem[];
-  feeDetail: ApprovalDetailItem | null;
-} {
-  const feeIndex = details.findIndex(
-    (detail) => detail.label.toLowerCase() === "chi"
-  );
-  if (feeIndex < 0) {
-    return { summaryDetails: details, feeDetail: null };
-  }
-  return {
-    summaryDetails: [
-      ...details.slice(0, feeIndex),
-      ...details.slice(feeIndex + 1)
-    ],
-    feeDetail: details[feeIndex] ?? null
-  };
-}
-
-function renderSummaryRow(
-  label: string,
-  value: string,
-  options: { monospace?: boolean; title?: string } = {}
-): string {
-  const title = options.title ?? value;
-  return `
-    <div class="s-row">
-      <span class="s-row-key">${escapeHtml(label)}</span>
-      <span class="s-row-val ${options.monospace ? "mono" : ""}" title="${escapeAttribute(title)}">${escapeHtml(value)}</span>
-    </div>
-  `;
-}
-
-function renderTransactionFeeCard(value: string): string {
-  return `
-    <div class="s-card transaction-fee-card">
-      <div class="s-card-head">
-        <div><h3 class="s-card-title">Transaction fee</h3></div>
-      </div>
-      <div class="s-card-body">
-        ${renderSummaryRow("Chi", value)}
-      </div>
-    </div>
-  `;
-}
-
-function renderApprovalTrustOptions(view: ApprovalView): string {
-  if (!view.trustSuggestion) {
-    return "";
-  }
-  return `
-    <div class="trust-options">
-      <label class="surface trust-option" data-trust-inline-option="${escapeAttribute(view.id)}">
-        <input data-trust-inline="${escapeAttribute(view.id)}" type="checkbox" />
-        <span class="trust-icon" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <path d="m9 12 2 2 4-4"/>
-          </svg>
-        </span>
-        <span class="trust-text">
-          <strong>${escapeHtml(view.trustSuggestion.label)}</strong>
-          <span class="muted">${escapeHtml(view.trustSuggestion.description)}</span>
-        </span>
-        <span class="trust-switch" aria-hidden="true"></span>
-      </label>
-      <label class="surface trust-option trust-option-danger" data-trust-broad-inline-option="${escapeAttribute(view.id)}">
-        <input data-trust-broad-inline="${escapeAttribute(view.id)}" type="checkbox" />
-        <span class="trust-icon" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-            <path d="M12 9v4"/>
-            <path d="M12 17h.01"/>
-          </svg>
-        </span>
-        <span class="trust-text">
-          <strong>${escapeHtml(view.trustSuggestion.broadLabel)}</strong>
-          <span class="muted">${escapeHtml(view.trustSuggestion.broadDescription)}</span>
-        </span>
-        <span class="trust-switch" aria-hidden="true"></span>
-      </label>
-    </div>
-  `;
-}
-
-function renderBroadTrustConfirmationDialog(view: ApprovalView): string {
-  if (!view.trustSuggestion) {
-    return "";
-  }
-  return `
-    <div class="app-dialog-backdrop" role="presentation">
-      <div class="app-dialog" role="dialog" aria-modal="true" aria-labelledby="broad-trust-title">
-        <div class="app-dialog-icon">${ICONS.alertTriangle}</div>
-        <h3 id="broad-trust-title" class="app-dialog-title">Enable broad auto-approval?</h3>
-        <p class="app-dialog-copy">${escapeHtml(view.trustSuggestion.broadWarning)}</p>
-        <div class="app-dialog-value">${escapeHtml(view.trustSuggestion.broadLabel)}</div>
-        <div class="app-dialog-actions">
-          <button class="secondary" data-cancel-broad-trust>Cancel</button>
-          <button class="danger" data-confirm-broad-trust="${escapeAttribute(view.id)}">Enable broad auto-approval</button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderApprovalInline(view: ApprovalView): string {
-  const tone = approvalTone(view.kind);
-  const warnings = view.warnings ?? [];
-  const highlights = view.highlights ?? [];
-  const { summaryDetails, feeDetail } = splitFeeDetail(view.details ?? []);
-
-  return `
-    <div class="settings-wrap" data-inline-approval-id="${escapeAttribute(view.id)}">
-      <button class="detail-back" data-close-approval>
-        ${ICONS.chevronLeft} Back
-      </button>
-
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">${escapeHtml(view.title)}</h3>
-            <p class="s-card-desc">${escapeHtml(view.description)}</p>
-          </div>
-          <span class="pill pill-${tone}">${escapeHtml(approvalRiskLabel(view.kind))}</span>
-        </div>
-        <div class="s-card-body stack">
-          ${
-            warnings.length > 0
-              ? `<div class="banner banner-${tone}">${warnings.map((w) => `<div>${escapeHtml(w)}</div>`).join("")}</div>`
-              : ""
-          }
-          ${
-            highlights.length > 0
-              ? `<div style="display: flex; gap: 6px; flex-wrap: wrap">${highlights.map((h) => `<span class="pill">${escapeHtml(h)}</span>`).join("")}</div>`
-              : ""
-          }
-          ${
-            summaryDetails.length > 0
-              ? summaryDetails
-                  .map(
-                    (d) => renderSummaryRow(d.label, d.value, { monospace: d.monospace })
-                  )
-                  .join("")
-              : ""
-          }
-        </div>
-      </div>
-
-      ${feeDetail ? renderTransactionFeeCard(feeDetail.value) : ""}
-
-      ${
-        view.payload
-          ? `
-              <details class="disclosure">
-                <summary>${escapeHtml(view.payloadLabel ?? "Raw payload")}</summary>
-                <pre class="approval-payload">${escapeHtml(view.payload)}</pre>
-              </details>
-            `
-          : ""
-      }
-
-      ${renderApprovalTrustOptions(view)}
-
-      <div class="action-row" style="gap: 10px">
-        <button class="full-width" data-approve-inline="${escapeAttribute(view.id)}">${escapeHtml(view.approveLabel ?? "Approve")}</button>
-        <button class="secondary full-width" data-reject-inline="${escapeAttribute(view.id)}">Reject</button>
-      </div>
-      ${pendingBroadTrustApprovalId === view.id ? renderBroadTrustConfirmationDialog(view) : ""}
-    </div>
-  `;
+  return notice + renderActivityList(activityTxs);
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -3396,119 +2059,86 @@ function renderApprovalInline(view: ApprovalView): string {
 function renderSendTab(state: PopupRuntimeState): string {
   switch (sendStep) {
     case "draft":
-      return sendMode === "simple"
-        ? renderSimpleSend(state)
-        : renderSendDraft();
+      return sendMode === "simple" ? renderSimpleSend(state) : renderSendDraft();
     case "review":
-      return renderSendReview();
+      return renderSendReview(state);
     case "sending":
-      return renderSendSending();
+      return renderWorking("Sending transaction");
   }
 }
 
-function renderSimpleSend(state: PopupRuntimeState): string {
-  if (editingContacts) {
-    return renderContactsEditor();
-  }
+/** While the wallet signs and waits for the network. */
+function renderWorking(label: string): string {
+  return `<div class="working" role="status">${renderSeal("seal-lg is-working")}<p>${escapeHtml(label)}…</p></div>`;
+}
 
-  const visibleTokens = visibleWatchedAssets(state);
-  if (!visibleTokens.some((asset) => asset.contract === simpleToken)) {
-    simpleToken =
-      visibleTokens.find((asset) => asset.contract === "currency")?.contract ??
-      visibleTokens[0]?.contract ??
-      "currency";
+function renderTokenButton(
+  token: { contract: string; symbol: string; icon?: string | null; tracked: boolean } | null,
+  attribute: string
+): string {
+  return `
+    <button type="button" class="token-button" ${attribute} aria-haspopup="dialog">
+      ${token ? renderTokenIcon({ ...token, size: 24 }) : ""}
+      <span>${escapeHtml(token?.symbol ?? "Select")}</span>
+      ${ICONS.chevronDown}
+    </button>
+  `;
+}
+
+function renderSimpleSend(state: PopupRuntimeState): string {
+  const tokens = visibleWatchedAssets(state);
+  if (!tokens.some((asset) => asset.contract === simpleToken)) {
+    simpleToken = tokens.find((asset) => asset.contract === "currency")?.contract ?? tokens[0]?.contract ?? "currency";
   }
-  const selectedAssetObj = state.watchedAssets.find((a) => a.contract === simpleToken);
-  const tokenSymbol = selectedAssetObj?.symbol ?? simpleToken.slice(0, 6).toUpperCase();
-  const tokenBalance = state.assetBalances[simpleToken] ?? "0";
-  const displayBalance = formatSimpleBalance(tokenBalance);
-  const tokenColor = simpleToken === "currency" ? "var(--accent-dim)" : assetGradient(simpleToken);
+  const asset = state.watchedAssets.find((item) => item.contract === simpleToken) ?? { contract: simpleToken };
+  const symbol = assetSymbol(asset);
 
   return `
-    <div class="settings-wrap">
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Send</h3>
-            <p class="s-card-desc">Transfer tokens to another address.</p>
-          </div>
+    <div class="page">
+      ${renderPageHeader("Send", { "data-back-home": true })}
+      <label>
+        Recipient
+        <span class="field-with-button">
+          <input id="simple-to" class="mono" value="${escapeAttribute(simpleTo)}" placeholder="Wallet address" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          ${renderIconButton("Contacts", ICONS.contacts, { "data-toggle-contacts": true })}
+        </span>
+      </label>
+      <div class="amount-panel">
+        <div class="amount-panel-line">
+          <input id="simple-amount" class="amount-input" type="number" min="0" step="any" value="${escapeAttribute(simpleAmount)}" placeholder="0" aria-label="Amount" />
+          ${renderTokenButton({ ...asset, symbol, tracked: true }, "data-toggle-token-picker")}
+          <input type="hidden" id="simple-token" value="${escapeAttribute(simpleToken)}" />
         </div>
-        <div class="s-card-body stack">
-          <label>
-            Token
-            <button type="button" class="token-chooser" data-toggle-token-picker>
-              ${renderTokenIcon({
-                contract: simpleToken,
-                symbol: tokenSymbol,
-                icon: selectedAssetObj?.icon ?? null,
-                tracked: true,
-                className: "token-chooser-icon",
-                background: tokenColor,
-                size: 28,
-                fontSize: 13
-              })}
-              <span class="token-chooser-info">
-                <span class="token-chooser-sym">${escapeHtml(tokenSymbol)}</span>
-                <span class="token-chooser-name">${escapeHtml(assetSubline({ contract: simpleToken, name: selectedAssetObj?.name }))}</span>
-              </span>
-              ${ICONS.chevronDown}
-            </button>
-            <input type="hidden" id="simple-token" value="${escapeAttribute(simpleToken)}" />
-          </label>
-          ${showTokenPicker ? `
-            <div class="token-picker-list">
-              ${visibleTokens.map((a) => {
-                const s = a.symbol ?? a.contract.slice(0, 6);
-                const c = a.contract === "currency" ? "var(--accent-dim)" : assetGradient(a.contract);
-                const active = a.contract === simpleToken;
-                return `
-                  <button type="button" class="token-picker-item ${active ? "is-active" : ""}" data-pick-token="${escapeAttribute(a.contract)}">
-                    ${renderTokenIcon({
-                      contract: a.contract,
-                      symbol: s,
-                      icon: a.icon ?? null,
-                      tracked: true,
-                      className: "token-chooser-icon",
-                      background: c,
-                      size: 28,
-                      fontSize: 13
-                    })}
-                    <span class="token-chooser-info">
-                      <span class="token-chooser-sym">${escapeHtml(s)}</span>
-                      <span class="token-chooser-name">${escapeHtml(assetSubline(a))}</span>
-                    </span>
-                  </button>
-                `;
-              }).join("")}
-            </div>
-          ` : ""}
-          ${simpleToken === "currency" ? `<div class="privacy-choice" aria-label="Send method"><span>Public address</span><a href="private-payments.html#send" target="_blank" rel="noopener">Send privately</a></div>` : ""}
-          <label>
-            Recipient
-            <div class="input-with-icon">
-              <input id="simple-to" value="${escapeAttribute(simpleTo)}" placeholder="Wallet address" />
-              ${contacts.length > 0 ? `<button type="button" class="input-icon-btn" data-toggle-contacts title="Contacts">${ICONS.contacts}</button>` : ""}
-            </div>
-          </label>
-          ${showContactPicker ? renderContactList() : ""}
-          <label>
-            Amount
-            <div class="input-with-icon">
-              <input id="simple-amount" type="number" min="0" step="any" value="${escapeAttribute(simpleAmount)}" placeholder="0.00" />
-              <button type="button" class="input-icon-btn max-badge" data-max-amount title="Use max balance">MAX</button>
-            </div>
-            <span class="muted text-sm">Available: ${escapeHtml(displayBalance)} ${escapeHtml(tokenSymbol)}</span>
-          </label>
+        <div class="amount-panel-line muted">
+          <span>Available: ${escapeHtml(formatBalance(state.assetBalances[simpleToken] ?? "0", asset.decimals))} ${escapeHtml(symbol)}</span>
+          <button type="button" class="text-button" data-max-amount title="Use the whole balance">Max</button>
         </div>
       </div>
-
-      <button class="full-width" data-review-simple ${simpleReviewLoading ? "disabled" : ""}>
-        ${simpleReviewLoading ? `<span class="btn-spinner"></span> Estimating...` : "Review"}
-      </button>
-      <div class="send-footer-links">
-        <button class="send-footer-link" data-switch-advanced>Advanced transaction</button>
-        <button class="send-footer-link" data-edit-contacts>${contacts.length > 0 ? "Manage contacts" : "Add contacts"}</button>
-      </div>
+      ${renderGroup(
+        (simpleToken === "currency"
+          ? renderRow({
+              title: "Send privately",
+              note: "To an invoice from the recipient",
+              tag: "a",
+              leadHtml: rowIcon(ICONS.veil),
+              endHtml: ICONS.externalLink,
+              attributes: { href: "private-payments.html#send" }
+            })
+          : "") +
+          renderRow({
+            title: "Contract call",
+            note: "Any function with your own arguments",
+            leadHtml: rowIcon(ICONS.sliders),
+            endHtml: ICONS.chevronRight,
+            attributes: { "data-switch-advanced": true }
+          }),
+        "Other ways to send"
+      )}
+      <footer class="page-actions">
+        <button type="button" class="button" data-review-simple ${simpleReviewLoading ? "disabled" : ""}>
+          ${simpleReviewLoading ? `<span class="spinner"></span> Estimating the fee` : "Review"}
+        </button>
+      </footer>
     </div>
   `;
 }
@@ -3546,8 +2176,7 @@ async function reviewSimpleSend(
     !options.confirmedUnrecognized &&
     !isRecognizedXianRecipient(simpleTo)
   ) {
-    pendingUnrecognizedRecipient = simpleTo;
-    render(activeState);
+    openOverlay({ kind: "recipient", recipient: simpleTo });
     return;
   }
 
@@ -3558,7 +2187,6 @@ async function reviewSimpleSend(
     return;
   }
 
-  pendingUnrecognizedRecipient = null;
   sendContract = simpleToken;
   sendFunction = "transfer";
   sendParsedKwargs = { to: simpleTo, amount };
@@ -3629,103 +2257,6 @@ async function reviewSimpleSend(
   }
 }
 
-function formatSimpleBalance(raw: string): string {
-  const n = Number(raw);
-  if (Number.isNaN(n)) return "0";
-  if (n === Math.floor(n)) return n.toLocaleString();
-  return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 });
-}
-
-function renderContactList(): string {
-  if (contacts.length === 0) {
-    return `<p class="muted text-sm">No contacts saved yet.</p>`;
-  }
-  return `
-    <div class="contact-list" style="max-height: ${Math.min(contacts.length, 5) * 40}px; overflow-y: auto">
-      ${contacts
-        .map(
-          (c) => `
-            <button type="button" class="contact-item" data-pick-contact="${escapeAttribute(c.address)}">
-              <span class="contact-name">${escapeHtml(c.name)}</span>
-              <span class="contact-addr mono">${escapeHtml(truncateHash(c.address, 8, 6))}</span>
-            </button>
-          `
-        )
-        .join("")}
-    </div>
-  `;
-}
-
-function renderContactsEditor(): string {
-  return `
-    <div class="settings-wrap">
-      <button class="detail-back" data-close-contacts-editor>${ICONS.chevronLeft} Back</button>
-
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Contacts</h3>
-            <p class="s-card-desc">Saved recipient addresses.</p>
-          </div>
-        </div>
-        <div class="s-card-body stack">
-          ${
-            contacts.length === 0
-              ? `<p class="muted text-sm">No contacts yet.</p>`
-              : contacts
-                  .map(
-                    (c) => `
-                      <div class="contact-edit-row">
-                        <div style="flex: 1; min-width: 0">
-                          <div class="text-sm">${escapeHtml(c.name)}</div>
-                          <div class="muted text-sm mono" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${escapeHtml(c.address)}</div>
-                        </div>
-                        ${
-                          confirmDeleteContactId === c.id
-                            ? `<button class="ghost-sm" data-confirm-delete-contact="${escapeAttribute(c.id)}" style="color: var(--danger); font-weight: 600">Remove?</button>
-                               <button class="ghost-sm" data-cancel-delete-contact>Cancel</button>`
-                            : `<button class="ghost-sm" data-delete-contact="${escapeAttribute(c.id)}" title="Remove contact">×</button>`
-                        }
-                      </div>
-                    `
-                  )
-                  .join("")
-          }
-        </div>
-      </div>
-
-      ${
-        pendingContact
-          ? `
-            <div class="s-card">
-              <div class="s-card-body stack">
-                <div class="banner banner-warning">This doesn't look like a valid Xian address (expected 64-character hex). Save anyway?</div>
-                <div style="display: flex; gap: 8px">
-                  <button class="secondary full-width" data-confirm-contact>Save anyway</button>
-                  <button class="ghost full-width" data-cancel-contact>Cancel</button>
-                </div>
-              </div>
-            </div>
-          `
-          : `
-            <form id="add-contact-form" class="s-card">
-              <div class="s-card-head">
-                <div>
-                  <h3 class="s-card-title">New contact</h3>
-                </div>
-              </div>
-              <div class="s-card-body stack">
-                <label>Name <input id="contact-name" required placeholder="e.g. Alice" /></label>
-                <label>Address <input id="contact-address" required placeholder="Wallet address" /></label>
-                <button type="submit" class="secondary full-width">Save contact</button>
-              </div>
-            </form>
-          `
-      }
-    </div>
-  `;
-}
-
 function renderArgValueInput(arg: TxArg): string {
   switch (arg.type) {
     case "bool":
@@ -3756,190 +2287,122 @@ const ARG_TYPE_OPTIONS: TxArgType[] = [
 ];
 
 function renderArgRow(arg: TxArg): string {
-  const nameAttrs = arg.fixed ? "readonly" : "";
-  const typeAttrs = arg.typeFixed ? "disabled" : "";
   const typeOptions = ARG_TYPE_OPTIONS.map(
-    (t) =>
-      `<option value="${t}" ${arg.type === t ? "selected" : ""}>${t === "datetime" ? "datetime (UTC)" : t}</option>`
+    (type) =>
+      `<option value="${type}" ${arg.type === type ? "selected" : ""}>${type === "datetime" ? "datetime (UTC)" : type}</option>`
   ).join("");
-
   return `
     <div class="arg-row" data-arg-id="${escapeAttribute(arg.id)}">
-      <input class="arg-name" value="${escapeAttribute(arg.name)}" placeholder="name" ${nameAttrs} />
+      <input type="hidden" class="arg-name" value="${escapeAttribute(arg.name)}" />
+      <span class="arg-label">${escapeHtml(arg.name)}</span>
+      <select class="arg-type" aria-label="Type of ${escapeAttribute(arg.name)}" ${arg.typeFixed ? "disabled" : ""}>${typeOptions}</select>
       ${renderArgValueInput(arg)}
-      <select class="arg-type" ${typeAttrs}>${typeOptions}</select>
-      ${arg.fixed ? "" : `<button class="ghost-sm" data-remove-arg="${escapeAttribute(arg.id)}">×</button>`}
     </div>
   `;
 }
 
+function functionPlaceholder(): string {
+  if (contractMethodsLoading) return "Loading…";
+  if (!sendContract) return "Enter a contract first";
+  return contractMethods.length > 0 ? "Select a function" : "No functions found";
+}
+
 function renderFunctionSelect(): string {
-  const hasContract = sendContract.length > 0;
-  const disabled =
-    !hasContract || contractMethodsLoading ? "disabled" : "";
-  const loadingHint = contractMethodsLoading
-    ? `<p class="muted text-sm">Loading functions...</p>`
-    : contractMethodsError
-      ? `<p class="muted text-sm" style="color: var(--danger)">${escapeHtml(contractMethodsError)}</p>`
-      : !hasContract
-        ? `<p class="muted text-sm">Enter a contract name first.</p>`
-        : "";
-
-  if (contractMethods.length > 0) {
-    const options = contractMethods
-      .map(
-        (m) =>
-          `<option value="${escapeAttribute(m.name)}" ${m.name === sendFunction ? "selected" : ""}>${escapeHtml(m.name)}</option>`
-      )
-      .join("");
-    return `
-      <label>
-        Function
-        <select id="send-function" ${disabled}>
-          <option value="">Select a function</option>
-          ${options}
-        </select>
-      </label>
-      ${loadingHint}
-    `;
-  }
-
+  const names = contractMethods.length > 0 ? contractMethods.map((method) => method.name) : [sendFunction].filter(Boolean);
   return `
     <label>
       Function
-      <select id="send-function" ${disabled}>
-        <option value="">${contractMethodsLoading ? "Loading..." : hasContract ? "No transaction functions loaded" : "Enter contract first"}</option>
-        ${sendFunction ? `<option value="${escapeAttribute(sendFunction)}" selected>${escapeHtml(sendFunction)}</option>` : ""}
+      <select id="send-function" ${!sendContract || contractMethodsLoading ? "disabled" : ""}>
+        <option value="">${functionPlaceholder()}</option>
+        ${names.map((name) => `<option value="${escapeAttribute(name)}" ${name === sendFunction ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}
       </select>
     </label>
-    ${loadingHint}
+    ${contractMethodsError && !contractMethodsLoading ? `<p class="hint danger-text">${escapeHtml(contractMethodsError)}</p>` : ""}
+  `;
+}
+
+function renderChiMode(mode: "estimate" | "manual", label: string): string {
+  const selected = sendEstimateMode === (mode === "estimate");
+  return `
+    <label class="check">
+      <input type="radio" name="chi-mode" value="${mode}" ${selected ? "checked" : ""} data-chi-mode="${mode}" />
+      <span>${label}</span>
+    </label>
   `;
 }
 
 function renderSendDraft(): string {
   return `
-    <div class="settings-wrap">
-      <button class="detail-back" data-switch-simple>${ICONS.chevronLeft} Simple send</button>
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Contract call</h3>
-            <p class="s-card-desc">Specify the contract and function to invoke.</p>
-          </div>
-        </div>
-        <div class="s-card-body stack">
-          <label>
-            Contract
-            <input id="send-contract" value="${escapeAttribute(sendContract)}" placeholder="e.g. currency" />
-          </label>
-          ${renderFunctionSelect()}
-        </div>
-      </div>
-
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Arguments</h3>
-            <p class="s-card-desc">Key-value pairs passed as kwargs.</p>
-          </div>
-        </div>
-        <div class="s-card-body">
-          ${
-            sendArgs.length === 0
-              ? `<p class="muted text-sm">No arguments added yet.</p>`
-              : sendArgs.map((a) => renderArgRow(a)).join("")
-          }
-        </div>
-      </div>
-
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Chi</h3>
-            <p class="s-card-desc">Transaction cost budget. Chi you supply but leave unused is half charged.</p>
-          </div>
-        </div>
-        <div class="s-card-body stack">
-          <label class="inline-check">
-            <input type="radio" name="chi-mode" value="estimate" ${sendEstimateMode ? "checked" : ""} data-chi-mode="estimate" />
-            <span>Estimate automatically</span>
-          </label>
-          <label class="inline-check">
-            <input type="radio" name="chi-mode" value="manual" ${!sendEstimateMode ? "checked" : ""} data-chi-mode="manual" />
-            <span>Set manually</span>
-          </label>
-          ${
-            !sendEstimateMode
-              ? `<label>Chi limit<input id="send-chi" type="number" min="1" value="${escapeAttribute(sendManualChi)}" placeholder="Checked against a simulation on review" /></label>`
-              : ""
-          }
-        </div>
-      </div>
-
-      <button class="full-width" data-review-tx>Review Transaction</button>
+    <div class="page">
+      ${renderPageHeader("Contract call", { "data-switch-simple": true })}
+      <label>
+        Contract
+        <input id="send-contract" class="mono" value="${escapeAttribute(sendContract)}" placeholder="e.g. currency" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      </label>
+      ${renderFunctionSelect()}
+      ${sendFunction
+        ? renderCard("Arguments", sendArgs.length > 0 ? sendArgs.map(renderArgRow).join("") : `<p class="muted">This function takes none.</p>`)
+        : ""}
+      <section class="s-card stack">
+        <h2 class="s-card-title">Fee limit</h2>
+        ${renderChiMode("estimate", "Estimate it")}
+        ${renderChiMode("manual", "Set the chi myself")}
+        ${sendEstimateMode
+          ? ""
+          : `<label>Chi limit <input id="send-chi" type="number" min="1" value="${escapeAttribute(sendManualChi)}" placeholder="Checked against a simulation on review" /></label>
+             <p class="hint">Half of the chi you set but do not use is charged.</p>`}
+      </section>
+      <footer class="page-actions">
+        <button type="button" class="button" data-review-tx>Review</button>
+      </footer>
     </div>
   `;
 }
 
-function renderSendReview(): string {
-  const entries = sendParsedKwargs ? Object.entries(sendParsedKwargs) : [];
-  const chiNum = sendEstimate
-    ? sendEstimate.estimated
-    : Number(sendManualChi);
-  const chiLabel = formatChiWithXianCost(chiNum, sendChiRate) ?? "Not provided";
-  const argumentRows = entries
-    .map(([k, v]) => {
-      const formatted = formatTxArgValue(v);
-      return renderSummaryRow(k, formatted);
-    })
-    .join("");
-  const argumentsHtml = entries.length > 0
-    ? `
-        <div class="s-section-label">Arguments</div>
-        ${argumentRows}
-      `
-    : `
-        <div class="s-section-label">Arguments</div>
-        <div class="s-empty-row">No arguments</div>
-      `;
-
+/** What a transfer does, in one glance, above the exact call that does it. */
+function renderTransferStatement(state: PopupRuntimeState): string {
+  const { to, amount } = sendParsedKwargs ?? {};
+  if (sendFunction !== "transfer" || typeof to !== "string" || amount === undefined) {
+    return "";
+  }
+  const asset = state.watchedAssets.find((item) => item.contract === sendContract) ?? { contract: sendContract };
+  const contact = contacts.find((item) => item.address.toLowerCase() === to.toLowerCase());
   return `
-    <div class="settings-wrap">
-      <button class="detail-back" data-edit-tx>${ICONS.chevronLeft} Edit</button>
+    <div class="statement">
+      ${renderTokenIcon({ ...asset, symbol: assetSymbol(asset), tracked: true, size: 44 })}
+      <strong>${escapeHtml(formatTxArgValue(amount))} ${escapeHtml(assetSymbol(asset))}</strong>
+      <span class="muted">to ${contact ? escapeHtml(contact.name) : "this address"}</span>
+      ${renderAddress(to)}
+    </div>
+  `;
+}
 
-      <div class="s-card">
-        <div class="s-card-head">
-          <div><h3 class="s-card-title">Transaction summary</h3></div>
-        </div>
-        <div class="s-card-body">
+function renderSendReview(state: PopupRuntimeState): string {
+  const entries = Object.entries(sendParsedKwargs ?? {});
+  const chi = sendEstimate ? sendEstimate.estimated : Number(sendManualChi);
+  return `
+    <div class="page">
+      ${renderPageHeader("Review", { "data-edit-tx": true })}
+      ${renderTransferStatement(state)}
+      ${renderCard(
+        "Transaction summary",
+        `
           ${renderSummaryRow("Contract", sendContract)}
           ${renderSummaryRow("Function", sendFunction)}
-          ${argumentsHtml}
-        </div>
-      </div>
-
-      ${renderTransactionFeeCard(chiLabel)}
-
-      ${
-        sendEstimate
-          ? ""
-          : renderUnusedChiBanner({
-              supplied: Number(sendManualChi),
-              estimate: sendManualEstimate,
-              chiRate: sendChiRate
-            })
-      }
-
-      <button class="full-width" data-send-tx>Send Transaction</button>
-    </div>
-  `;
-}
-
-function renderSendSending(): string {
-  return `
-    <div class="send-centered">
-      <div class="spinner"></div>
-      <p class="muted text-sm">Sending transaction...</p>
+          <div class="s-section-label">Arguments</div>
+          ${entries.length > 0
+            ? entries.map(([key, entry]) => renderSummaryRow(key, formatTxArgValue(entry), { monospace: true })).join("")
+            : `<p class="muted">No arguments</p>`}
+        `
+      )}
+      ${renderFeeCard(formatChiWithXianCost(chi, sendChiRate) ?? "Not provided")}
+      ${sendEstimate
+        ? ""
+        : renderUnusedChiBanner({ supplied: Number(sendManualChi), estimate: sendManualEstimate, chiRate: sendChiRate })}
+      <footer class="page-actions">
+        <button type="button" class="button secondary" data-edit-tx>Edit</button>
+        <button type="button" class="button sign" data-send-tx>Send transaction</button>
+      </footer>
     </div>
   `;
 }
@@ -3961,7 +2424,7 @@ function formatTradeNumber(value: number | string, maxDecimals = 6): string {
         : abs >= 0.0001
           ? Math.min(6, maxDecimals)
           : Math.min(8, maxDecimals);
-  return value.toLocaleString(undefined, {
+  return formatNumber(value, {
     maximumFractionDigits: decimals,
     minimumFractionDigits: 0
   });
@@ -4025,271 +2488,166 @@ function currentTradeQuote(): {
     : { quote: null, error: "No route exists between these tokens." };
 }
 
-function renderTradeTokenButton(
-  side: TradeTokenSide,
-  token: WalletDexTokenInfo | null,
-  selectedContract: string
-): string {
-  const symbol = tokenSymbol(token);
-  const label = token
-    ? symbol
-    : "Select token";
-  return `
-    <button
-      type="button"
-      class="trade-token-button"
-      data-toggle-trade-token-picker="${side}"
-      aria-expanded="${tradeTokenPicker === side ? "true" : "false"}"
-    >
-      <span class="trade-token-button-label">${escapeHtml(label)}${token ? `<span class="trade-token-button-contract">${escapeHtml(token.contract)}</span>` : ""}</span>
-      ${ICONS.chevronDown}
-    </button>
-    <input type="hidden" id="trade-${side}" value="${escapeAttribute(selectedContract)}" />
-  `;
-}
-
-function renderTradeTokenPicker(
-  side: TradeTokenSide,
-  selectedContract: string,
-  trackedContracts: ReadonlySet<string>,
-  exclude?: string
-): string {
-  if (tradeTokenPicker !== side) {
-    return "";
-  }
-  const tokens = sortedDexTokens(tradeSnapshot).filter(
-    (token) => token.contract !== exclude
-  );
-  if (tokens.length === 0) {
-    return `
-      <div class="token-picker-list trade-token-picker-list">
-        <div class="trade-token-picker-empty text-sm">No tokens available.</div>
-      </div>
-    `;
-  }
-  return `
-    <div class="token-picker-list trade-token-picker-list">
-      ${tokens.map((token) => {
-      const symbol = tokenSymbol(token);
-      const active = token.contract === selectedContract;
-      return `
-        <button
-          type="button"
-          class="token-picker-item ${active ? "is-active" : ""}"
-          data-pick-trade-token="${side}"
-          data-contract="${escapeAttribute(token.contract)}"
-        >
-          ${renderTokenIcon({
-            contract: token.contract,
-            symbol,
-            icon: token.logoSvg ?? token.logoUrl,
-            tracked: trackedContracts.has(token.contract),
-            className: "token-chooser-icon",
-            background: token.contract === "currency" ? "var(--accent-dim)" : assetGradient(token.contract),
-            size: 28,
-            fontSize: 13
-          })}
-          <span class="token-chooser-info">
-            <span class="token-chooser-sym">${escapeHtml(symbol)}</span>
-            <span class="token-chooser-name">${escapeHtml(assetSubline(token))}</span>
-          </span>
-        </button>
-      `;
-      }).join("")}
-    </div>
-  `;
-}
-
 function renderTradeRoute(quote: DexQuote): string {
-  const contracts = [
-    quote.hops[0]?.fromToken,
-    ...quote.hops.map((hop) => hop.toToken)
-  ].filter((contract): contract is string => Boolean(contract));
-  return contracts
-    .map((contract, index) => {
-      const token = tokenByContract(tradeSnapshot, contract);
-      return `
-        <span class="trade-route-step" title="${escapeAttribute(contract)}">
-          <span>${escapeHtml(tokenSymbol(token) || contract.slice(0, 6))}</span>
-          ${index < contracts.length - 1 ? `<span class="trade-route-arrow">›</span>` : ""}
-        </span>
-      `;
-    })
-    .join("");
+  const contracts = [quote.hops[0]?.fromToken, ...quote.hops.map((hop) => hop.toToken)].filter(
+    (contract): contract is string => Boolean(contract)
+  );
+  const steps = contracts.map(
+    (contract) =>
+      `<span title="${escapeAttribute(contract)}">${escapeHtml(tokenSymbol(tokenByContract(tradeSnapshot, contract)) || contract.slice(0, 6))}</span>`
+  );
+  return `
+    <div class="s-row">
+      <span class="s-row-key">Route</span>
+      <span class="s-row-val trade-route">${steps.join(ICONS.chevronRight)}</span>
+    </div>
+  `;
 }
 
-function renderTradeQuoteSummary(quote: DexQuote): string {
-  if (!tradeSnapshot) {
-    return "";
-  }
-  const fromToken = tokenByContract(tradeSnapshot, tradeFromToken);
-  const toToken = tokenByContract(tradeSnapshot, tradeToToken);
-  const minOut = minReceived(quote, tradeSlippageBps);
-  const priceImpactPct = Number(quote.priceImpact) * 100;
-  const priceImpactClass =
-    priceImpactPct >= 5 ? "danger" : priceImpactPct >= 1.5 ? "warning" : "muted";
-  const blocked = blockedIntermediateToken(tradeSnapshot, quote);
-  const useSupporting = useSupportingFeeRoute(tradeSnapshot, quote);
+function priceImpactTone(percent: number): string | undefined {
+  if (percent >= 5) return "danger";
+  return percent >= 1.5 ? "warning" : undefined;
+}
 
+function renderTradeQuoteSummary(snapshot: WalletDexSnapshotRuntimeResult, quote: DexQuote): string {
+  const from = tokenSymbol(tokenByContract(snapshot, tradeFromToken));
+  const to = tokenSymbol(tokenByContract(snapshot, tradeToToken));
+  const impact = Number(quote.priceImpact) * 100;
+  const blocked = blockedIntermediateToken(snapshot, quote);
+  const notices = [
+    useSupportingFeeRoute(snapshot, quote) &&
+      `<div class="banner banner-warning">One of these tokens takes a fee on every transfer, so you may receive less.</div>`,
+    blocked && `<div class="banner banner-danger">This route passes through ${escapeHtml(blocked)}, which takes a fee on transfers. It cannot be used.</div>`,
+    impact >= 5 && `<div class="banner banner-danger">This swap moves the price a lot. Try a smaller amount.</div>`
+  ].filter(Boolean);
   return `
-    <div class="trade-summary">
-      ${renderSummaryRow("Rate", `1 ${tokenSymbol(fromToken)} ≈ ${formatTradeNumber(Number(quote.amountOut) / Number(quote.amountIn))} ${tokenSymbol(toToken)}`)}
-      ${renderSummaryRow(`Min received (${formatBps(tradeSlippageBps)} slippage)`, `${formatTradeNumber(minOut)} ${tokenSymbol(toToken)}`)}
-      ${renderSummaryRow("Price impact", formatTradePercent(-priceImpactPct, 2), { title: `${priceImpactPct.toFixed(4)}%` }).replace("s-row-val", `s-row-val ${priceImpactClass}`)}
-      ${renderSummaryRow("DEX fee", formatBps(quote.feeBps))}
-      <div class="s-row">
-        <span class="s-row-key">Route</span>
-        <span class="s-row-val trade-route">${renderTradeRoute(quote)}</span>
-      </div>
-      ${quote.hops.length > 1 ? `<div class="banner banner-info text-sm">${quote.hops.length} hops · best route auto-selected.</div>` : ""}
-      ${useSupporting ? `<div class="banner banner-warning text-sm">Using fee-on-transfer compatible route.</div>` : ""}
-      ${blocked ? `<div class="banner banner-danger text-sm">Route unavailable: intermediate token ${escapeHtml(blocked)} is fee-on-transfer.</div>` : ""}
-      ${priceImpactPct >= 5 ? `<div class="banner banner-danger text-sm">Price impact is high. Consider a smaller trade.</div>` : ""}
-    </div>
+    ${renderCard(
+      "",
+      renderSummaryRow("Rate", `1 ${from} ≈ ${formatTradeNumber(Number(quote.amountOut) / Number(quote.amountIn))} ${to}`) +
+        renderSummaryRow("Least you receive", `${formatTradeNumber(minReceived(quote, tradeSlippageBps))} ${to}`) +
+        renderSummaryRow("Price impact", formatTradePercent(-impact, 2), { title: `${impact.toFixed(4)}%`, tone: priceImpactTone(impact) }) +
+        renderSummaryRow("DEX fee", formatBps(quote.feeBps)) +
+        renderTradeRoute(quote)
+    )}
+    ${notices.join("")}
   `;
 }
 
 function renderTradeTab(state: PopupRuntimeState): string {
-  if (tradeStep === "approving") {
-    return renderTradeBusy("Approving token...");
+  switch (tradeStep) {
+    case "form":
+      return renderTradeForm(state);
+    case "review":
+      return renderTradeReview(state);
+    case "approving":
+      return renderWorking("Allowing the DEX to use the token");
+    case "swapping":
+      return renderWorking("Sending swap");
   }
-  if (tradeStep === "swapping") {
-    return renderTradeBusy("Sending swap...");
+}
+
+function renderTradePanel(
+  side: TradeTokenSide,
+  token: WalletDexTokenInfo | null,
+  tracked: ReadonlySet<string>,
+  inputHtml: string
+): string {
+  const button = token && {
+    contract: token.contract,
+    symbol: tokenSymbol(token),
+    icon: token.logoSvg ?? token.logoUrl,
+    tracked: tracked.has(token.contract)
+  };
+  return `
+    <div class="amount-panel">
+      <span class="amount-panel-label">${side === "from" ? "You pay" : "You receive"}</span>
+      <div class="amount-panel-line">
+        ${inputHtml}
+        ${renderTokenButton(button, `data-toggle-trade-token-picker="${side}"`)}
+      </div>
+      ${token
+        ? `<div class="amount-panel-line muted">
+            <span>Balance: ${escapeHtml(formatTradeNumber(token.balance))}</span>
+            ${side === "from" ? `<button type="button" class="text-button" data-trade-max>Max</button>` : ""}
+          </div>`
+        : ""}
+    </div>
+  `;
+}
+
+type TradeAction = { label: string; attribute: "data-approve-trade" | "data-review-trade"; ready: boolean };
+
+/** The one thing the user can do next with the amount as it stands. */
+function tradeAction(from: WalletDexTokenInfo | null, quote: DexQuote | null): TradeAction {
+  const review = (label: string, ready = false): TradeAction => ({ label, attribute: "data-review-trade", ready });
+  if (tradeSnapshotLoading) return review("Loading markets…");
+  if (sortedDexTokens(tradeSnapshot).length < 2) return review("Nothing to trade yet");
+  if (!tradeSnapshot || !quote || !from) return review("Enter an amount");
+  if (fixedUnits(from.balance) < fixedUnits(quote.amountIn)) return review(`Not enough ${tokenSymbol(from)}`);
+  if (blockedIntermediateToken(tradeSnapshot, quote)) return review("Route unavailable");
+  if (fixedUnits(from.allowance) < fixedUnits(quote.amountIn)) {
+    return { label: `Allow ${tokenSymbol(from)}`, attribute: "data-approve-trade", ready: true };
   }
-  if (tradeStep === "review") {
-    return renderTradeReview(state);
-  }
-  return renderTradeForm(state);
+  return review("Review", true);
+}
+
+function renderTradeUnavailable(): string {
+  return `
+    <div class="page">
+      ${renderPageHeader("Swap", { "data-back-home": true })}
+      ${dexAvailabilityStatus === "checking"
+        ? renderWorking("Looking for a DEX")
+        : renderEmpty(ICONS.repeat, "No swaps here", dexAvailabilityError ?? "There is no DEX on this network yet.")}
+    </div>
+  `;
 }
 
 function renderTradeForm(state: PopupRuntimeState): string {
   if (dexAvailabilityStatus !== "available") {
     void ensureDexAvailability(state);
-    return `
-      <div class="settings-wrap">
-        <button class="detail-back" data-back-home>${ICONS.chevronLeft} Home</button>
-        <div class="s-card">
-          <div class="s-card-head">
-            <div>
-              <h3 class="s-card-title">Swap</h3>
-              <p class="s-card-desc">Swap tokens when the DEX is deployed on this network.</p>
-            </div>
-          </div>
-          <div class="s-card-body stack">
-            ${
-              dexAvailabilityStatus === "checking"
-                ? `<div class="send-centered"><div class="spinner"></div><p class="muted text-sm">Checking DEX availability...</p></div>`
-                : `<div class="banner banner-warning">${escapeHtml(dexAvailabilityError ?? "DEX is not deployed on this network yet.")}</div>`
-            }
-          </div>
-        </div>
-      </div>
-    `;
+    return renderTradeUnavailable();
   }
-
-  if (
-    !tradeSnapshotLoading &&
-    (!tradeSnapshot || tradeSnapshotNetworkKey !== dexNetworkKey(state))
-  ) {
+  if (!tradeSnapshotLoading && (!tradeSnapshot || tradeSnapshotNetworkKey !== dexNetworkKey(state))) {
     void loadTradeSnapshot(state);
   }
   normalizeTradeSelection();
 
-  const tokens = sortedDexTokens(tradeSnapshot);
   const fromToken = tokenByContract(tradeSnapshot, tradeFromToken);
   const toToken = tokenByContract(tradeSnapshot, tradeToToken);
-  const { quote, error: quoteError } = currentTradeQuote();
-  const blocked = tradeSnapshot && quote ? blockedIntermediateToken(tradeSnapshot, quote) : null;
-  const needsApproval =
-    Boolean(fromToken && quote && fixedUnits(fromToken.allowance) < fixedUnits(quote.amountIn));
-  const insufficient =
-    Boolean(fromToken && quote && fixedUnits(fromToken.balance) < fixedUnits(quote.amountIn));
-  const canReview =
-    Boolean(quote && !blocked && !needsApproval && !insufficient);
-  const trackedContracts = new Set(state.watchedAssets.map((asset) => asset.contract));
-  const approvalNotice =
-    tradeApprovalNotice && canReview
-      ? `<div class="banner banner-success text-sm">${escapeHtml(tradeApprovalNotice)}</div>`
-      : "";
-  const primaryLabel = tradeSnapshotLoading
-    ? "Loading markets..."
-    : tokens.length < 2
-      ? "No trade tokens"
-      : !quote
-        ? "Enter amount"
-        : insufficient
-          ? `Insufficient ${tokenSymbol(fromToken)}`
-          : blocked
-            ? "Route unavailable"
-            : needsApproval
-              ? `Approve ${tokenSymbol(fromToken)}`
-              : "Review Swap";
+  const { quote, error } = currentTradeQuote();
+  const tracked = new Set(state.watchedAssets.map((asset) => asset.contract));
+  const action = tradeAction(fromToken, quote);
+  const option = (value: number, selected: number, label: string) =>
+    `<option value="${value}" ${value === selected ? "selected" : ""}>${label}</option>`;
 
   return `
-    <div class="settings-wrap trade-wrap">
-      <button class="detail-back" data-back-home>${ICONS.chevronLeft} Home</button>
-
-      <div class="s-card trade-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Swap</h3>
-            <p class="s-card-desc">Swap through ${escapeHtml(DEX_ROUTER)} on ${escapeHtml(state.activeNetworkName ?? "this network")}.</p>
-          </div>
-          <button class="icon-action" data-refresh-trade title="Refresh markets">${ICONS.repeat}</button>
-        </div>
-        <div class="s-card-body stack">
-          ${tradeSnapshotError ? `<div class="banner banner-warning">${escapeHtml(tradeSnapshotError)}</div>` : ""}
-          ${approvalNotice}
-          <div class="trade-panel">
-            <div class="trade-panel-top">
-              <span class="muted text-sm">From</span>
-              ${fromToken ? `<span class="muted text-sm">Balance: <strong>${escapeHtml(formatTradeNumber(fromToken.balance))}</strong> <button class="send-footer-link trade-max" data-trade-max>MAX</button></span>` : ""}
-            </div>
-            <div class="trade-panel-body">
-              <input id="trade-amount" class="trade-amount-input" type="text" inputmode="decimal" autocomplete="off" value="${escapeAttribute(tradeAmount)}" placeholder="0.00" />
-              ${renderTradeTokenButton("from", fromToken, tradeFromToken)}
-            </div>
-            ${renderTradeTokenPicker("from", tradeFromToken, trackedContracts, tradeToToken)}
-          </div>
-
-          <button class="trade-flip" data-trade-flip title="Flip tokens">${ICONS.repeat}</button>
-
-          <div class="trade-panel">
-            <div class="trade-panel-top">
-              <span class="muted text-sm">To</span>
-              ${toToken ? `<span class="muted text-sm">Balance: <strong>${escapeHtml(formatTradeNumber(toToken.balance))}</strong></span>` : ""}
-            </div>
-            <div class="trade-panel-body">
-              <input class="trade-amount-input" value="${quote ? escapeAttribute(formatTradeNumber(quote.amountOut)) : ""}" placeholder="0.00" readonly />
-              ${renderTradeTokenButton("to", toToken, tradeToToken)}
-            </div>
-            ${renderTradeTokenPicker("to", tradeToToken, trackedContracts, tradeFromToken)}
-          </div>
-
-          <div class="trade-settings">
-            <label>
-              Slippage
-              <select id="trade-slippage">
-                ${[50, 100, 300, 500].map((bps) => `<option value="${bps}" ${bps === tradeSlippageBps ? "selected" : ""}>${formatBps(bps)}</option>`).join("")}
-              </select>
-            </label>
-            <label>
-              Deadline
-              <select id="trade-deadline">
-                ${[10, 20, 30, 60].map((minutes) => `<option value="${minutes}" ${minutes === tradeDeadlineMinutes ? "selected" : ""}>${minutes} min</option>`).join("")}
-              </select>
-            </label>
-          </div>
-
-          ${tradeSnapshotLoading ? `<div class="send-centered"><div class="spinner"></div><p class="muted text-sm">Loading markets...</p></div>` : ""}
-          ${quoteError ? `<div class="banner banner-warning text-sm">${escapeHtml(quoteError)}</div>` : ""}
-          ${quote ? renderTradeQuoteSummary(quote) : ""}
-        </div>
+    <div class="page">
+      ${renderPageHeader("Swap", { "data-back-home": true }, renderIconButton("Refresh markets", ICONS.refresh, { "data-refresh-trade": true }))}
+      ${tradeSnapshotError ? `<div class="banner banner-warning">${escapeHtml(tradeSnapshotError)}</div>` : ""}
+      ${tradeApprovalNotice ? `<div class="banner banner-success">${escapeHtml(tradeApprovalNotice)}</div>` : ""}
+      <div class="trade-pair">
+        ${renderTradePanel("from", fromToken, tracked, `<input id="trade-amount" class="amount-input" type="text" inputmode="decimal" autocomplete="off" value="${escapeAttribute(tradeAmount)}" placeholder="0" aria-label="Amount to pay" />`)}
+        <button type="button" class="trade-flip" data-trade-flip aria-label="Swap the two tokens" title="Swap the two tokens">${ICONS.flip}</button>
+        ${renderTradePanel("to", toToken, tracked, `<output class="amount-input">${quote ? escapeHtml(formatTradeNumber(quote.amountOut)) : `<span class="muted">0</span>`}</output>`)}
       </div>
-
-      <button class="full-width" ${canReview || needsApproval ? (tradeSnapshotLoading ? "disabled" : "") : "disabled"} ${needsApproval ? "data-approve-trade" : "data-review-trade"}>
-        ${primaryLabel}
-      </button>
+      ${error ? `<div class="banner banner-warning">${escapeHtml(error)}</div>` : ""}
+      ${tradeSnapshot && quote ? renderTradeQuoteSummary(tradeSnapshot, quote) : ""}
+      <details id="trade-settings" class="disclosure">
+        <summary>Slippage ${formatBps(tradeSlippageBps)} · valid for ${tradeDeadlineMinutes} min</summary>
+        <div class="field-pair">
+          <label>
+            Slippage
+            <select id="trade-slippage">${[50, 100, 300, 500].map((bps) => option(bps, tradeSlippageBps, formatBps(bps))).join("")}</select>
+          </label>
+          <label>
+            Valid for
+            <select id="trade-deadline">${[10, 20, 30, 60].map((minutes) => option(minutes, tradeDeadlineMinutes, `${minutes} min`)).join("")}</select>
+          </label>
+        </div>
+      </details>
+      <footer class="page-actions">
+        <button type="button" class="button${action.attribute === "data-approve-trade" ? " sign" : ""}" ${action.attribute} ${action.ready ? "" : "disabled"}>${escapeHtml(action.label)}</button>
+      </footer>
     </div>
   `;
 }
@@ -4299,56 +2657,35 @@ function renderTradeReview(state: PopupRuntimeState): string {
     tradeStep = "form";
     return renderTradeForm(state);
   }
-  const fromToken = tokenByContract(tradeSnapshot, tradeFromToken);
-  const toToken = tokenByContract(tradeSnapshot, tradeToToken);
   const quote = tradeQuoteForReview;
+  const from = tokenSymbol(tokenByContract(tradeSnapshot, tradeFromToken));
+  const to = tokenSymbol(tokenByContract(tradeSnapshot, tradeToToken));
   const minOut = (tradeKwargsForReview.amountOutMin as { __fixed__: string }).__fixed__;
-  const chiLabel = tradeEstimate
-    ? formatChiWithXianCost(tradeEstimate.estimated, tradeChiRate) ?? "Not available"
-    : "Not available";
-  const fn =
-    tradeKwargsForReview.path instanceof Array && tradeKwargsForReview.path.length > 0
-      ? tradeSnapshot && useSupportingFeeRoute(tradeSnapshot, quote)
-        ? "swapExactTokensForTokensSupportingFeeOnTransferTokens"
-        : "swapExactTokensForTokens"
-      : "swapExactTokensForTokens";
+  const impact = Number(quote.priceImpact) * 100;
+  const fee = tradeEstimate ? formatChiWithXianCost(tradeEstimate.estimated, tradeChiRate) : null;
 
   return `
-    <div class="settings-wrap">
-      <button class="detail-back" data-edit-trade>${ICONS.chevronLeft} Edit</button>
-
-      <div class="s-card">
-        <div class="s-card-head">
-          <div><h3 class="s-card-title">Swap summary</h3></div>
-        </div>
-        <div class="s-card-body">
-          ${renderSummaryRow("From", `${formatTradeNumber(quote.amountIn)} ${tokenSymbol(fromToken)}`)}
-          ${renderSummaryRow("To", `~${formatTradeNumber(quote.amountOut)} ${tokenSymbol(toToken)}`)}
-          ${renderSummaryRow("Minimum received", `${formatTradeNumber(minOut)} ${tokenSymbol(toToken)}`)}
-          ${renderSummaryRow("Price impact", formatTradePercent(-(Number(quote.priceImpact) * 100), 2))}
-          <div class="s-section-label">Route</div>
-          <div class="s-row">
-            <span class="s-row-key">Path</span>
-            <span class="s-row-val trade-route">${renderTradeRoute(quote)}</span>
-          </div>
-          <div class="s-section-label">Transaction</div>
-          ${renderSummaryRow("Contract", DEX_ROUTER)}
-          ${renderSummaryRow("Function", fn)}
-        </div>
+    <div class="page">
+      ${renderPageHeader("Review", { "data-edit-trade": true })}
+      <div class="statement">
+        <span class="muted">Swap ${escapeHtml(formatTradeNumber(quote.amountIn))} ${escapeHtml(from)} for about</span>
+        <strong>${escapeHtml(formatTradeNumber(quote.amountOut))} ${escapeHtml(to)}</strong>
+        <span class="muted">at least ${escapeHtml(formatTradeNumber(minOut))} ${escapeHtml(to)}</span>
       </div>
-
-      ${renderTransactionFeeCard(chiLabel)}
-
-      <button class="full-width" data-send-trade>Send Swap</button>
-    </div>
-  `;
-}
-
-function renderTradeBusy(label: string): string {
-  return `
-    <div class="send-centered">
-      <div class="spinner"></div>
-      <p class="muted text-sm">${escapeHtml(label)}</p>
+      ${renderCard(
+        "Swap summary",
+        `
+          ${renderSummaryRow("Price impact", formatTradePercent(-impact, 2), { tone: priceImpactTone(impact) })}
+          ${renderTradeRoute(quote)}
+          ${renderSummaryRow("Contract", DEX_ROUTER)}
+          ${renderSummaryRow("Function", tradeSwapFunction(tradeSnapshot, quote))}
+        `
+      )}
+      ${renderFeeCard(fee ?? "Not available")}
+      <footer class="page-actions">
+        <button type="button" class="button secondary" data-edit-trade>Edit</button>
+        <button type="button" class="button sign" data-send-trade>Send swap</button>
+      </footer>
     </div>
   `;
 }
@@ -4373,36 +2710,6 @@ function captureTradeFormState(): void {
     if (Number.isFinite(parsed) && parsed > 0) {
       tradeDeadlineMinutes = parsed;
     }
-  }
-}
-
-function renderPreservingTradeAmountFocus(state: PopupRuntimeState): void {
-  const input = root.querySelector<HTMLInputElement>("#trade-amount");
-  const shouldRestore = document.activeElement === input;
-  const start = shouldRestore ? input?.selectionStart ?? input?.value.length ?? null : null;
-  const end = shouldRestore ? input?.selectionEnd ?? input?.value.length ?? null : null;
-
-  render(state);
-
-  if (!shouldRestore) {
-    return;
-  }
-  const nextInput = root.querySelector<HTMLInputElement>("#trade-amount");
-  if (!nextInput) {
-    return;
-  }
-  nextInput.focus({ preventScroll: true });
-  if (start == null || end == null) {
-    return;
-  }
-  const nextLength = nextInput.value.length;
-  try {
-    nextInput.setSelectionRange(
-      Math.min(start, nextLength),
-      Math.min(end, nextLength)
-    );
-  } catch {
-    // Some embedded browser inputs do not support selection restoration.
   }
 }
 
@@ -4646,2105 +2953,1015 @@ async function handleTradeSend(state: PopupRuntimeState): Promise<void> {
 }
 
 /* ═══════════════════════════════════════════════════════════
-   SECURITY TAB
+   SETTINGS TAB
    ═══════════════════════════════════════════════════════════ */
 
-function renderSecurityTab(state: PopupRuntimeState): string {
-  const networkWarnings: string[] = [];
-  if (state.networkStatus === "mismatch") {
-    networkWarnings.push(
-      `<div class="banner banner-danger">Chain mismatch detected. Verify RPC URL and chain ID before approving transactions.</div>`
-    );
-  } else if (state.networkStatus === "unreachable") {
-    networkWarnings.push(
-      `<div class="banner banner-warning">RPC unreachable. Signing uses the configured preset, but live chain checks are unavailable.</div>`
-    );
-  }
+const THEME_ICONS: Record<Theme, string> = { system: ICONS.palette, light: ICONS.sun, dark: ICONS.moon };
+const SHELL_MODE_ICONS: Record<WalletShellMode, string> = { popup: ICONS.wallet, sidePanel: ICONS.panel };
 
-  return `
-    <div class="settings-wrap">
-      <section class="s-card">
-        <div class="s-card-head"><h3 class="s-card-title">Private XIAN</h3></div>
-        <div class="s-card-body"><a class="private-manage-link" href="private-payments.html#manage" target="_blank" rel="noopener">Manage private XIAN</a></div>
-      </section>
-      ${networkWarnings.join("")}
-      <div class="s-card">
-        <div class="s-card-head"><div><h3 class="s-card-title">Hybrid account security</h3>
-          <p class="s-card-desc">Create a new hybrid address, or enroll an existing address on a migration network. Enrollment keeps the address and balances and replaces its signing keys.</p></div></div>
-        <div class="s-card-body stack">
-          <p class="muted text-sm">Save the encrypted master backup offline and keep its password separately. It restores spending and recovery. Reopen it before submitting. Fund the displayed native address for registration on metered networks.</p>
-          <label>Account address <input id="account-sender" value="${escapeAttribute(state.publicKey ?? '')}" /></label>
-          <label>Operation <select id="account-operation"><option value="create">Create a native hybrid account</option><option value="enroll">Enroll this existing account (migration networks)</option><option value="rotate">Replace active and recovery keys</option><option value="recover">Recover using a master backup</option></select></label>
-          <label>Current credential file (master or recovery for key changes, master or active for restore) <input id="account-authority" type="file" accept=".json" /></label>
-          <label>Current backup password <input id="account-old-password" type="password" autocomplete="off" /></label>
-          <button class="secondary full-width" data-account-action="begin">1. Prepare new keys</button>
-          <label>New master backup password (at least 12 characters) <input id="account-password" type="password" autocomplete="new-password" /></label>
-          <button class="secondary full-width" data-account-action="export">2. Save master backup</button>
-          <label>Reopen master backup <input id="account-master" type="file" accept=".json" /></label>
-          <button class="secondary full-width" data-account-action="verify">Verify master backup</button>
-          <button class="full-width" data-account-action="submit" disabled>3. Submit verified transition</button>
-          <p class="muted text-sm">Submission may still be pending. Check the committed account before using the new keys. Keep the previous and replacement master backups until commitment is confirmed.</p>
-          <button class="secondary full-width" data-account-action="status">Check committed account</button>
-          <button class="secondary full-width" data-account-action="retry">Retry saved transaction</button>
-          <button class="secondary full-width" data-account-action="archive">Archive failed attempt (retain its keys)</button>
-          <p class="muted text-sm">Archiving does not cancel a broadcast. Its keys stay in the encrypted wallet in case it commits later.</p>
-          <button class="secondary full-width" data-account-action="activate">Use confirmed account</button>
-          <button class="secondary full-width" data-account-action="restore">Restore current account credential</button>
-          <p class="muted text-sm">On a new device, create a local wallet first, connect to the original chain, then restore the master file here. An encrypted active credential can restore spending access. Recovery creates one replacement master backup that must be saved and verified.</p>
-          <p id="account-result" role="status"></p>
-        </div>
-      </div>
-
-
-      <!-- Status -->
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Status</h3>
-            <p class="s-card-desc">Wallet and network overview.</p>
-          </div>
-        </div>
-        <div class="s-card-body">
-          <div class="s-row">
-            <span class="s-row-key">Preset</span>
-            <span class="s-row-val">${escapeHtml(state.activeNetworkName ?? "Unknown")}</span>
-          </div>
-          <div class="s-row">
-            <span class="s-row-key">Chain</span>
-            <span class="s-row-val">${escapeHtml(state.chainId ?? "Unreachable")}</span>
-          </div>
-          <div class="s-row">
-            <span class="s-row-key">Network</span>
-            <span class="s-row-val">${escapeHtml(networkStatusLabel(state))}</span>
-          </div>
-        </div>
-      </div>
-
-      ${state.seedSource === "mnemonic" || state.accounts.length > 1 ? renderAccountsCard(state) : ""}
-
-      <!-- Networks -->
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Networks</h3>
-            <p class="s-card-desc">Saved RPC configurations.</p>
-          </div>
-          <button class="ghost-sm" data-new-network>Add</button>
-        </div>
-        <div class="s-card-body">
-          ${state.networkPresets.map((p) => renderPresetItem(state, p)).join("")}
-          ${renderNetworkEditor(state)}
-        </div>
-      </div>
-
-      <!-- Security -->
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Security</h3>
-            <p class="s-card-desc">${escapeHtml(state.seedSource === "mnemonic" ? "Seed-backed wallet" : "Private key wallet")}.</p>
-          </div>
-        </div>
-        <div class="s-card-body stack">
-          ${renderExportSection(state)}
-        </div>
-      </div>
-
-      <!-- Open behavior -->
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Open behavior</h3>
-            <p class="s-card-desc">${escapeHtml(shellModeLabel(state.shellMode))}</p>
-          </div>
-        </div>
-        <div class="s-card-body">
-          <div class="segmented tab-bar" role="tablist" aria-label="Wallet open behavior">
-            <button type="button" class="tab-button ${state.shellMode === "popup" ? "is-active" : ""}" data-shell-mode="popup">
-              Popup
-            </button>
-            <button type="button" class="tab-button ${state.shellMode === "sidePanel" ? "is-active" : ""}" data-shell-mode="sidePanel">
-              Side panel
-            </button>
-          </div>
-          <p class="muted text-sm" style="margin-top: 8px">Approval requests always open in a dedicated window.</p>
-        </div>
-      </div>
-
-      <!-- Backup -->
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Backup</h3>
-            <p class="s-card-desc">Export or import wallet data.</p>
-          </div>
-        </div>
-        <div class="s-card-body stack">
-          <form id="export-wallet-form" class="stack">
-            <label>
-              Backup password
-              <input id="backup-password" type="password" required autocomplete="new-password" />
-            </label>
-            <div style="display: flex; gap: 8px">
-              <button type="submit" class="secondary full-width">Export</button>
-              <button type="button" class="secondary full-width" data-import-trigger>Import</button>
-            </div>
-          </form>
-          <p class="muted text-sm">Export creates encrypted backup JSON for your ${escapeHtml(state.seedSource === "mnemonic" ? "seed and all accounts" : "private key")}. Import decrypts the backup in the wallet UI.</p>
-        </div>
-      </div>
-
-
-      <!-- Auto-lock -->
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Auto-lock</h3>
-            <p class="s-card-desc">Lock the wallet after 5 minutes of inactivity.</p>
-          </div>
-        </div>
-        <div class="s-card-body">
-          <div class="s-row" style="cursor: pointer" data-toggle-auto-lock>
-            <span class="s-row-key">Auto-lock</span>
-            <span class="s-row-val">${autoLockEnabled ? "Enabled" : "Disabled"}</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Danger zone -->
-      <div class="s-card">
-        <div class="s-card-head">
-          <div>
-            <h3 class="s-card-title">Danger zone</h3>
-            <p class="s-card-desc">Destructive actions that cannot be undone.</p>
-          </div>
-        </div>
-        <div class="s-card-body stack">
-          ${
-            confirmWalletRemoval
-              ? `
-                <div class="banner banner-danger">Are you sure? This permanently removes the wallet and all accounts. Make sure you have your recovery seed backed up.</div>
-                <div style="display: flex; gap: 8px">
-                  <button class="ghost full-width" data-confirm-remove style="color: var(--danger); border-color: rgba(255,77,79,0.2)">Yes, remove wallet</button>
-                  <button class="ghost full-width" data-cancel-remove>Cancel</button>
-                </div>
-              `
-              : `
-                <p class="muted text-sm">This permanently removes the wallet from the extension. Make sure you have backed up your recovery seed before proceeding.</p>
-                <button class="ghost full-width" data-remove-wallet style="margin-top: 8px; color: var(--danger); border-color: rgba(255,77,79,0.2)">Remove wallet</button>
-              `
-          }
-        </div>
-      </div>
-
-      <p class="muted text-sm" style="text-align: center; opacity: 0.5; margin-top: 4px">v${escapeHtml(chrome.runtime.getManifest().version)}</p>
-    </div>
-  `;
-}
-
-function renderAccountsCard(state: PopupRuntimeState): string {
-  return `
-    <!-- Accounts -->
-    <div class="s-card">
-      <div class="s-card-head">
-        <div>
-          <h3 class="s-card-title">Accounts</h3>
-          <p class="s-card-desc">${state.accounts.length} stored accounts.</p>
-        </div>
-      </div>
-      <div class="s-card-body stack">
-        ${state.accounts
-          .map((a) => {
-            if (renamingAccountIndex === a.index) {
-              return `
-                <div class="account-menu-rename">
-                  <input class="account-rename-input" data-rename-input="${a.index}" value="${escapeAttribute(a.name)}" />
-                  <button class="ghost-sm" data-save-rename="${a.index}">Save</button>
-                  <button class="ghost-sm" data-cancel-rename>Cancel</button>
-                </div>
-              `;
-            }
-            if (confirmDeleteAccountIndex === a.index) {
-              return `
-                <div class="contact-edit-row" style="flex-direction: column; align-items: stretch; gap: 8px">
-                  <div class="banner banner-warning">Remove <strong>${escapeHtml(a.name)}</strong>? Keep a full wallet backup and any hybrid account backups before removing it.</div>
-                  <div style="display: flex; gap: 8px">
-                    <button class="ghost-sm full-width" data-confirm-delete-account="${a.index}" style="color: var(--danger)">Remove</button>
-                    <button class="ghost-sm full-width" data-cancel-delete-account>Cancel</button>
-                  </div>
-                </div>
-              `;
-            }
-            return `
-              <div class="contact-edit-row">
-                <div style="flex: 1; min-width: 0">
-                  <div class="text-sm">${escapeHtml(a.name)} ${a.index === state.activeAccountIndex ? `<span class="pill pill-strong">Active</span>` : ""}</div>
-                  <div class="muted text-sm mono" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${escapeHtml(a.publicKey)}</div>
-                </div>
-                <div class="inline-actions">
-                  <button class="icon-action" data-rename-account="${a.index}" title="Rename">${ICONS.pencil}</button>
-                  ${a.index !== 0 ? `<button class="icon-action" data-delete-account="${a.index}" title="Remove">${ICONS.trash}</button>` : ""}
-                </div>
-              </div>
-            `;
-          })
-          .join("")}
-      </div>
-    </div>
-  `;
-}
-
-function renderExportSection(state: PopupRuntimeState): string {
-  const hasMnemonic = state.hasRecoveryPhrase;
-  const anyRevealed = !!generatedMnemonic || !!revealedMnemonic || !!revealedPrivateKey;
-
-  // Revealed secrets
-  const secrets: string[] = [];
-  if (generatedMnemonic) {
-    secrets.push(renderPhraseCard("Write this down now", generatedMnemonic, "warning"));
-  }
-  if (revealedMnemonic && revealedMnemonic !== generatedMnemonic) {
-    secrets.push(renderPhraseCard("Recovery seed", revealedMnemonic, "info"));
-  }
-  if (revealedPrivateKey) {
-    secrets.push(renderSecretCard("Private key", revealedPrivateKey));
-  }
-
-  if (anyRevealed) {
-    return `
-      ${secrets.join("")}
-      <button class="secondary full-width" data-hide-secrets>Hide</button>
-    `;
-  }
-
-  return `
-    <form id="export-form" class="stack">
-      <label>
-        Password
-        <input id="export-password" type="password" required autocomplete="current-password" />
-      </label>
-      <div style="display: flex; gap: 8px">
-        ${hasMnemonic ? `<button type="submit" class="secondary full-width" data-export-mnemonic>Show seed</button>` : ""}
-        <button type="submit" class="secondary full-width" data-export-private-key>Show private key</button>
-      </div>
-    </form>
-  `;
-}
-
-function renderPresetItem(
-  state: PopupRuntimeState,
-  preset: PopupState["networkPresets"][number]
-): string {
-  const isActive = preset.id === state.activeNetworkId;
-
-  return `
-    <div class="preset-item">
-      <div class="preset-head">
-        <div class="preset-name">
-          ${escapeHtml(preset.name)}
-          ${isActive ? `<span class="pill pill-strong">Active</span>` : ""}
-        </div>
-        <div class="inline-actions">
-          ${!isActive ? `<button class="ghost-sm" data-switch-network="${escapeAttribute(preset.id)}">Use</button>` : ""}
-          ${!preset.builtin ? `<button class="ghost-sm" data-edit-network="${escapeAttribute(preset.id)}">Edit</button>` : ""}
-          ${!preset.builtin ? `<button class="ghost-sm" data-delete-network="${escapeAttribute(preset.id)}">Delete</button>` : ""}
-        </div>
-      </div>
-      <div class="preset-detail">
-        ${escapeHtml(preset.rpcUrl)}
-        ${preset.allowInsecureHttp ? `<span class="pill pill-warning">HTTP allowed</span>` : ""}
-      </div>
-    </div>
-  `;
-}
-
-function renderNetworkEditor(state: PopupRuntimeState): string {
-  if (!networkDraft) {
-    return "";
-  }
-
-  return `
-    <form id="network-form" class="surface stack" style="margin-top: 12px">
-      <h3>${escapeHtml(networkDraft.id ? "Edit preset" : "New preset")}</h3>
-      <label>
-        Name
-        <input id="network-name" value="${escapeAttribute(networkDraft.name)}" />
-      </label>
-      <label>
-        Expected chain ID
-        <input id="network-chain-id" value="${escapeAttribute(networkDraft.chainId)}" placeholder="Optional, e.g. xian-local-1" />
-      </label>
-      <label>
-        RPC URL
-        <input id="network-rpc-url" value="${escapeAttribute(networkDraft.rpcUrl)}" />
-      </label>
-      <label>
-        Dashboard URL
-        <input id="network-dashboard-url" value="${escapeAttribute(networkDraft.dashboardUrl)}" />
-      </label>
-      <label class="inline-check">
-        <input id="network-allow-insecure-http" type="checkbox" ${networkDraft.allowInsecureHttp ? "checked" : ""} />
-        <span>Allow HTTP data transfers</span>
-      </label>
-      <label class="inline-check">
-        <input id="network-make-active" type="checkbox" ${networkDraft.makeActive ? "checked" : ""} />
-        <span>Use this preset immediately</span>
-      </label>
-      <div class="action-row">
-        <button type="submit">${escapeHtml(networkDraft.id ? "Save" : "Create")}</button>
-        <button type="button" class="ghost" data-cancel-network>Cancel</button>
-      </div>
-      ${
-        state.activeNetworkId && networkDraft.id === state.activeNetworkId
-          ? `<p class="muted text-sm">This edits the currently active preset.</p>`
-          : ""
-      }
-    </form>
-  `;
-}
-
-function renderSecretCard(title: string, secret: string): string {
-  return `
-    <div class="banner banner-info copyable-secret" data-copy-secret="${escapeAttribute(secret)}" title="Click to copy">
-      <strong>${escapeHtml(title)}</strong>
-      <div class="recovery-phrase">${escapeHtml(secret)}</div>
-    </div>
-  `;
-}
-
-function renderPhraseCard(
-  title: string,
-  phrase: string,
-  tone: "warning" | "info"
-): string {
-  return `
-    <div class="banner banner-${tone} copyable-secret" data-copy-secret="${escapeAttribute(phrase)}" title="Click to copy">
-      <strong>${escapeHtml(title)}</strong>
-      <div class="recovery-phrase">${escapeHtml(phrase)}</div>
-    </div>
-  `;
-}
-
-/* ── Network helpers ───────────────────────────────────────── */
-
-function toneForNetworkStatus(
-  status: PopupRuntimeState["networkStatus"]
-): "info" | "warning" | "danger" {
-  switch (status) {
-    case "ready":
-      return "info";
-    case "unreachable":
-      return "warning";
-    case "mismatch":
-      return "danger";
+function renderSettings(state: PopupRuntimeState): string {
+  switch (settingsPage) {
+    case null:
+      return renderSettingsRoot({
+        accountCount: state.accounts.length,
+        accountsSwitchable: canSwitchAccounts(state),
+        contactCount: contacts.length,
+        hasRecoveryPhrase: state.hasRecoveryPhrase,
+        phraseUnsaved: isPhraseUnsaved(),
+        autoLock: autoLockEnabled,
+        networkName: state.activeNetworkName ?? "Unknown",
+        networkStatus: state.networkStatus,
+        explorerUrl: state.dashboardUrl ? `${state.dashboardUrl.replace(/\/+$/, "")}/explorer` : null,
+        theme: loadTheme(),
+        shellMode: state.shellMode,
+        version: chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version
+      });
+    case "accounts":
+      return renderAccountsPage(state, renamingAccountIndex);
+    case "contacts":
+      return renderContactsPage(contacts);
+    case "phrase":
+    case "privateKey":
+      return renderSecretPage(settingsPage, revealedSecret);
+    case "backup":
+      return renderBackupPage();
+    case "hybrid":
+      return renderHybridPage(state.publicKey ?? "");
+    case "networks":
+      return networkDraft ? renderNetworkForm(networkDraft) : renderNetworksPage(state);
+    case "appearance":
+      return renderSettingsPage("appearance", renderChoices(THEME_LABELS, loadTheme(), "data-theme-choice", THEME_ICONS));
+    case "window":
+      return renderSettingsPage(
+        "window",
+        `${renderChoices(SHELL_MODE_LABELS, state.shellMode, "data-shell-mode", SHELL_MODE_ICONS)}
+         <p class="hint">Requests from sites always open in a window of their own.</p>`
+      );
+    case "remove":
+      return renderRemovePage(state.hasRecoveryPhrase, isPhraseUnsaved());
   }
 }
 
-function networkStatusLabel(state: PopupRuntimeState): string {
-  switch (state.networkStatus) {
-    case "ready":
-      return "Ready";
-    case "unreachable":
-      return "RPC unreachable";
-    case "mismatch":
-      return "Chain mismatch";
-  }
+/** Pages open from the settings list, and from wherever they are needed. */
+function openSettingsPage(page: SettingsPage): void {
+  settingsReturn = { tab: activeTab };
+  settingsPage = page;
+  activeTab = "security";
+  overlay = null;
+  clearFlash();
+  render(currentState);
+}
+
+function closeSettingsPage(): void {
+  settingsPage = null;
+  revealedSecret = null;
+  renamingAccountIndex = null;
+  networkDraft = null;
+  activeTab = settingsReturn.tab;
+  clearFlash();
+  render(currentState);
 }
 
 /* ═══════════════════════════════════════════════════════════
    EVENT BINDING
    ═══════════════════════════════════════════════════════════ */
 
+/** Runs the handler for a click on any element the selector matches. */
+function onClick(selector: string, handler: (element: HTMLElement) => void): void {
+  for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+    element.addEventListener("click", () => handler(element));
+  }
+}
+
+/** Runs the handler instead of submitting; the browser has checked required fields by then. */
+function onSubmit(selector: string, handler: (form: HTMLFormElement) => void | Promise<void>): void {
+  root.querySelector<HTMLFormElement>(selector)?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void withErrorFlash(async () => handler(event.currentTarget as HTMLFormElement));
+  });
+}
+
+/** Overlays close by their first button, by Escape, and by a click beside them. */
+function bindOverlayDismissal(): void {
+  root.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (overlay && (target.closest("[data-dismiss]") || target.matches(".app-dialog-backdrop"))) {
+      closeOverlay();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (overlay && event.key === "Escape") {
+      event.preventDefault();
+      closeOverlay();
+    }
+  });
+}
+
+async function copySecret(secret: string): Promise<void> {
+  await navigator.clipboard.writeText(secret);
+  setFlash("Copied.", "success");
+}
+
+function bindPhraseScreen(): void {
+  const finish = (saved: boolean) => {
+    generatedMnemonic = null;
+    phraseUncovered = false;
+    setPhraseUnsaved(!saved);
+    render(currentState);
+  };
+  onClick("[data-uncover-phrase]", () => {
+    phraseUncovered = true;
+    render(currentState);
+  });
+  onClick("[data-copy-secret]", (button) => void withErrorFlash(() => copySecret(button.dataset.copySecret!)));
+  onClick("[data-phrase-saved]", () => finish(true));
+  onClick("[data-phrase-later]", () => finish(false));
+}
+
 function bindSetupEvents(): void {
   bindBackupFileChooser("#setup-backup-file", "#setup-backup-json");
+  onClick("[data-setup-mode]", (button) => {
+    clearFlash();
+    setupMode = button.dataset.setupMode as SetupMode;
+    render(currentState);
+    root.querySelector<HTMLElement>("#setup-form textarea, #setup-form input")?.focus();
+  });
+  onSubmit("#setup-form", () => (setupMode === "importBackup" ? importBackup("#setup-backup-json", "#setup-password") : createWallet()));
+}
 
-  for (const button of root.querySelectorAll<HTMLButtonElement>(
-    "[data-setup-mode]"
-  )) {
-    button.addEventListener("click", () => {
-      clearFlash();
-      setSetupMode(button.dataset.setupMode as SetupMode);
-    });
+/** Replaces whatever wallet there is with the one in the backup. */
+async function importBackup(jsonSelector: string, passwordSelector: string): Promise<void> {
+  await sendRuntimeMessage<PopupState>({
+    type: "wallet_import_backup",
+    backup: parseWalletBackupJson(value(jsonSelector)),
+    password: value(passwordSelector)
+  });
+  setPhraseUnsaved(false);
+  settingsPage = null;
+  activeTab = "home";
+  resetSendState();
+  await refresh({ tone: "success", message: "Wallet imported." });
+}
+
+async function createWallet(): Promise<void> {
+  if (value("#setup-password") !== value("#setup-confirm")) {
+    setFlash("The two passwords differ.", "warning");
+    root.querySelector<HTMLInputElement>("#setup-confirm")?.select();
+    return;
   }
+  const result = await sendRuntimeMessage<WalletCreateRuntimeResult>({
+    type: "wallet_create",
+    password: value("#setup-password"),
+    createWithMnemonic: setupMode !== "importPrivateKey",
+    mnemonic: value("#setup-mnemonic") || undefined,
+    privateKey: value("#setup-private-key") || undefined,
+    networkName: value("#setup-network-name") || undefined,
+    expectedChainId: value("#setup-expected-chain-id") || undefined,
+    rpcUrl: value("#setup-rpc-url") || undefined,
+    dashboardUrl: value("#setup-dashboard-url") || undefined,
+    allowInsecureHttp: checked("#setup-allow-insecure-http")
+  });
 
-  root
-    .querySelector<HTMLFormElement>("#setup-form")
-    ?.addEventListener("submit", (event) => {
-      event.preventDefault();
-      void withErrorFlash(async () => {
-        if (setupMode === "importBackup") {
-          const backup = parseWalletBackupJson(value("#setup-backup-json"));
-          await sendRuntimeMessage<PopupState>({
-            type: "wallet_import_backup",
-            backup,
-            password: value("#setup-password")
-          });
-          generatedMnemonic = null;
-          revealedMnemonic = null;
-          activeTab = "home";
-          resetSendState();
-          await refresh({
-            tone: "success",
-            message: "Wallet imported."
-          });
-          return;
-        }
-
-        const result = await sendRuntimeMessage<WalletCreateRuntimeResult>({
-          type: "wallet_create",
-          password: value("#setup-password"),
-          createWithMnemonic: setupMode !== "importPrivateKey",
-          mnemonic:
-            setupMode === "importMnemonic"
-              ? value("#setup-mnemonic") || undefined
-              : undefined,
-          privateKey:
-            setupMode === "importPrivateKey"
-              ? value("#setup-private-key") || undefined
-              : undefined,
-          networkName: value("#setup-network-name") || undefined,
-          expectedChainId: value("#setup-expected-chain-id") || undefined,
-          rpcUrl: value("#setup-rpc-url") || undefined,
-          dashboardUrl: value("#setup-dashboard-url") || undefined,
-          allowInsecureHttp: checked("#setup-allow-insecure-http")
-        });
-
-        currentState = result.popupState;
-        generatedMnemonic = result.generatedMnemonic ?? null;
-        revealedMnemonic = result.generatedMnemonic ?? null;
-        activeTab = generatedMnemonic ? "security" : "home";
-        setFlash(
-          generatedMnemonic
-            ? "Wallet created. Write down the recovery seed before closing this popup."
-            : `Wallet imported from ${result.importedSeedSource === "mnemonic" ? "recovery seed" : "private key"}.`,
-          "success"
-        );
-        balancesLoading =
-          currentState.unlocked &&
-          (currentState.watchedAssets.length > 0 ||
-            visibleDetectedAssets(currentState).length > 0);
-        render(currentState);
-        void syncBalanceSubscriptions();
-        void refreshDetectedAssets();
-        void refreshBalances();
-      });
-    });
+  currentState = result.popupState;
+  generatedMnemonic = result.generatedMnemonic ?? null;
+  // Until the user says otherwise: closing the popup now must not lose the reminder.
+  setPhraseUnsaved(generatedMnemonic !== null);
+  activeTab = "home";
+  if (!generatedMnemonic) {
+    setFlash("Wallet imported.", "success");
+  }
+  balancesLoading =
+    currentState.unlocked &&
+    (currentState.watchedAssets.length > 0 || visibleDetectedAssets(currentState).length > 0);
+  render(currentState);
+  void syncBalanceSubscriptions();
+  void refreshDetectedAssets();
+  void refreshBalances();
 }
 
 function bindUnlockedEvents(state: PopupRuntimeState): void {
-  for (const button of root.querySelectorAll<HTMLButtonElement>("[data-account-action]")) {
-    button.addEventListener("click", () => { void (async () => {
-      const result = root.querySelector<HTMLElement>("#account-result")!;
-      const submit = root.querySelector<HTMLButtonElement>('[data-account-action="submit"]')!;
-      const action = button.dataset.accountAction as "begin" | "export" | "verify" | "submit" | "status" | "retry" | "restore" | "activate" | "archive";
-      const readFile = async (id: string) => {
-        const f = root.querySelector<HTMLInputElement>(id)?.files?.[0];
-        if (!f || f.size > 100000) throw new Error("Choose the saved account backup file (maximum 100 KB).");
-        return f.text();
-      };
-      button.disabled = true; result.textContent = "Working…";
-      try {
-        const role = button.dataset.role as "active" | "recovery" | undefined;
-        const operation = value("#account-operation") as "create" | "enroll" | "rotate" | "recover";
-        if (action === "begin" || action === "verify") submit.disabled = true;
-        const needsCurrentCredential = action === "restore" ||
-          (action === "begin" && (operation === "rotate" || operation === "recover"));
-        const file = needsCurrentCredential ? await readFile("#account-authority") :
-          action === "verify" ? await readFile("#account-master") : undefined;
-        const response = await sendRuntimeMessage<string | ({
-          ready?: boolean;
-          sender?: string;
-          status?: string;
-        } & Partial<Pick<TransactionSubmission, "submitted" | "admission" | "finalized" | "message">>)>({
-          type: "wallet_account_security",
-          input: {
-            action, operation, role, file, sender: value("#account-sender"),
-            password: needsCurrentCredential ? value("#account-old-password") : value("#account-password")
-          }
-        });
-        if (action === "export" && typeof response === "string") {
-          downloadJsonText(response, `xian-account-master-${new Date().toISOString().slice(0,10)}.json`);
-          result.textContent = "Saved. Reopen this file and verify it below.";
-        } else {
-          if (typeof response !== "string" && response.sender) root.querySelector<HTMLInputElement>("#account-sender")!.value = response.sender;
-          if (typeof response !== "string" && response.ready) submit.disabled = false;
-          if (action === "submit" || action === "retry") {
-            const refused = typeof response !== "string" && !response.finalized
-              && (response.submitted === false || response.admission === "rejected");
-            result.textContent = refused
-              ? `Submission rejected: ${response.message ?? "Check status or archive the failed attempt."}`
-              : "Submission attempted. Check the committed account and keep your backups.";
-          } else {
-            result.textContent = typeof response !== "string" && response.status
-              ? `Account status: ${response.status}`
-              : "Backup step complete.";
-          }
-          if (action === "restore" || action === "activate") { result.textContent += " Reopen the wallet to refresh the selected account."; }
-        }
-      } catch (error) { result.textContent = error instanceof Error ? error.message : String(error); }
-      finally { if (action !== "submit") button.disabled = false; }
-    })(); });
-  }
+  bindImageFallbacks();
+  bindShell(state);
+  bindHome(state);
+  bindManageAssets(state);
+  bindAsset();
+  bindTrade(state);
+  bindSimpleSend(state);
+  bindContractCall(state);
+  bindSendReview(state);
+  bindActivity(state);
+  bindApps();
+  bindApproval();
+  bindAccounts();
+  bindContacts(state);
+  bindNetworks(state);
+  bindSecrets(state);
+  bindPreferences(state);
+  bindHybrid();
+}
 
-  bindTokenIconFallbacks();
-  bindAppFaviconFallbacks();
-
-  for (const button of root.querySelectorAll<HTMLButtonElement>(
-    "[data-tab]"
-  )) {
-    button.addEventListener("click", () => {
-      clearFlash();
-      setActiveTab(button.dataset.tab as PopupTab);
-    });
-  }
-
-  const checkedReceiveAddress = async () => {
-    const address = await sendRuntimeMessage<string>({ type: "wallet_account_security", input: { action: "receive" } });
-    if (address !== state.publicKey || !currentState?.unlocked || popupSigningContextChanged(state, currentState))
-      throw new Error("Wallet changed while checking the receive address.");
-    return address;
-  };
-
-  for (const el of root.querySelectorAll<HTMLElement>(
-    "[data-copy-address]"
-  )) {
-    el.addEventListener("click", () => {
-      void withErrorFlash(async () => {
-        await navigator.clipboard.writeText(await checkedReceiveAddress());
-        setFlash("Address copied.", "success");
-        render(state);
-      });
-    });
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-refresh]")
-    ?.addEventListener("click", async () => {
+function bindShell(state: PopupRuntimeState): void {
+  onClick("[data-tab]", (button) => {
+    clearFlash();
+    setActiveTab(button.dataset.tab as PopupTab);
+  });
+  onClick("[data-toggle-account-menu]", () => (overlay ? closeOverlay() : openOverlay({ kind: "accounts" })));
+  onClick("[data-open-networks]", () => openSettingsPage("networks"));
+  onClick("[data-settings-page]", (row) => openSettingsPage(row.dataset.settingsPage as SettingsPage));
+  onClick("[data-settings-back]", closeSettingsPage);
+  onClick("[data-refresh]", (button) => {
+    button.classList.add("is-spinning");
+    void withErrorFlash(async () => {
       await refresh();
       setFlash("Data refreshed.", "success");
     });
-
-  root
-    .querySelector<HTMLElement>("[data-go-send]")
-    ?.addEventListener("click", () => {
-      clearFlash();
-      setActiveTab("send");
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-go-trade]")
-    ?.addEventListener("click", () => {
-      clearFlash();
-      activeTab = "trade";
-      tradeStep = "form";
-      render(state);
-      void loadTradeSnapshot(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-back-home]")
-    ?.addEventListener("click", () => {
-      activeTab = "home";
-      clearFlash();
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-show-receive]")
-    ?.addEventListener("click", () => {
-      void withErrorFlash(async () => {
-        await checkedReceiveAddress();
-        clearFlash();
-        showReceive = true;
-        render(state);
-      });
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-close-receive]")
-    ?.addEventListener("click", () => {
-      showReceive = false;
-      clearFlash();
-      render(state);
-    });
-
-  /* ── Trade handlers ─────────────────────────────────────── */
-
-  root
-    .querySelector<HTMLElement>("[data-refresh-trade]")
-    ?.addEventListener("click", () => {
-      void loadTradeSnapshot(state, { force: true });
-    });
-
-  root
-    .querySelector<HTMLInputElement>("#trade-amount")
-    ?.addEventListener("input", () => {
-      captureTradeFormState();
-      tradeEstimate = null;
-      tradeQuoteForReview = null;
-      tradeKwargsForReview = null;
-      tradeApprovalNotice = null;
-      renderPreservingTradeAmountFocus(state);
-    });
-
-  for (const button of root.querySelectorAll<HTMLElement>(
-    "[data-toggle-trade-token-picker]"
-  )) {
-    button.addEventListener("click", () => {
-      captureTradeFormState();
-      const side = button.dataset.toggleTradeTokenPicker as TradeTokenSide | undefined;
-      tradeTokenPicker = tradeTokenPicker === side ? null : side ?? null;
-      render(state);
-    });
-  }
-
-  for (const button of root.querySelectorAll<HTMLElement>(
-    "[data-pick-trade-token]"
-  )) {
-    button.addEventListener("click", () => {
-      captureTradeFormState();
-      const side = button.dataset.pickTradeToken as TradeTokenSide | undefined;
-      const contract = button.dataset.contract;
-      if (!side || !contract) {
-        return;
-      }
-      if (side === "from") {
-        tradeFromToken = contract;
-      } else {
-        tradeToToken = contract;
-      }
-      tradeTokenPicker = null;
-      tradeEstimate = null;
-      tradeQuoteForReview = null;
-      tradeKwargsForReview = null;
-      tradeApprovalNotice = null;
-      render(state);
-    });
-  }
-
-  root
-    .querySelector<HTMLSelectElement>("#trade-slippage")
-    ?.addEventListener("change", () => {
-      captureTradeFormState();
-      tradeEstimate = null;
-      tradeQuoteForReview = null;
-      tradeKwargsForReview = null;
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLSelectElement>("#trade-deadline")
-    ?.addEventListener("change", () => {
-      captureTradeFormState();
-      tradeEstimate = null;
-      tradeQuoteForReview = null;
-      tradeKwargsForReview = null;
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-trade-max]")
-    ?.addEventListener("click", () => {
-      const fromToken = tokenByContract(tradeSnapshot, tradeFromToken);
-      if (!fromToken) {
-        return;
-      }
-      tradeAmount = String(fromToken.balance);
-      tradeEstimate = null;
-      tradeQuoteForReview = null;
-      tradeKwargsForReview = null;
-      tradeApprovalNotice = null;
-      tradeTokenPicker = null;
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-trade-flip]")
-    ?.addEventListener("click", () => {
-      const nextFrom = tradeToToken;
-      tradeToToken = tradeFromToken;
-      tradeFromToken = nextFrom;
-      tradeAmount = "";
-      tradeEstimate = null;
-      tradeQuoteForReview = null;
-      tradeKwargsForReview = null;
-      tradeApprovalNotice = null;
-      tradeTokenPicker = null;
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-approve-trade]")
-    ?.addEventListener("click", () => {
-      void handleTradeApproval(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-review-trade]")
-    ?.addEventListener("click", () => {
-      void handleTradeReview(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-edit-trade]")
-    ?.addEventListener("click", () => {
-      tradeStep = "form";
-      clearFlash();
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-send-trade]")
-    ?.addEventListener("click", () => {
-      void handleTradeSend(state);
-    });
-
-  /* ── Manage assets ────────────────────────────────────────── */
-
-  root
-    .querySelector<HTMLElement>("[data-toggle-manage-assets]")
-    ?.addEventListener("click", () => {
-      managingAssets = !managingAssets;
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-add-token]")
-    ?.addEventListener("click", () => {
-      const input = root.querySelector<HTMLInputElement>("#add-token-input");
-      const contract = input?.value.trim();
-      if (!contract) return;
-      void withErrorFlash(async () => {
-        await addTokenToWallet(contract);
-      });
-    });
-
-  for (const btn of root.querySelectorAll<HTMLElement>("[data-toggle-hide]")) {
-    btn.addEventListener("click", () => {
-      const contract = btn.dataset.toggleHide!;
-      const asset = state.watchedAssets.find((a) => a.contract === contract);
-      if (!asset) return;
-      if (isAssetUnavailableOnActiveNetwork(state, asset)) return;
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_update_assets",
-          assets: [{ contract, hidden: !isAssetHiddenOnActiveNetwork(state, asset) }]
-        });
-        await refresh(null);
-        managingAssets = true;
-        render(currentState);
-      });
-    });
-  }
-
-  // Drag-and-drop reordering
-  {
-    const list = root.querySelector<HTMLElement>("#manage-asset-list");
-    if (list) {
-      let draggedContract: string | null = null;
-
-      for (const row of list.querySelectorAll<HTMLElement>("[data-drag-contract]")) {
-        row.addEventListener("dragstart", (e) => {
-          draggedContract = row.dataset.dragContract!;
-          row.classList.add("dragging");
-          e.dataTransfer?.setData("text/plain", draggedContract);
-        });
-        row.addEventListener("dragend", () => {
-          draggedContract = null;
-          row.classList.remove("dragging");
-        });
-        row.addEventListener("dragover", (e) => {
-          e.preventDefault();
-          if (!draggedContract || draggedContract === row.dataset.dragContract) return;
-          const rect = row.getBoundingClientRect();
-          const mid = rect.top + rect.height / 2;
-          if (e.clientY < mid) {
-            list.insertBefore(
-              list.querySelector(`[data-drag-contract="${draggedContract}"]`)!,
-              row
-            );
-          } else {
-            list.insertBefore(
-              list.querySelector(`[data-drag-contract="${draggedContract}"]`)!,
-              row.nextSibling
-            );
-          }
-        });
-        row.addEventListener("drop", (e) => {
-          e.preventDefault();
-          // Read new order from DOM
-          const rows = list.querySelectorAll<HTMLElement>("[data-drag-contract]");
-          const updates: Array<{ contract: string; order: number }> = [];
-          rows.forEach((r, i) => {
-            updates.push({ contract: r.dataset.dragContract!, order: i });
-          });
-          void withErrorFlash(async () => {
-            await sendRuntimeMessage<PopupState>({
-              type: "wallet_update_assets",
-              assets: updates
-            });
-            await refresh(null);
-            managingAssets = true;
-            render(currentState);
-          });
-        });
-      }
-    }
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-open-dashboard]")
-    ?.addEventListener("click", () => {
-      if (!state.dashboardUrl) {
-        setFlash("No dashboard URL configured.", "warning");
-        render(state);
-        return;
-      }
-      void withErrorFlash(async () => {
-        const explorerUrl = state.dashboardUrl!.replace(/\/+$/, "") + "/explorer";
-        await chrome.tabs.create({ url: explorerUrl });
-      });
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-lock]")
-    ?.addEventListener("click", () => {
-      void withErrorFlash(async () => {
-        generatedMnemonic = null;
-        revealedMnemonic = null;
-        const lockedState = await sendRuntimeMessage<PopupState>({
-          type: "wallet_lock"
-        });
-        flash = {
-          tone: "info",
-          message: "Wallet locked."
-        };
-        await applyPopupState({
-          ...lockedState,
-          shellMode: state.shellMode
-        });
-      });
-    });
-
-  /* ── Account switching ──────────────────────────────────── */
-
-  root
-    .querySelector<HTMLElement>("[data-toggle-account-menu]")
-    ?.addEventListener("click", () => {
-      showAccountMenu = !showAccountMenu;
-      renamingAccountIndex = null;
-      render(state);
-    });
-
-  for (const btn of root.querySelectorAll<HTMLElement>("[data-switch-account]")) {
-    btn.addEventListener("click", () => {
-      const index = Number(btn.dataset.switchAccount);
-      showAccountMenu = false;
-      renamingAccountIndex = null;
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_switch_account",
-          index
-        });
-        resetSendState();
-        await refresh(null);
-      });
-    });
-  }
-
-  for (const btn of root.querySelectorAll<HTMLElement>("[data-start-rename]")) {
-    btn.addEventListener("click", () => {
-      renamingAccountIndex = Number(btn.dataset.startRename);
-      render(state);
-      const input = root.querySelector<HTMLInputElement>(`[data-rename-input="${renamingAccountIndex}"]`);
-      if (input) {
-        input.focus();
-        input.select();
-      }
-    });
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-cancel-rename]")
-    ?.addEventListener("click", () => {
-      renamingAccountIndex = null;
-      render(state);
-    });
-
-  async function saveRename(index: number): Promise<void> {
-    const input = root.querySelector<HTMLInputElement>(`[data-rename-input="${index}"]`);
-    const name = input?.value.trim();
-    if (!name) return;
-    await withErrorFlash(async () => {
-      await sendRuntimeMessage<PopupState>({
-        type: "wallet_rename_account",
-        index,
-        name
-      });
-      renamingAccountIndex = null;
-      showAccountMenu = false;
-      await refresh(null);
-    });
-  }
-
-  for (const btn of root.querySelectorAll<HTMLElement>("[data-save-rename]")) {
-    btn.addEventListener("click", () => {
-      void saveRename(Number(btn.dataset.saveRename));
-    });
-  }
-
-  for (const input of root.querySelectorAll<HTMLInputElement>("[data-rename-input]")) {
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        void saveRename(Number(input.dataset.renameInput));
-      }
-    });
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-add-account-prompt]")
-    ?.addEventListener("click", () => {
-      showAccountMenu = false;
-      renamingAccountIndex = null;
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_add_account"
-        });
-        setFlash("Account added.", "success");
-        await refresh(null);
-      });
-    });
-
-  root
-    .querySelector<HTMLButtonElement>("[data-disconnect-all]")
-    ?.addEventListener("click", () => {
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_disconnect_all_origins"
-        });
-        await refresh({
-          tone: "success",
-          message: "Disconnected all sites."
-        });
-      });
-    });
-
-  for (const button of root.querySelectorAll<HTMLButtonElement>(
-    "[data-disconnect-origin]"
-  )) {
-    button.addEventListener("click", () => {
-      const origin = button.dataset.disconnectOrigin ?? "";
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_disconnect_origin",
-          origin
-        });
-        await refresh({
-          tone: "success",
-          message: `Disconnected ${safeOriginLabel(origin)}.`
-        });
-      });
-    });
-  }
-
-  for (const button of root.querySelectorAll<HTMLButtonElement>(
-    "[data-remove-trusted-policy]"
-  )) {
-    button.addEventListener("click", () => {
-      const policyId = button.dataset.removeTrustedPolicy ?? "";
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_remove_trusted_dapp_policy",
-          policyId
-        });
-        await refresh({
-          tone: "success",
-          message: "Auto-approval rule revoked."
-        });
-      });
-    });
-  }
-
-  for (const el of root.querySelectorAll<HTMLElement>(
-    "[data-select-token]"
-  )) {
-    el.addEventListener("click", () => {
-      const contract = el.dataset.selectToken;
-      if (!contract) {
-        return;
-      }
-      selectedAsset = contract;
-      tokenMeta = null;
-      tokenMetaLoading = true;
-      clearFlash();
-      render(state);
-      void fetchTokenMeta(contract);
-    });
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-back-to-list]")
-    ?.addEventListener("click", () => {
-      selectedAsset = null;
-      tokenMeta = null;
-      tokenMetaLoading = false;
-      confirmRemoveSelectedAsset = false;
-      clearFlash();
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLFormElement>("#decimals-form")
-    ?.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const decimals = parseInt(value("#decimals-input"), 10);
-      if (!Number.isFinite(decimals) || decimals < 0 || decimals > 18) {
-        setFlash("Decimals must be between 0 and 18.", "warning");
-        render(state);
-        return;
-      }
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_update_asset_decimals",
-          contract: selectedAsset!,
-          decimals
-        });
-        await refresh({
-          tone: "success",
-          message: "Decimal places updated."
-        });
-      });
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-remove-selected-asset]")
-    ?.addEventListener("click", () => {
-      confirmRemoveSelectedAsset = true;
-      render(state);
-    });
-  root
-    .querySelector<HTMLElement>("[data-cancel-remove-selected-asset]")
-    ?.addEventListener("click", () => {
-      confirmRemoveSelectedAsset = false;
-      render(state);
-    });
-  root
-    .querySelector<HTMLElement>("[data-confirm-remove-selected-asset]")
-    ?.addEventListener("click", () => {
-      const contract = selectedAsset;
-      confirmRemoveSelectedAsset = false;
-      if (!contract) {
-        return;
-      }
-      void withErrorFlash(async () => {
-        selectedAsset = null;
-        tokenMeta = null;
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_remove_asset",
-          contract
-        });
-        await refresh({
-          tone: "success",
-          message: "Asset removed."
-        });
-      });
-    });
-
-  for (const button of root.querySelectorAll<HTMLElement>("[data-track-asset]")) {
-    button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const contract = button.dataset.trackAsset ?? "";
-      const asset =
-        currentState && contract ? findDisplayedAsset(currentState, contract) : null;
-      if (!asset) {
-        return;
-      }
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_track_asset",
-          asset: {
-            contract: asset.contract,
-            name: asset.name ?? undefined,
-            symbol: asset.symbol ?? undefined,
-            icon: asset.icon ?? undefined,
-            decimals: asset.decimals
-          }
-        });
-        await refresh({
-          tone: "success",
-          message: `${asset.symbol ?? asset.contract} added to wallet.`
-        });
-      });
-    });
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-track-selected-asset]")
-    ?.addEventListener("click", () => {
-      if (!currentState || !selectedAsset) return;
-      const asset = findDisplayedAsset(currentState, selectedAsset);
-      if (!asset) return;
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_track_asset",
-          asset: {
-            contract: asset.contract,
-            name: asset.name ?? undefined,
-            symbol: asset.symbol ?? undefined,
-            icon: asset.icon ?? undefined,
-            decimals: asset.decimals
-          }
-        });
-        await refresh({
-          tone: "success",
-          message: `${asset.symbol ?? asset.contract} added to wallet.`
-        });
-      });
   });
+  onClick("[data-lock]", () => {
+    void withErrorFlash(async () => {
+      const lockedState = await sendRuntimeMessage<PopupState>({ type: "wallet_lock" });
+      await applyPopupState({ ...lockedState, shellMode: state.shellMode });
+    });
+  });
+}
 
-  /* ── Send tab handlers ──────────────────────────────────── */
-
-  if (
-    activeTab === "send" &&
-    sendMode === "advanced" &&
-    sendStep === "draft" &&
-    sendContract.trim()
-  ) {
-    void Promise.resolve().then(() =>
-      loadContractMethodsForSend(sendContract, state)
-    );
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-cancel-unrecognized-recipient]")
-    ?.addEventListener("click", () => {
-      pendingUnrecognizedRecipient = null;
+function bindHome(state: PopupRuntimeState): void {
+  const checkedReceiveAddress = async () => {
+    const address = await sendRuntimeMessage<string>({ type: "wallet_account_security", input: { action: "receive" } });
+    if (address !== state.publicKey || !currentState?.unlocked || popupSigningContextChanged(state, currentState)) {
+      throw new Error("Wallet changed while checking the receive address.");
+    }
+    return address;
+  };
+  onClick("[data-copy-address]", () => {
+    void withErrorFlash(async () => {
+      await navigator.clipboard.writeText(await checkedReceiveAddress());
+      setFlash("Address copied.", "success");
+    });
+  });
+  onClick("[data-show-receive]", () => {
+    void withErrorFlash(async () => {
+      await checkedReceiveAddress();
+      clearFlash();
+      showReceive = true;
       render(state);
     });
+  });
+  onClick("[data-close-receive]", () => setActiveTab("home"));
+  onClick("[data-go-send]", () => {
+    clearFlash();
+    setActiveTab("send");
+  });
+  onClick("[data-go-trade]", () => {
+    clearFlash();
+    tradeStep = "form";
+    setActiveTab("trade");
+    void loadTradeSnapshot(state);
+  });
+  onClick("[data-back-home]", () => {
+    clearFlash();
+    setActiveTab("home");
+  });
+}
 
-  root
-    .querySelector<HTMLElement>("[data-confirm-unrecognized-recipient]")
-    ?.addEventListener("click", () => {
-      if (!pendingUnrecognizedRecipient) {
-        return;
+/* ── Assets ────────────────────────────────────────────────── */
+
+async function updateAssets(assets: Array<{ contract: string; hidden?: boolean; order?: number }>): Promise<void> {
+  await sendRuntimeMessage<PopupState>({ type: "wallet_update_assets", assets });
+  await refresh(null);
+}
+
+function bindManageAssets(state: PopupRuntimeState): void {
+  onClick("[data-toggle-manage-assets]", () => {
+    managingAssets = !managingAssets;
+    render(state);
+  });
+  onSubmit("#add-token-form", () => addTokenToWallet(value("#add-token-input")));
+  onClick("[data-confirm-unavailable-token]", () => {
+    if (overlay?.kind === "inactiveToken") {
+      const { contract } = overlay;
+      void withErrorFlash(() => addTokenToWallet(contract, { confirmedInactive: true }));
+    }
+  });
+  onClick("[data-toggle-hide]", (row) => {
+    const asset = state.watchedAssets.find((item) => item.contract === row.dataset.toggleHide);
+    if (asset) {
+      const hidden = !isAssetHiddenOnActiveNetwork(state, asset);
+      void withErrorFlash(() => updateAssets([{ contract: asset.contract, hidden }]));
+    }
+  });
+  const list = root.querySelector<HTMLElement>("#manage-asset-list .rows");
+  if (list) {
+    bindAssetOrder(list);
+  }
+}
+
+/** Rows move in the page while dragged; the drop stores the order they then have. */
+function bindAssetOrder(list: HTMLElement): void {
+  let dragged: HTMLElement | null = null;
+  for (const row of list.querySelectorAll<HTMLElement>("[data-drag-contract]")) {
+    row.addEventListener("dragstart", (event) => {
+      dragged = row;
+      row.classList.add("dragging");
+      event.dataTransfer?.setData("text/plain", row.dataset.dragContract!);
+    });
+    row.addEventListener("dragend", () => {
+      dragged = null;
+      row.classList.remove("dragging");
+    });
+    row.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      if (dragged && dragged !== row) {
+        const box = row.getBoundingClientRect();
+        list.insertBefore(dragged, event.clientY < box.top + box.height / 2 ? row : row.nextSibling);
       }
-      simpleTo = pendingUnrecognizedRecipient;
-      pendingUnrecognizedRecipient = null;
+    });
+    row.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const rows = [...list.querySelectorAll<HTMLElement>("[data-drag-contract]")];
+      void withErrorFlash(() => updateAssets(rows.map((item, order) => ({ contract: item.dataset.dragContract!, order }))));
+    });
+  }
+}
+
+function bindAsset(): void {
+  onClick("[data-select-token]", (row) => {
+    const contract = row.dataset.selectToken!;
+    selectedAsset = contract;
+    assetMetadata = { status: "loading" };
+    clearFlash();
+    render(currentState);
+    void fetchAssetMetadata(contract);
+  });
+  onClick("[data-back-to-list]", () => {
+    selectedAsset = null;
+    clearFlash();
+    render(currentState);
+  });
+  onClick("[data-send-asset]", (button) => {
+    simpleToken = button.dataset.sendAsset!;
+    clearFlash();
+    setActiveTab("send");
+  });
+  onSubmit("#decimals-form", async () => {
+    const decimals = parseInt(value("#decimals-input"), 10);
+    if (!Number.isFinite(decimals) || decimals < 0 || decimals > 18) {
+      setFlash("Decimals must be between 0 and 18.", "warning");
+      return;
+    }
+    await sendRuntimeMessage<PopupState>({ type: "wallet_update_asset_decimals", contract: selectedAsset!, decimals });
+    await refresh({ tone: "success", message: "Decimal places updated." });
+  });
+  onClick("[data-remove-selected-asset]", () => openOverlay({ kind: "removeAsset", contract: selectedAsset! }));
+  onClick("[data-confirm-remove-selected-asset]", (button) => {
+    void withErrorFlash(async () => {
+      overlay = null;
+      selectedAsset = null;
+      await sendRuntimeMessage<PopupState>({
+        type: "wallet_remove_asset",
+        contract: button.dataset.confirmRemoveSelectedAsset!
+      });
+      await refresh({ tone: "success", message: "Asset removed." });
+    });
+  });
+  onClick("[data-track-asset]", (button) => {
+    const asset = currentState && findDisplayedAsset(currentState, button.dataset.trackAsset!);
+    if (!asset) {
+      return;
+    }
+    void withErrorFlash(async () => {
+      await sendRuntimeMessage<PopupState>({
+        type: "wallet_track_asset",
+        asset: {
+          contract: asset.contract,
+          name: asset.name ?? undefined,
+          symbol: asset.symbol ?? undefined,
+          icon: asset.icon ?? undefined,
+          decimals: asset.decimals
+        }
+      });
+      await refresh({ tone: "success", message: `${assetSymbol(asset)} added to wallet.` });
+    });
+  });
+}
+
+/* ── Swap ──────────────────────────────────────────────────── */
+
+/** A changed input makes the reviewed quote and the last approval's notice stale. */
+function resetTradeReview(): void {
+  tradeEstimate = null;
+  tradeQuoteForReview = null;
+  tradeKwargsForReview = null;
+  tradeApprovalNotice = null;
+}
+
+function bindTrade(state: PopupRuntimeState): void {
+  const change = (apply: () => void) => {
+    apply();
+    resetTradeReview();
+    overlay = null;
+    render(state);
+  };
+  root.querySelector("#trade-amount")?.addEventListener("input", () => {
+    captureTradeFormState();
+    resetTradeReview();
+    renderKeepingInput(state);
+  });
+  for (const select of root.querySelectorAll("#trade-slippage, #trade-deadline")) {
+    select.addEventListener("change", () => {
+      captureTradeFormState();
+      resetTradeReview();
+      renderKeepingInput(state);
+    });
+  }
+  onClick("[data-refresh-trade]", () => void loadTradeSnapshot(state, { force: true }));
+  onClick("[data-toggle-trade-token-picker]", (button) =>
+    openOverlay({ kind: "tradeToken", side: button.dataset.toggleTradeTokenPicker as TradeTokenSide })
+  );
+  onClick("[data-pick-trade-from]", (row) => change(() => (tradeFromToken = row.dataset.pickTradeFrom!)));
+  onClick("[data-pick-trade-to]", (row) => change(() => (tradeToToken = row.dataset.pickTradeTo!)));
+  onClick("[data-trade-max]", () => {
+    const token = tokenByContract(tradeSnapshot, tradeFromToken);
+    if (token) {
+      change(() => (tradeAmount = String(token.balance)));
+    }
+  });
+  onClick("[data-trade-flip]", () =>
+    change(() => {
+      [tradeFromToken, tradeToToken] = [tradeToToken, tradeFromToken];
+      tradeAmount = "";
+    })
+  );
+  onClick("[data-approve-trade]", () => void handleTradeApproval(state));
+  onClick("[data-review-trade]", () => void handleTradeReview(state));
+  onClick("[data-edit-trade]", () => {
+    tradeStep = "form";
+    clearFlash();
+    render(state);
+  });
+  onClick("[data-send-trade]", () => void handleTradeSend(state));
+}
+
+/* ── Send ──────────────────────────────────────────────────── */
+
+function bindSimpleSend(state: PopupRuntimeState): void {
+  const change = (apply: () => void) => {
+    captureSimpleSendFormState();
+    apply();
+    overlay = null;
+    render(currentState?.unlocked ? currentState : state);
+  };
+  onClick("[data-toggle-token-picker]", () => openOverlay({ kind: "sendToken" }));
+  onClick("[data-pick-token]", (row) => change(() => (simpleToken = row.dataset.pickToken!)));
+  onClick("[data-toggle-contacts]", () => {
+    captureSimpleSendFormState();
+    openOverlay({ kind: "contacts" });
+  });
+  onClick("[data-pick-contact]", (row) => change(() => (simpleTo = row.dataset.pickContact!)));
+  onClick("[data-max-amount]", () => {
+    void (async () => {
+      if (!(await reconcileLockedState())) {
+        change(() => (simpleAmount = (currentState ?? state).assetBalances[simpleToken] ?? "0"));
+      }
+    })();
+  });
+  onClick("[data-review-simple]", () => {
+    captureSimpleSendFormState();
+    void reviewSimpleSend(state);
+  });
+  onClick("[data-confirm-unrecognized-recipient]", () => {
+    if (overlay?.kind === "recipient") {
+      simpleTo = overlay.recipient;
+      overlay = null;
       void reviewSimpleSend(state, { confirmedUnrecognized: true });
-    });
+    }
+  });
+  onClick("[data-switch-advanced]", () => change(() => (sendMode = "advanced")));
+  onClick("[data-switch-simple]", () => {
+    captureSendFormState();
+    sendMode = "simple";
+    render(state);
+  });
+}
 
-  root
-    .querySelector<HTMLElement>("[data-cancel-unavailable-token]")
-    ?.addEventListener("click", () => {
-      pendingUnavailableTokenContract = null;
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-confirm-unavailable-token]")
-    ?.addEventListener("click", () => {
-      const contract = pendingUnavailableTokenContract;
-      if (!contract) {
-        return;
-      }
-      void withErrorFlash(async () => {
-        await addTokenToWallet(contract, { confirmedInactive: true });
-      });
-    });
-
-  root
-    .querySelector<HTMLInputElement>("#send-contract")
-    ?.addEventListener("blur", async () => {
-      const contractInput = root.querySelector<HTMLInputElement>(
-        "#send-contract"
-      );
-      const contractName = contractInput?.value.trim() ?? "";
-      captureSendFormState();
-      await loadContractMethodsForSend(contractName, state);
-    });
-
-  root
-    .querySelector<HTMLSelectElement>("#send-function")
-    ?.addEventListener("change", () => {
-      captureSendFormState();
-      const method = contractMethods.find(
-        (m) => m.name === sendFunction
-      );
-      if (method) {
-        sendArgs = sendArgsFromMethod(method);
-      } else {
-        sendArgs = [];
-      }
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-add-arg]")
-    ?.addEventListener("click", () => {
-      captureSendFormState();
-      sendArgs.push({
-        id: String(++argIdCounter),
-        name: "",
-        value: "",
-        type: "str"
-      });
-      render(state);
-    });
-
-  for (const sel of root.querySelectorAll<HTMLSelectElement>(".arg-type")) {
-    sel.addEventListener("change", () => {
+function bindContractCall(state: PopupRuntimeState): void {
+  if (activeTab === "send" && sendMode === "advanced" && sendStep === "draft" && sendContract.trim()) {
+    void Promise.resolve().then(() => loadContractMethodsForSend(sendContract, state));
+  }
+  root.querySelector("#send-contract")?.addEventListener("blur", () => {
+    captureSendFormState();
+    void loadContractMethodsForSend(sendContract, state);
+  });
+  root.querySelector("#send-function")?.addEventListener("change", () => {
+    captureSendFormState();
+    sendArgs = [];
+    syncSendArgsForSelectedFunction();
+    render(state);
+  });
+  for (const select of root.querySelectorAll(".arg-type")) {
+    select.addEventListener("change", () => {
       captureSendFormState();
       render(state);
     });
   }
-
-  for (const btn of root.querySelectorAll<HTMLButtonElement>(
-    "[data-remove-arg]"
-  )) {
-    btn.addEventListener("click", () => {
-      captureSendFormState();
-      const id = btn.dataset.removeArg;
-      sendArgs = sendArgs.filter((a) => a.id !== id);
-      render(state);
-    });
-  }
-
-  for (const radio of root.querySelectorAll<HTMLInputElement>(
-    "[data-chi-mode]"
-  )) {
+  for (const radio of root.querySelectorAll<HTMLInputElement>("[data-chi-mode]")) {
     radio.addEventListener("change", () => {
       captureSendFormState();
       sendEstimateMode = radio.dataset.chiMode === "estimate";
       render(state);
     });
   }
+  onClick("[data-review-tx]", () => void reviewContractCall(state));
+}
 
-  root
-    .querySelector<HTMLElement>("[data-review-tx]")
-    ?.addEventListener("click", async () => {
-      captureSendFormState();
-      if (await reconcileLockedState()) {
-        return;
-      }
-
-      if (!sendContract || !sendFunction) {
-        setFlash("Contract and function are required.", "warning");
-        render(state);
-        return;
-      }
-
-      try {
-        sendParsedKwargs = buildSendKwargs();
-        sendReviewedContext = signingContextForPopup(state);
-      } catch (error) {
-        setFlash(formatError(error), "warning");
-        render(state);
-        return;
-      }
-
-      if (sendEstimateMode) {
-        try {
-          [sendEstimate, sendChiRate] = await Promise.all([
-            sendRuntimeMessage<{ estimated: number; supply: number }>({
-              type: "wallet_estimate_transaction",
-              contract: sendContract,
-              function: sendFunction,
-              kwargs: sendParsedKwargs
-            }),
-            sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" }),
-          ]);
-          if (await reconcileLockedState()) {
-            return;
-          }
-          sendStep = "review";
-          clearFlash();
-          render(currentState?.unlocked ? currentState : state);
-        } catch (error) {
-          if (await reconcileLockedState()) {
-            return;
-          }
-          setFlash(formatError(error), "danger");
-          render(currentState?.unlocked ? currentState : state);
-        }
-      } else {
-        if (
-          !sendManualChi ||
-          parseInt(sendManualChi, 10) <= 0
-        ) {
-          setFlash("Enter a valid chi limit.", "warning");
-          render(state);
-          return;
-        }
-        sendEstimate = null;
-        [sendManualEstimate, sendChiRate] = await Promise.all([
-          // Only to tell what the limit's unused chi costs: no simulation, no warning.
-          sendRuntimeMessage<{ estimated: number; supply: number }>({
-            type: "wallet_estimate_transaction",
-            contract: sendContract,
-            function: sendFunction,
-            kwargs: sendParsedKwargs
-          }).catch(() => null),
-          sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" }).catch(() => null)
-        ]);
-        if (await reconcileLockedState()) {
-          return;
-        }
-        sendStep = "review";
-        clearFlash();
-        render(currentState?.unlocked ? currentState : state);
-      }
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-use-chi-estimate]")
-    ?.addEventListener("click", () => {
-      sendEstimateMode = true;
-      sendEstimate = sendManualEstimate;
-      sendManualEstimate = null;
-      sendManualChi = "";
-      clearFlash();
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-edit-tx]")
-    ?.addEventListener("click", () => {
-      sendStep = "draft";
-      clearFlash();
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-send-tx]")
-    ?.addEventListener("click", async () => {
-      if (!sendParsedKwargs || !sendReviewedContext) {
-        return;
-      }
-      if (await reconcileLockedState() || sendStep !== "review") {
-        return;
-      }
-
-      sendStep = "sending";
-      render(state);
-
-      const chi =
-        sendEstimateMode && sendEstimate
-          ? sendEstimate.supply
-          : parseInt(sendManualChi, 10) || undefined;
-
-      try {
-        sendResult = await sendRuntimeMessage<
-          SendTransactionResult & Record<string, unknown>
-        >({
-          type: "wallet_send_direct_transaction",
-          reviewedContext: sendReviewedContext,
-          contract: sendContract,
-          function: sendFunction,
-          kwargs: sendParsedKwargs,
-          chi
-        });
-        const result = sendResult;
-        const notificationState = currentState?.unlocked ? currentState : state;
-        const { generation, sentFlashShown } =
-          showSubmittedTransactionFlash(notificationState, result);
-
-        if (shouldCloseReview(result)) {
-          resetSendState();
-          activeTab = "home";
-        } else {
-          sendStep = "review";
-        }
-        void refresh();
-        render(currentState?.unlocked ? currentState : state);
-        scheduleTransactionStatusFlash(
-          notificationState,
-          result,
-          generation,
-          sentFlashShown ? 1600 : 0
-        );
-      } catch (error) {
-        sendStep = "review";
-        if (await reconcileLockedState()) {
-          return;
-        }
-        setFlash(formatError(error), "danger");
-        render(currentState?.unlocked ? currentState : state);
-      }
-    });
-
-  /* ── Simple send handlers ─────────────────────────────────── */
-
-  root
-    .querySelector<HTMLElement>("[data-switch-advanced]")
-    ?.addEventListener("click", () => {
-      sendMode = "advanced";
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-switch-simple]")
-    ?.addEventListener("click", () => {
-      sendMode = "simple";
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-toggle-token-picker]")
-    ?.addEventListener("click", () => {
-      showTokenPicker = !showTokenPicker;
-      render(state);
-    });
-
-  for (const btn of root.querySelectorAll<HTMLElement>("[data-pick-token]")) {
-    btn.addEventListener("click", () => {
-      simpleToken = btn.dataset.pickToken ?? "currency";
-      showTokenPicker = false;
-      render(state);
-    });
+async function reviewContractCall(state: PopupRuntimeState): Promise<void> {
+  captureSendFormState();
+  if (await reconcileLockedState()) {
+    return;
+  }
+  const warn = (message: string) => {
+    setFlash(message, "warning");
+    render(state);
+  };
+  if (!sendContract || !sendFunction) {
+    return warn("Contract and function are required.");
+  }
+  try {
+    sendParsedKwargs = buildSendKwargs();
+    sendReviewedContext = signingContextForPopup(state);
+  } catch (error) {
+    return warn(formatError(error));
+  }
+  if (!sendEstimateMode && !(parseInt(sendManualChi, 10) > 0)) {
+    return warn("Enter a valid chi limit.");
   }
 
-  root
-    .querySelector<HTMLElement>("[data-toggle-contacts]")
-    ?.addEventListener("click", () => {
-      const toInput = root.querySelector<HTMLInputElement>("#simple-to");
-      if (toInput) simpleTo = toInput.value.trim();
-      const amtInput = root.querySelector<HTMLInputElement>("#simple-amount");
-      if (amtInput) simpleAmount = amtInput.value.trim();
-      showContactPicker = !showContactPicker;
-      render(state);
-    });
+  const estimate = sendRuntimeMessage<{ estimated: number; supply: number }>({
+    type: "wallet_estimate_transaction",
+    contract: sendContract,
+    function: sendFunction,
+    kwargs: sendParsedKwargs
+  });
+  const chiRate = sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" });
+  try {
+    if (sendEstimateMode) {
+      [sendEstimate, sendChiRate] = await Promise.all([estimate, chiRate]);
+    } else {
+      sendEstimate = null;
+      // Only to tell what the limit's unused chi costs: no simulation, no warning.
+      [sendManualEstimate, sendChiRate] = await Promise.all([estimate.catch(() => null), chiRate.catch(() => null)]);
+    }
+    if (await reconcileLockedState()) {
+      return;
+    }
+    sendStep = "review";
+    clearFlash();
+  } catch (error) {
+    if (await reconcileLockedState()) {
+      return;
+    }
+    setFlash(formatError(error), "danger");
+  }
+  render(currentState?.unlocked ? currentState : state);
+}
 
-  for (const btn of root.querySelectorAll<HTMLElement>("[data-pick-contact]")) {
-    btn.addEventListener("click", () => {
-      simpleTo = btn.dataset.pickContact ?? "";
-      showContactPicker = false;
-      render(state);
-    });
+function bindSendReview(state: PopupRuntimeState): void {
+  onClick("[data-use-chi-estimate]", () => {
+    sendEstimateMode = true;
+    sendEstimate = sendManualEstimate;
+    sendManualEstimate = null;
+    sendManualChi = "";
+    clearFlash();
+    render(state);
+  });
+  onClick("[data-edit-tx]", () => {
+    sendStep = "draft";
+    clearFlash();
+    render(state);
+  });
+  onClick("[data-send-tx]", () => void sendReviewedTransaction(state));
+}
+
+async function sendReviewedTransaction(state: PopupRuntimeState): Promise<void> {
+  if (!sendParsedKwargs || !sendReviewedContext) {
+    return;
+  }
+  if ((await reconcileLockedState()) || sendStep !== "review") {
+    return;
   }
 
-  root
-    .querySelector<HTMLElement>("[data-max-amount]")
-    ?.addEventListener("click", () => {
-      void (async () => {
-        if (await reconcileLockedState()) {
-          return;
-        }
-        const activeState = currentState?.unlocked ? currentState : state;
-        const tokenSelect = root.querySelector<HTMLSelectElement>("#simple-token");
-        if (tokenSelect) simpleToken = tokenSelect.value;
-        const raw = activeState.assetBalances[simpleToken] ?? "0";
-        simpleAmount = raw;
-        render(activeState);
-      })();
-    });
+  sendStep = "sending";
+  render(state);
 
-  {
-    const reviewBtn = root.querySelector<HTMLButtonElement>("[data-review-simple]");
-    reviewBtn?.addEventListener("click", async () => {
-      captureSimpleSendFormState();
-      await reviewSimpleSend(state);
+  const chi = sendEstimateMode && sendEstimate ? sendEstimate.supply : parseInt(sendManualChi, 10) || undefined;
+  try {
+    const result = await sendRuntimeMessage<SendTransactionResult & Record<string, unknown>>({
+      type: "wallet_send_direct_transaction",
+      reviewedContext: sendReviewedContext,
+      contract: sendContract,
+      function: sendFunction,
+      kwargs: sendParsedKwargs,
+      chi
     });
+    const notificationState = currentState?.unlocked ? currentState : state;
+    const { generation, sentFlashShown } = showSubmittedTransactionFlash(notificationState, result);
+
+    if (shouldCloseReview(result)) {
+      resetSendState();
+      activeTab = "home";
+    } else {
+      sendStep = "review";
+    }
+    void refresh();
+    render(currentState?.unlocked ? currentState : state);
+    scheduleTransactionStatusFlash(notificationState, result, generation, sentFlashShown ? 1600 : 0);
+  } catch (error) {
+    sendStep = "review";
+    if (await reconcileLockedState()) {
+      return;
+    }
+    setFlash(formatError(error), "danger");
+    render(currentState?.unlocked ? currentState : state);
   }
+}
 
-  root
-    .querySelector<HTMLElement>("[data-edit-contacts]")
-    ?.addEventListener("click", () => {
-      const toInput = root.querySelector<HTMLInputElement>("#simple-to");
-      const amtInput = root.querySelector<HTMLInputElement>("#simple-amount");
-      if (toInput) simpleTo = toInput.value.trim();
-      if (amtInput) simpleAmount = amtInput.value.trim();
-      editingContacts = true;
-      render(state);
-    });
+/* ── Activity, apps and requests ───────────────────────────── */
 
-  root
-    .querySelector<HTMLElement>("[data-close-contacts-editor]")
-    ?.addEventListener("click", () => {
-      editingContacts = false;
-      render(state);
-    });
+function bindActivity(state: PopupRuntimeState): void {
+  onClick("[data-select-tx]", (row) => {
+    selectedTxHash = row.dataset.selectTx!;
+    render(state);
+  });
+  onClick("[data-close-tx-detail]", () => {
+    selectedTxHash = null;
+    render(state);
+  });
+  onClick("[data-retry-activity]", () => {
+    if (state.publicKey) {
+      void fetchActivityTxs(state.publicKey);
+    }
+  });
+}
 
-  root
-    .querySelector<HTMLFormElement>("#add-contact-form")
-    ?.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const name = value("#contact-name");
-      const address = value("#contact-address");
-      if (!name || !address) {
-        setFlash("Name and address are required.", "warning");
-        render(state);
-        return;
-      }
-      if (!isValidXianAddress(address)) {
-        pendingContact = { name, address };
-        render(state);
-        return;
-      }
-      contacts.push({ id: crypto.randomUUID(), name, address });
-      await sendRuntimeMessage<null>({ type: "contacts_save", contacts });
-      setFlash("Contact saved.", "success");
-      render(state);
+function bindApps(): void {
+  const change = (message: string, request: Parameters<typeof sendRuntimeMessage>[0]) =>
+    void withErrorFlash(async () => {
+      await sendRuntimeMessage<PopupState>(request);
+      await refresh({ tone: "success", message });
     });
+  onClick("[data-disconnect-all]", () => change("Disconnected all apps.", { type: "wallet_disconnect_all_origins" }));
+  onClick("[data-disconnect-origin]", (button) => {
+    const origin = button.dataset.disconnectOrigin!;
+    change(`Disconnected ${safeOriginLabel(origin)}.`, { type: "wallet_disconnect_origin", origin });
+  });
+  onClick("[data-remove-trusted-policy]", (button) =>
+    change("The app has to ask again.", {
+      type: "wallet_remove_trusted_dapp_policy",
+      policyId: button.dataset.removeTrustedPolicy!
+    })
+  );
+}
 
-  root
-    .querySelector<HTMLElement>("[data-confirm-contact]")
-    ?.addEventListener("click", async () => {
-      if (!pendingContact) return;
-      contacts.push({ id: crypto.randomUUID(), ...pendingContact });
-      pendingContact = null;
-      await sendRuntimeMessage<null>({ type: "contacts_save", contacts });
-      setFlash("Contact saved.", "success");
-      render(state);
-    });
+function resolveApproval(approvalId: string, approved: boolean, trust?: "exact" | "any"): void {
+  void withErrorFlash(async () => {
+    await sendRuntimeMessage<null>({ type: "approval_resolve", approvalId, approved, trust });
+    activeApprovalId = null;
+    overlay = null;
+    await refresh(approved ? { tone: "success", message: "Approved." } : { tone: "info", message: "Rejected." });
+  });
+}
 
-  root
-    .querySelector<HTMLElement>("[data-cancel-contact]")
-    ?.addEventListener("click", () => {
-      pendingContact = null;
-      render(state);
-    });
-
-  for (const btn of root.querySelectorAll<HTMLElement>("[data-delete-contact]")) {
-    btn.addEventListener("click", () => {
-      confirmDeleteContactId = btn.dataset.deleteContact ?? null;
-      render(state);
-    });
+function bindApproval(): void {
+  onClick("[data-open-approval]", (row) => {
+    activeApprovalId = row.dataset.openApproval!;
+    clearFlash();
+    render(currentState);
+  });
+  onClick("[data-close-approval]", () => {
+    activeApprovalId = null;
+    render(currentState);
+  });
+  const approvalId = activeApprovalId;
+  if (!approvalId) {
+    return;
   }
-  for (const btn of root.querySelectorAll<HTMLElement>("[data-confirm-delete-contact]")) {
-    btn.addEventListener("click", async () => {
-      const id = btn.dataset.confirmDeleteContact;
-      confirmDeleteContactId = null;
-      contacts = contacts.filter((c) => c.id !== id);
-      await sendRuntimeMessage<null>({ type: "contacts_save", contacts });
-      setFlash("Contact removed.", "info");
-      render(state);
-    });
-  }
-  root
-    .querySelector<HTMLElement>("[data-cancel-delete-contact]")
-    ?.addEventListener("click", () => {
-      confirmDeleteContactId = null;
-      render(state);
-    });
+  bindTrustOptions(root);
+  onClick("[data-reject]", () => resolveApproval(approvalId, false));
+  onClick("[data-approve]", () => {
+    const trust = selectedTrust(root);
+    if (trust === "broad") {
+      openOverlay({ kind: "broadTrust", approvalId });
+    } else {
+      resolveApproval(approvalId, true, trust);
+    }
+  });
+  onClick("[data-confirm-broad-trust]", () => resolveApproval(approvalId, true, "any"));
+}
 
-  /* ── Activity tab ──────────────────────────────────────────── */
-  for (const el of root.querySelectorAll<HTMLElement>("[data-select-tx]")) {
-    el.addEventListener("click", () => {
-      selectedTxHash = el.dataset.selectTx ?? null;
-      render(state);
-    });
-  }
-  root
-    .querySelector<HTMLElement>("[data-close-tx-detail]")
-    ?.addEventListener("click", () => {
-      selectedTxHash = null;
-      render(state);
-    });
-  root
-    .querySelector<HTMLElement>("[data-retry-activity]")
-    ?.addEventListener("click", () => {
-      if (state.publicKey) {
-        void fetchActivityTxs(state.publicKey);
-      }
-    });
+/* ── Settings ──────────────────────────────────────────────── */
 
-  for (const button of root.querySelectorAll<HTMLButtonElement>(
-    "[data-open-approval]"
-  )) {
-    button.addEventListener("click", () => {
-      const approvalId = button.dataset.openApproval;
-      if (!approvalId) {
-        return;
-      }
-      setActiveApprovalId(approvalId);
-      clearFlash();
-      render(state);
+function bindAccounts(): void {
+  onClick("[data-switch-account]", (row) => {
+    overlay = null;
+    void withErrorFlash(async () => {
+      await sendRuntimeMessage<PopupState>({ type: "wallet_switch_account", index: Number(row.dataset.switchAccount) });
+      resetSendState();
+      await refresh(null);
     });
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-close-approval]")
-    ?.addEventListener("click", () => {
-      setActiveApprovalId(null);
-      pendingBroadTrustApprovalId = null;
-      render(state);
+  });
+  onClick("[data-add-account-prompt]", () => {
+    overlay = null;
+    void withErrorFlash(async () => {
+      await sendRuntimeMessage<PopupState>({ type: "wallet_add_account" });
+      await refresh({ tone: "success", message: "Account added." });
     });
-
-  const inlineApprovalView =
-    root.querySelector<HTMLElement>("[data-inline-approval-id]");
-  const inlineApprovalId = inlineApprovalView?.dataset.inlineApprovalId;
-  if (inlineApprovalView && inlineApprovalId) {
-    root
-      .querySelector<HTMLElement>(".wallet-content")
-      ?.addEventListener("scroll", (event) => {
-        if (pendingInlineApprovalRestoreGeneration !== null) {
-          return;
-        }
-        updateInlineApprovalUiState(inlineApprovalId, {
-          scrollTop: (event.currentTarget as HTMLElement).scrollTop
-        });
+  });
+  onClick("[data-start-rename]", (button) => {
+    renamingAccountIndex = Number(button.dataset.startRename);
+    render(currentState);
+    root.querySelector<HTMLInputElement>("[data-rename-input]")?.select();
+  });
+  onClick("[data-cancel-rename]", () => {
+    renamingAccountIndex = null;
+    render(currentState);
+  });
+  onSubmit("[data-rename-form]", async (form) => {
+    await sendRuntimeMessage<PopupState>({
+      type: "wallet_rename_account",
+      index: Number(form.dataset.renameForm),
+      name: value("[data-rename-input]")
+    });
+    renamingAccountIndex = null;
+    await refresh(null);
+  });
+  onClick("[data-delete-account]", (button) =>
+    openOverlay({ kind: "deleteAccount", index: Number(button.dataset.deleteAccount) })
+  );
+  onClick("[data-confirm-delete-account]", (button) => {
+    overlay = null;
+    void withErrorFlash(async () => {
+      await sendRuntimeMessage<PopupState>({
+        type: "wallet_remove_account",
+        index: Number(button.dataset.confirmDeleteAccount)
       });
-    inlineApprovalView
-      .querySelector<HTMLDetailsElement>("details.disclosure")
-      ?.addEventListener("toggle", (event) => {
-        updateInlineApprovalUiState(inlineApprovalId, {
-          disclosureOpen: (event.currentTarget as HTMLDetailsElement).open
-        });
-      });
-  }
-
-  for (const input of root.querySelectorAll<HTMLInputElement>("[data-trust-inline]")) {
-    input.addEventListener("change", () => {
-      const id = input.dataset.trustInline;
-      if (!id) return;
-      const broad = root.querySelector<HTMLInputElement>(
-        `[data-trust-broad-inline="${CSS.escape(id)}"]`
-      );
-      if (input.checked && broad) broad.checked = false;
-      updateInlineApprovalUiState(id, {
-        exactTrustChecked: input.checked,
-        broadTrustChecked: broad?.checked ?? false
-      });
+      await refresh({ tone: "info", message: "Account removed." });
     });
-  }
+  });
+}
 
-  for (const input of root.querySelectorAll<HTMLInputElement>("[data-trust-broad-inline]")) {
-    input.addEventListener("change", () => {
-      const id = input.dataset.trustBroadInline;
-      if (!id) return;
-      const exact = root.querySelector<HTMLInputElement>(
-        `[data-trust-inline="${CSS.escape(id)}"]`
-      );
-      if (input.checked && exact) exact.checked = false;
-      updateInlineApprovalUiState(id, {
-        exactTrustChecked: exact?.checked ?? false,
-        broadTrustChecked: input.checked
-      });
+function bindContacts(state: PopupRuntimeState): void {
+  const save = async (next: Contact[], message: string) => {
+    await sendRuntimeMessage<null>({ type: "contacts_save", contacts: next });
+    contacts = next;
+    overlay = null;
+    setFlash(message, "success");
+    render(state);
+  };
+  const add = (name: string, address: string) =>
+    save([...contacts, { id: crypto.randomUUID(), name, address }], "Contact saved.");
+
+  onSubmit("#add-contact-form", async () => {
+    const name = value("#contact-name");
+    const address = value("#contact-address");
+    if (!name || !address) {
+      setFlash("Name and address are required.", "warning");
+    } else if (isValidXianAddress(address)) {
+      await add(name, address);
+    } else {
+      openOverlay({ kind: "contact", name, address });
+    }
+  });
+  onClick("[data-confirm-contact]", () => {
+    if (overlay?.kind === "contact") {
+      const { name, address } = overlay;
+      void withErrorFlash(() => add(name, address));
+    }
+  });
+  onClick("[data-delete-contact]", (button) => openOverlay({ kind: "deleteContact", id: button.dataset.deleteContact! }));
+  onClick("[data-confirm-delete-contact]", (button) => {
+    const id = button.dataset.confirmDeleteContact;
+    void withErrorFlash(() => save(contacts.filter((contact) => contact.id !== id), "Contact removed."));
+  });
+}
+
+function bindNetworks(state: PopupRuntimeState): void {
+  const change = (message: string, request: Parameters<typeof sendRuntimeMessage>[0]) =>
+    withErrorFlash(async () => {
+      await sendRuntimeMessage<PopupState>(request);
+      networkDraft = null;
+      overlay = null;
+      await refresh({ tone: "success", message });
     });
-  }
+  const edit = (draft: NetworkDraft | null) => {
+    networkDraft = draft;
+    clearFlash();
+    render(state);
+  };
+  onClick("[data-new-network]", () => edit(defaultNetworkDraft(state)));
+  onClick("[data-edit-network]", (button) => {
+    const preset = state.networkPresets.find((item) => item.id === button.dataset.editNetwork);
+    if (preset) {
+      edit(draftFromPreset(preset));
+    }
+  });
+  onClick("[data-cancel-network]", () => edit(null));
+  onClick("[data-switch-network]", (row) => {
+    const presetId = row.dataset.switchNetwork!;
+    if (presetId !== state.activeNetworkId) {
+      void change("Network switched.", { type: "wallet_switch_network", presetId });
+    }
+  });
+  onClick("[data-delete-network]", (button) => openOverlay({ kind: "deleteNetwork", id: button.dataset.deleteNetwork! }));
+  onClick("[data-confirm-delete-network]", (button) => {
+    void change("Network deleted.", {
+      type: "wallet_remove_network_preset",
+      presetId: button.dataset.confirmDeleteNetwork!
+    });
+  });
+  onSubmit("#network-form", async () => {
+    await change("Network saved.", {
+      type: "wallet_save_network_preset",
+      id: networkDraft?.id,
+      name: value("#network-name"),
+      chainId: value("#network-chain-id") || undefined,
+      rpcUrl: value("#network-rpc-url"),
+      dashboardUrl: value("#network-dashboard-url") || undefined,
+      allowInsecureHttp: checked("#network-allow-insecure-http"),
+      makeActive: checked("#network-make-active")
+    });
+  });
+}
 
-  root
-    .querySelector<HTMLElement>("[data-cancel-broad-trust]")
-    ?.addEventListener("click", () => {
-      pendingBroadTrustApprovalId = null;
+function bindSecrets(state: PopupRuntimeState): void {
+  onSubmit("#export-form", async () => {
+    const page = settingsPage;
+    const secret = await sendRuntimeMessage<string>({
+      type: page === "phrase" ? "wallet_reveal_mnemonic" : "wallet_reveal_private_key",
+      password: value("#export-password")
+    });
+    // The user may have left the page while the key was derived.
+    if (settingsPage === page) {
+      revealedSecret = secret;
       render(state);
+    }
+  });
+  onClick("[data-copy-secret]", (button) => void withErrorFlash(() => copySecret(button.dataset.copySecret!)));
+  onClick("[data-hide-secrets]", () => {
+    if (settingsPage === "phrase") {
+      setPhraseUnsaved(false);
+    }
+    closeSettingsPage();
+  });
+  bindBackupFileChooser("#import-backup-file", "#import-backup-json");
+  onSubmit("#import-wallet-form", () => importBackup("#import-backup-json", "#import-backup-password"));
+  onSubmit("#export-wallet-form", async (form) => {
+    const backup = await sendRuntimeMessage<Record<string, unknown>>({
+      type: "wallet_export",
+      password: value("#backup-password")
     });
+    downloadJsonText(JSON.stringify(backup, null, 2), `xian-wallet-backup-${new Date().toISOString().slice(0, 10)}.json`);
+    form.reset();
+    setFlash("Backup exported.", "success");
+  });
+  onClick("[data-confirm-remove]", () => void withErrorFlash(() => removeWalletAndApplyState(state.shellMode)));
+}
 
-  root
-    .querySelector<HTMLElement>("[data-confirm-broad-trust]")
-    ?.addEventListener("click", () => {
-      const id =
-        root.querySelector<HTMLElement>("[data-confirm-broad-trust]")?.dataset
-          .confirmBroadTrust;
-      if (!id) return;
-      pendingBroadTrustApprovalId = null;
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<null>({
-          type: "approval_resolve",
-          approvalId: id,
-          approved: true,
-          trust: "any"
-        });
-        setActiveApprovalId(null);
-        await refresh({ tone: "success", message: "Approved." });
-      });
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-approve-inline]")
-    ?.addEventListener("click", () => {
-      const id =
-        root.querySelector<HTMLElement>("[data-approve-inline]")?.dataset
-          .approveInline;
-      if (!id) return;
-      const trust = root.querySelector<HTMLInputElement>(
-        `[data-trust-broad-inline="${CSS.escape(id)}"]`
-      )?.checked
-        ? "any"
-        : root.querySelector<HTMLInputElement>(
-              `[data-trust-inline="${CSS.escape(id)}"]`
-            )?.checked
-          ? "exact"
-          : undefined;
-      if (trust === "any") {
-        pendingBroadTrustApprovalId = id;
-        render(state);
-        return;
-      }
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<null>({
-          type: "approval_resolve",
-          approvalId: id,
-          approved: true,
-          trust
-        });
-        setActiveApprovalId(null);
-        await refresh({ tone: "success", message: "Approved." });
-      });
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-reject-inline]")
-    ?.addEventListener("click", () => {
-      const id =
-        root.querySelector<HTMLElement>("[data-reject-inline]")?.dataset
-          .rejectInline;
-      if (!id) return;
-      pendingBroadTrustApprovalId = null;
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<null>({
-          type: "approval_resolve",
-          approvalId: id,
-          approved: false
-        });
-        setActiveApprovalId(null);
-        await refresh({ tone: "info", message: "Rejected." });
-      });
-    });
-
-  root
-    .querySelector<HTMLButtonElement>("[data-new-network]")
-    ?.addEventListener("click", () => {
-      clearFlash();
-      setNetworkDraft(defaultNetworkDraft(state));
-    });
-
-  for (const button of root.querySelectorAll<HTMLButtonElement>(
-    "[data-shell-mode]"
-  )) {
-    button.addEventListener("click", async () => {
-      const shellMode = button.dataset.shellMode as
-        | WalletShellMode
-        | undefined;
-      if (!shellMode || shellMode === state.shellMode) {
-        return;
-      }
-
-      button.disabled = true;
-
-      void withErrorFlash(async () => {
-        currentState = await sendRuntimeMessage<PopupRuntimeState>({
-          type: "wallet_set_shell_mode",
-          shellMode
-        });
-
-        if (
-          shellMode === "sidePanel" &&
-          chrome.sidePanel?.open
-        ) {
-          const [tab] = await chrome.tabs.query({
-            active: true,
-            currentWindow: true
-          });
-          if (tab?.windowId) {
-            await chrome.sidePanel.open({
-              windowId: tab.windowId
-            });
-            window.close();
-            return;
-          }
-        }
-
-        setFlash(
-          shellMode === "sidePanel"
-            ? "Toolbar clicks will open the Chrome side panel."
-            : "Toolbar clicks will open the wallet popup.",
-          "success"
-        );
-        render(currentState);
-      });
-    });
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-toggle-auto-lock]")
-    ?.addEventListener("click", async () => {
-      autoLockEnabled = !autoLockEnabled;
-      currentState = await sendRuntimeMessage<PopupRuntimeState>({
-        type: "wallet_set_auto_lock",
-        enabled: autoLockEnabled
-      });
-      setFlash(autoLockEnabled ? "Auto-lock enabled." : "Auto-lock disabled.", "success");
+function bindPreferences(state: PopupRuntimeState): void {
+  onClick("[data-toggle-auto-lock]", () => {
+    void withErrorFlash(async () => {
+      const enabled = !autoLockEnabled;
+      currentState = await sendRuntimeMessage<PopupRuntimeState>({ type: "wallet_set_auto_lock", enabled });
+      autoLockEnabled = enabled;
       render(currentState);
     });
+  });
+  onClick("[data-theme-choice]", (row) => {
+    saveTheme(row.dataset.themeChoice as Theme);
+    render(state);
+  });
+  onClick("[data-shell-mode]", (row) => {
+    const shellMode = row.dataset.shellMode as WalletShellMode;
+    if (shellMode !== state.shellMode) {
+      void withErrorFlash(() => switchShellMode(shellMode));
+    }
+  });
+}
 
-  root
-    .querySelector<HTMLElement>("[data-remove-wallet]")
-    ?.addEventListener("click", () => {
-      confirmWalletRemoval = true;
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-cancel-remove]")
-    ?.addEventListener("click", () => {
-      confirmWalletRemoval = false;
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-confirm-remove]")
-    ?.addEventListener("click", () => {
-      void withErrorFlash(async () => {
-        await removeWalletAndApplyState(state.shellMode);
-      });
-    });
-
-  for (const button of root.querySelectorAll<HTMLButtonElement>(
-    "[data-switch-network]"
-  )) {
-    button.addEventListener("click", () => {
-      const presetId = button.dataset.switchNetwork ?? "";
-      void withErrorFlash(async () => {
-        resetNetworkDraft();
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_switch_network",
-          presetId
-        });
-        await refresh({
-          tone: "success",
-          message: "Switched active network preset."
-        });
-      });
-    });
+async function switchShellMode(shellMode: WalletShellMode): Promise<void> {
+  currentState = await sendRuntimeMessage<PopupRuntimeState>({ type: "wallet_set_shell_mode", shellMode });
+  if (shellMode === "sidePanel" && chrome.sidePanel?.open) {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.windowId) {
+      await chrome.sidePanel.open({ windowId: tab.windowId });
+      window.close();
+      return;
+    }
   }
+  setFlash(
+    shellMode === "sidePanel" ? "The toolbar button now opens the side panel." : "The toolbar button now opens the popup.",
+    "success"
+  );
+  render(currentState);
+}
 
-  for (const button of root.querySelectorAll<HTMLButtonElement>(
-    "[data-edit-network]"
-  )) {
-    button.addEventListener("click", () => {
-      const presetId = button.dataset.editNetwork;
-      const preset = state.networkPresets.find(
-        (entry) => entry.id === presetId
-      );
-      if (!preset) {
-        return;
+/* ── Hybrid account keys ───────────────────────────────────── */
+
+type HybridAction = "begin" | "export" | "verify" | "submit" | "status" | "retry" | "restore" | "activate" | "archive";
+type HybridResponse =
+  | string
+  | ({ ready?: boolean; sender?: string; status?: string } & Partial<
+      Pick<TransactionSubmission, "submitted" | "admission" | "finalized" | "message">
+    >);
+
+async function readAccountFile(selector: string): Promise<string> {
+  const file = root.querySelector<HTMLInputElement>(selector)?.files?.[0];
+  if (!file || file.size > 100000) {
+    throw new Error("Choose the saved account backup file (maximum 100 KB).");
+  }
+  return file.text();
+}
+
+/** The credential file and password an action works with: each has its own fields. */
+async function hybridCredential(action: HybridAction, operation: string): Promise<{ file?: string; password: string }> {
+  if (action === "restore") {
+    return { file: await readAccountFile("#restore-authority"), password: value("#restore-password") };
+  }
+  if (action === "begin" && (operation === "rotate" || operation === "recover")) {
+    return { file: await readAccountFile("#account-authority"), password: value("#account-old-password") };
+  }
+  return {
+    file: action === "verify" ? await readAccountFile("#account-master") : undefined,
+    password: value("#account-password")
+  };
+}
+
+function hybridResult(action: HybridAction, response: HybridResponse): string {
+  if (typeof response === "string") {
+    return action === "export" ? "Saved. Reopen this file and verify it below." : "Backup step complete.";
+  }
+  if (action === "submit" || action === "retry") {
+    const refused = !response.finalized && (response.submitted === false || response.admission === "rejected");
+    return refused
+      ? `Submission rejected: ${response.message ?? "Check status or archive the failed attempt."}`
+      : "Submission attempted. Check the committed account and keep your backups.";
+  }
+  const result = response.status ? `Account status: ${response.status}` : "Backup step complete.";
+  return action === "restore" || action === "activate"
+    ? `${result} Reopen the wallet to refresh the selected account.`
+    : result;
+}
+
+function bindHybrid(): void {
+  onClick("[data-account-action]", (element) => void runHybridAction(element as HTMLButtonElement));
+}
+
+async function runHybridAction(button: HTMLButtonElement): Promise<void> {
+  const result = root.querySelector<HTMLElement>("#account-result")!;
+  const submit = root.querySelector<HTMLButtonElement>('[data-account-action="submit"]')!;
+  const sender = root.querySelector<HTMLInputElement>("#account-sender")!;
+  const action = button.dataset.accountAction as HybridAction;
+  const operation = value("#account-operation") as "create" | "enroll" | "rotate" | "recover";
+  button.disabled = true;
+  result.textContent = "Working…";
+  result.scrollIntoView({ block: "nearest" });
+  try {
+    if (action === "begin" || action === "verify") {
+      submit.disabled = true;
+    }
+    const response = await sendRuntimeMessage<HybridResponse>({
+      type: "wallet_account_security",
+      input: { action, operation, sender: sender.value.trim(), ...(await hybridCredential(action, operation)) }
+    });
+    if (typeof response === "string") {
+      if (action === "export") {
+        downloadJsonText(response, `xian-account-master-${new Date().toISOString().slice(0, 10)}.json`);
       }
-      clearFlash();
-      setNetworkDraft(draftFromPreset(preset));
-    });
+    } else {
+      sender.value = response.sender ?? sender.value;
+      submit.disabled = submit.disabled && !response.ready;
+    }
+    result.textContent = hybridResult(action, response);
+  } catch (error) {
+    result.textContent = formatError(error);
+  } finally {
+    button.disabled = action === "submit";
   }
+}
 
-  for (const button of root.querySelectorAll<HTMLButtonElement>(
-    "[data-delete-network]"
-  )) {
-    button.addEventListener("click", async () => {
-      const presetId = button.dataset.deleteNetwork ?? "";
-      void withErrorFlash(async () => {
-        resetNetworkDraft();
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_remove_network_preset",
-          presetId
-        });
-        await refresh({
-          tone: "success",
-          message: "Network preset deleted."
-        });
-      });
-    });
+/* ── Unsaved recovery phrase ───────────────────────────────── */
+
+const PHRASE_UNSAVED_KEY = "xian-phrase-unsaved";
+
+/** Only a reminder for this browser, so it lives next to the theme and not in the wallet. */
+function isPhraseUnsaved(): boolean {
+  return localStorage.getItem(PHRASE_UNSAVED_KEY) !== null;
+}
+
+function setPhraseUnsaved(unsaved: boolean): void {
+  if (unsaved) {
+    localStorage.setItem(PHRASE_UNSAVED_KEY, "1");
+  } else {
+    localStorage.removeItem(PHRASE_UNSAVED_KEY);
   }
-
-  root
-    .querySelector<HTMLButtonElement>("[data-cancel-network]")
-    ?.addEventListener("click", () => {
-      resetNetworkDraft();
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLFormElement>("#network-form")
-    ?.addEventListener("submit", (event) => {
-      event.preventDefault();
-      void withErrorFlash(async () => {
-        const editingExistingPreset = Boolean(networkDraft?.id);
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_save_network_preset",
-          id: networkDraft?.id,
-          name: value("#network-name"),
-          chainId: value("#network-chain-id") || undefined,
-          rpcUrl: value("#network-rpc-url"),
-          dashboardUrl: value("#network-dashboard-url") || undefined,
-          allowInsecureHttp: checked("#network-allow-insecure-http"),
-          makeActive: checked("#network-make-active")
-        });
-        resetNetworkDraft();
-        await refresh({
-          tone: "success",
-          message: editingExistingPreset
-            ? "Network preset updated."
-            : "Network preset created."
-        });
-      });
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-export-mnemonic]")
-    ?.addEventListener("click", (event) => {
-      event.preventDefault();
-      void withErrorFlash(async () => {
-        revealedMnemonic = await sendRuntimeMessage<string>({
-          type: "wallet_reveal_mnemonic",
-          password: value("#export-password")
-        });
-        setFlash("Recovery seed revealed. Store it offline.", "warning");
-        render(state);
-      });
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-export-private-key]")
-    ?.addEventListener("click", (event) => {
-      event.preventDefault();
-      void withErrorFlash(async () => {
-        revealedPrivateKey = await sendRuntimeMessage<string>({
-          type: "wallet_reveal_private_key",
-          password: value("#export-password")
-        });
-        setFlash("Private key revealed. Store it offline.", "warning");
-        render(state);
-      });
-    });
-
-  for (const el of root.querySelectorAll<HTMLElement>("[data-copy-secret]")) {
-    el.addEventListener("click", async () => {
-      const secret = el.dataset.copySecret;
-      if (!secret) return;
-      try {
-        await navigator.clipboard.writeText(secret);
-        setFlash("Copied to clipboard.", "success");
-        renderToast();
-      } catch {
-        setFlash("Failed to copy.", "danger");
-        renderToast();
-      }
-    });
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-hide-secrets]")
-    ?.addEventListener("click", () => {
-      revealedMnemonic = null;
-      revealedPrivateKey = null;
-      generatedMnemonic = null;
-      render(state);
-    });
-
-  for (const btn of root.querySelectorAll<HTMLElement>("[data-rename-account]")) {
-    btn.addEventListener("click", () => {
-      renamingAccountIndex = Number(btn.dataset.renameAccount);
-      render(state);
-      const input = root.querySelector<HTMLInputElement>(`[data-rename-input="${renamingAccountIndex}"]`);
-      if (input) {
-        input.focus();
-        input.select();
-      }
-    });
-  }
-
-
-  for (const btn of root.querySelectorAll<HTMLElement>("[data-delete-account]")) {
-    btn.addEventListener("click", () => {
-      confirmDeleteAccountIndex = Number(btn.dataset.deleteAccount);
-      render(state);
-    });
-  }
-
-  root
-    .querySelector<HTMLElement>("[data-cancel-delete-account]")
-    ?.addEventListener("click", () => {
-      confirmDeleteAccountIndex = null;
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-confirm-delete-account]")
-    ?.addEventListener("click", () => {
-      const index = Number(
-        root.querySelector<HTMLElement>("[data-confirm-delete-account]")?.dataset.confirmDeleteAccount
-      );
-      confirmDeleteAccountIndex = null;
-      void withErrorFlash(async () => {
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_remove_account",
-          index
-        });
-        setFlash("Account removed.", "info");
-        await refresh(null);
-      });
-    });
-
-  /* ── Export / Import ──────────────────────────────────────── */
-
-  root
-    .querySelector<HTMLFormElement>("#export-wallet-form")
-    ?.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const password = value("#backup-password");
-      if (!password) return;
-      void withErrorFlash(async () => {
-        const backup = await sendRuntimeMessage<Record<string, unknown>>({
-          type: "wallet_export",
-          password
-        });
-        downloadJsonText(
-          JSON.stringify(backup, null, 2),
-          `xian-wallet-backup-${new Date().toISOString().slice(0, 10)}.json`
-        );
-        setFlash("Wallet exported.", "success");
-        render(state);
-      });
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-import-trigger]")
-    ?.addEventListener("click", () => {
-      const password = value("#backup-password");
-      if (!password) {
-        setFlash("Enter the backup password first.", "warning");
-        render(state);
-        return;
-      }
-      showImportBackupDialog = true;
-      render(state);
-    });
-
-  root
-    .querySelector<HTMLElement>("[data-cancel-import-backup]")
-    ?.addEventListener("click", () => {
-      showImportBackupDialog = false;
-      render(state);
-    });
-
-  bindBackupFileChooser("#import-backup-file", "#import-backup-json");
-
-  root
-    .querySelector<HTMLElement>("[data-confirm-import-backup]")
-    ?.addEventListener("click", () => {
-      const password = value("#backup-password");
-      if (!password) {
-        setFlash("Enter the backup password first.", "warning");
-        showImportBackupDialog = false;
-        render(state);
-        return;
-      }
-
-      void withErrorFlash(async () => {
-        const backup = parseWalletBackupJson(value("#import-backup-json"));
-        await sendRuntimeMessage<PopupState>({
-          type: "wallet_import_backup",
-          backup,
-          password
-        });
-        showImportBackupDialog = false;
-        resetSendState();
-        await refresh({
-          tone: "success",
-          message: "Wallet imported."
-        });
-      });
-    });
-
 }
 
 /* ── DOM helpers ───────────────────────────────────────────── */
@@ -6810,7 +4027,8 @@ chrome.runtime.onMessage.addListener(
       runtimeMessage?.type === "approval_notify" &&
       typeof runtimeMessage.approvalId === "string"
     ) {
-      setActiveApprovalId(runtimeMessage.approvalId);
+      overlay = null;
+      activeApprovalId = runtimeMessage.approvalId;
       void refresh(null);
       return;
     }
@@ -6844,7 +4062,8 @@ window.addEventListener("beforeunload", () => {
   void clearBalanceSubscriptions();
 });
 
-renderLoading();
+root.innerHTML = renderLoadingScreen();
+bindOverlayDismissal();
 
 async function initializePopup(): Promise<void> {
   try {

@@ -1,4 +1,4 @@
-import { escapeAttribute, escapeHtml } from "./format";
+import { escapeAttribute, escapeHtml } from "../shared/format";
 
 /**
  * A connected dapp's icon frame: the dapp's own icon (collected from its page)

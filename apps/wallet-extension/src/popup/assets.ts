@@ -4,35 +4,29 @@ import type {
   WalletDetectedAsset
 } from "@xian-tech/wallet-core";
 
+import { renderSeal } from "../shared/brand";
 import type { PopupRuntimeState } from "../shared/messages";
-import { escapeAttribute, escapeHtml } from "./format";
+import { escapeAttribute, escapeHtml } from "../shared/format";
 
 export type DisplayedAsset =
   | PopupState["watchedAssets"][number]
   | WalletDetectedAsset;
 
-const ASSET_GRADIENTS = [
-  "linear-gradient(135deg, #5B6CFF, #3730A3)",
-  "linear-gradient(135deg, #FF6B9D, #BE185D)",
-  "linear-gradient(135deg, #FF8A4C, #C2410C)",
-  "linear-gradient(135deg, #2DD4BF, #0F766E)",
-  "linear-gradient(135deg, #A78BFA, #6D28D9)",
-  "linear-gradient(135deg, #FBBF24, #B45309)",
-  "linear-gradient(135deg, #FB7185, #9F1239)",
-  "linear-gradient(135deg, #60A5FA, #1D4ED8)",
-  "linear-gradient(135deg, #F472B6, #86198F)",
-  "linear-gradient(135deg, #818CF8, #3730A3)"
+/** Muted inks with white letters on them; saturated red is left to the seal. */
+const ASSET_INKS = [
+  "#3f5a7a", "#5d4a78", "#7a4a5e", "#8a5638", "#6f6330", "#4c6b3f", "#2f6b62", "#35627d", "#54546a", "#6b5a4c"
 ];
 
-export function assetGradient(key: string): string {
+export function assetColor(key: string): string {
   let hash = 0;
   for (let i = 0; i < key.length; i++) {
     hash = key.charCodeAt(i) + ((hash << 5) - hash);
   }
-  return (
-    ASSET_GRADIENTS[Math.abs(hash) % ASSET_GRADIENTS.length] ??
-    ASSET_GRADIENTS[0]!
-  );
+  return ASSET_INKS[Math.abs(hash) % ASSET_INKS.length]!;
+}
+
+export function assetSymbol(asset: { contract: string; symbol?: string | null }): string {
+  return asset.symbol ?? asset.contract.slice(0, 6);
 }
 
 /**
@@ -56,58 +50,34 @@ export function assetSubline(asset: { contract: string; name?: string | null }):
   return name && name !== asset.contract ? `${name} · ${asset.contract}` : asset.contract;
 }
 
-export function renderTokenIcon(options: {
+export function renderTokenIcon(token: {
   contract: string;
   symbol: string;
   icon?: string | null;
   /** Whether the user tracks this asset; untracked assets get no remote logo. */
   tracked: boolean;
-  className?: string;
   size?: number;
-  fontSize?: number;
-  background?: string;
-  style?: string;
 }): string {
-  const symbol = options.symbol || options.contract.slice(0, 6);
-  const letter = symbol.charAt(0).toUpperCase();
-  const size = options.size ?? 36;
-  const fontSize = options.fontSize ?? 14;
-  const className = options.className ?? "token-icon";
-  const src = tokenIconSource(options.icon, options.tracked);
-  const isNativeXianLogo = options.contract === "currency" && Boolean(src);
-  const imageSize = isNativeXianLogo ? Math.round(size * 0.7) : size;
-  const imageStyle = isNativeXianLogo
-    ? `width: ${imageSize}px; height: ${imageSize}px; border-radius: 0`
-    : "";
-  const styleParts = [
-    `width: ${size}px`,
-    `height: ${size}px`,
-    `font-size: ${fontSize}px`
-  ];
-  const fallbackBackground =
-    options.background ?? assetGradient(options.contract);
-
+  const size = token.size ?? 36;
+  const box = `width: ${size}px; height: ${size}px`;
+  if (token.contract === "currency") {
+    return `<span class="token-icon" style="${box}">${renderSeal()}</span>`;
+  }
+  const letter = escapeHtml((token.symbol || token.contract).charAt(0).toUpperCase());
+  const color = `font-size: ${Math.round(size * 0.42)}px; --token-ink: ${assetColor(token.contract)}`;
+  const src = tokenIconSource(token.icon, token.tracked);
   if (!src) {
-    styleParts.push(`background: ${fallbackBackground}`);
-  }
-  if (options.style) {
-    styleParts.push(options.style);
-  }
-
-  const style = escapeAttribute(styleParts.join("; "));
-  if (src) {
     return `
-      <div class="${className}" style="${style}" data-token-icon-frame data-fallback-bg="${escapeAttribute(fallbackBackground)}">
-        <img data-token-icon-image src="${escapeAttribute(src)}" alt="" width="${imageSize}" height="${imageSize}"${imageStyle ? ` style="${escapeAttribute(imageStyle)}"` : ""} />
-        <span hidden>${escapeHtml(letter)}</span>
-      </div>
+    <span class="token-icon" style="${box}; ${color}">
+      ${letter}
+    </span>
     `;
   }
-
   return `
-    <div class="${className}" style="${style}">
-      ${escapeHtml(letter)}
-    </div>
+    <span class="token-icon has-image" style="${box}; ${color}" data-token-icon-frame>
+      <img data-token-icon-image src="${escapeAttribute(src)}" alt="" width="${size}" height="${size}" />
+      <span hidden>${letter}</span>
+    </span>
   `;
 }
 

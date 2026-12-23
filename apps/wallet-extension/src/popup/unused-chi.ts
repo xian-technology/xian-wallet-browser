@@ -1,6 +1,6 @@
-import { unusedChiCost, unusedChiWarning } from "@xian-tech/wallet-core";
+import { formatNumber, unusedChiCost, unusedChiWarning } from "@xian-tech/wallet-core";
 
-import { escapeHtml } from "./format";
+import { escapeHtml } from "../shared/format";
 
 /**
  * The review banner for a manual chi limit: what its unused chi costs (half of
@@ -25,7 +25,7 @@ export function renderUnusedChiBanner(input: {
     <div class="banner banner-${tone} text-sm stack">
       <div>${escapeHtml(warning)}</div>
       <button class="ghost-sm" data-use-chi-estimate>Use estimate (${escapeHtml(
-        input.estimate.supply.toLocaleString()
+        formatNumber(input.estimate.supply)
       )} chi)</button>
     </div>
   `;

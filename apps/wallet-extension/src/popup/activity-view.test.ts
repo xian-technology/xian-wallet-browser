@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+
+import { activityDay, activitySubtitle, renderActivityList, renderTxDetail } from "./activity-view";
+import type { ActivityTx } from "./tx-classify";
+
+const bob = "b0".repeat(32);
+const tx = (change: Partial<ActivityTx> = {}): ActivityTx => ({
+  tx_hash: "A1".repeat(32),
+  contract: "currency",
+  function: "transfer",
+  sender: "aa".repeat(32),
+  success: true,
+  block_height: 12,
+  created_at: "2026-12-23T09:30:00Z",
+  payload: { kwargs: { to: bob, amount: { __fixed__: "5" } } },
+  ...change
+});
+const now = new Date(2026, 11, 23, 12).getTime();
+const at = (day: number, hour = 9) => new Date(2026, 11, day, hour).toISOString();
+
+describe("activityDay", () => {
+  it("names the days people talk about, and dates the others", () => {
+    expect(activityDay(tx({ created_at: at(23) }), now)).toBe("Today");
+    expect(activityDay(tx({ created_at: at(22, 23) }), now)).toBe("Yesterday");
+    expect(activityDay(tx({ created_at: at(3) }), now)).toContain("3");
+    expect(activityDay(tx({ created_at: null }), now)).toBe("Earlier");
+  });
+});
+
+describe("activitySubtitle", () => {
+  it("says how much went where", () => {
+    expect(activitySubtitle(tx())).toMatch(/^5 XIAN to b0b0b0/);
+    expect(activitySubtitle(tx({ function: "approve" }))).toMatch(/^5 XIAN for b0b0b0/);
+    expect(activitySubtitle(tx({ payload: { kwargs: { amount: 5 } } }))).toBe("5 XIAN");
+  });
+
+  it("names the pair of a pool, the input of a swap, and the token created", () => {
+    const dex = (fn: string, kwargs: Record<string, unknown>) => tx({ contract: "con_dex", function: fn, payload: { kwargs } });
+    expect(activitySubtitle(dex("addLiquidity", { tokenA: "currency", tokenB: "con_x" }))).toBe("XIAN / con_x");
+    expect(activitySubtitle(dex("swapExactTokensForTokens", { amountIn: 3, src: "currency", path: ["con_x"] }))).toBe("3 XIAN");
+    expect(activitySubtitle(tx({ contract: "token_factory", function: "create_token", payload: { kwargs: { token_symbol: "NEW" } } }))).toBe("NEW");
+  });
+
+  it("falls back to the call itself", () => {
+    expect(activitySubtitle(tx({ contract: "con_x", function: "vote", payload: null }))).toBe("con_x.vote");
+  });
+});
+
+describe("renderActivityList", () => {
+  it("groups by day and marks what failed or still waits", () => {
+    const html = renderActivityList(
+      [
+        tx({ tx_hash: "1", created_at: at(23), local: true, block_height: null, local_status: "pending" }),
+        tx({ tx_hash: "2", created_at: at(23), success: false }),
+        tx({ tx_hash: "3", created_at: at(22) })
+      ],
+      now
+    );
+    expect(html.match(/class="group-title"/g)).toHaveLength(2);
+    expect(html.indexOf("Today")).toBeLessThan(html.indexOf("Yesterday"));
+    expect(html).toContain("Pending");
+    expect(html).toContain("Failed");
+    expect(html).not.toContain("Success");
+  });
+});
+
+describe("renderTxDetail", () => {
+  it("links addresses and the hash to the explorer when there is one", () => {
+    const html = renderTxDetail(tx(), "http://127.0.0.1:8080/");
+    expect(html).toContain(`href="http://127.0.0.1:8080/explorer/tx/${"A1".repeat(32)}"`);
+    expect(html).toContain(`href="http://127.0.0.1:8080/explorer/address/${bob}"`);
+    expect(renderTxDetail(tx(), undefined)).not.toContain("href=");
+  });
+
+  it("shows arguments the summary leaves out, escaped", () => {
+    const html = renderTxDetail(tx({ payload: { kwargs: { to: bob, amount: 5, memo: "<b>hi</b>" } } }), undefined);
+    expect(html).toContain("Other arguments");
+    expect(html).toContain("&lt;b&gt;hi&lt;/b&gt;");
+    expect(renderTxDetail(tx(), undefined)).not.toContain("Other arguments");
+  });
+
+  it("explains a failure, without repeating a private pool's result", () => {
+    expect(renderTxDetail(tx({ success: false, result: "AssertionError" }), undefined)).toContain("AssertionError");
+    const pool = tx({ contract: "con_native_shielded_pool", function: "pay", success: false, result: "secret detail" });
+    expect(renderTxDetail(pool, undefined)).toContain("private pool transaction failed");
+    expect(renderTxDetail(pool, undefined)).not.toContain("secret detail");
+  });
+
+  it("covers every kind of transaction", () => {
+    const rows = (contract: string, fn: string, kwargs: Record<string, unknown>) =>
+      renderTxDetail(tx({ contract, function: fn, payload: { kwargs } }), undefined);
+    expect(rows("con_dex", "swapExactTokensForTokens", { amountIn: 3, amountOutMin: 2, src: "currency", path: ["con_x"], to: bob })).toContain("XIAN → con_x");
+    expect(rows("con_dex", "addLiquidity", { tokenA: "a", tokenB: "b", amountADesired: 1, amountBDesired: 2 })).toContain("a / b");
+    expect(rows("con_dex", "removeLiquidity", { tokenA: "a", tokenB: "b", liquidity: 7 })).toContain("Liquidity");
+    expect(rows("token_factory", "create_token", { token_name: "New", token_symbol: "NEW", token_contract: "con_new", initial_supply: 9 })).toContain("con_new");
+    expect(rows("currency", "transfer_from", { amount: 1, to: bob, main_account: "cc".repeat(32) })).toContain("On behalf of");
+    expect(rows("currency", "approve", { amount: 1, to: bob })).toContain("Spender");
+  });
+});

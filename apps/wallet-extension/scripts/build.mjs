@@ -30,7 +30,8 @@ await esbuild.build({
     background: "src/background/index.ts",
     content: "src/content/index.ts",
     inpage: "src/inpage/index.ts",
-    popup: "src/popup/index.ts"
+    popup: "src/popup/index.ts",
+    theme: "src/theme/index.ts"
   },
   external: ["@xian-tech/compiler"],
   format: "esm",
@@ -38,5 +39,5 @@ await esbuild.build({
   outdir,
   platform: "browser",
   sourcemap: true,
-  target: ["chrome120", "firefox120"]
+  target: ["chrome123", "firefox120"]
 });

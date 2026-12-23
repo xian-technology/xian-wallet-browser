@@ -126,14 +126,14 @@ test("captures popup and approval visuals for the wallet extension", async ({}, 
     });
 
     await popup.reload();
-    await expect(popup.getByText("Pending")).toBeVisible();
+    await expect(popup.getByText("Pending requests")).toBeVisible();
     await popup.screenshot({
       path: testInfo.outputPath("popup-overview.png"),
       fullPage: true
     });
 
     await popup.getByRole("button", { name: "Apps" }).click();
-    await expect(popup.getByText("Connected apps")).toBeVisible();
+    await expect(popup.getByRole("heading", { name: "Connected apps" })).toBeVisible();
     await popup.screenshot({
       path: testInfo.outputPath("popup-apps.png"),
       fullPage: true
@@ -141,7 +141,7 @@ test("captures popup and approval visuals for the wallet extension", async ({}, 
 
     await popup.getByRole("button", { name: "Settings" }).click();
     await expect(
-      popup.getByRole("heading", { name: "Networks" })
+      popup.getByRole("heading", { name: "Settings" })
     ).toBeVisible();
     await popup.screenshot({
       path: testInfo.outputPath("popup-security.png"),

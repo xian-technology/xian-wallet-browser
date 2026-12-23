@@ -32,11 +32,11 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
       "Choose Send privately",
     );
     await expect(popup.getByText("Transaction summary")).toBeHidden();
-    await popup.getByRole("button", { name: "Home", exact: true }).click();
+    await popup.getByRole("button", { name: "Back", exact: true }).click();
     await popup.getByRole("button", { name: "Receive", exact: true }).click();
     const opened = context.waitForEvent("page");
     await popup
-      .getByRole("link", { name: "Receive privately", exact: true })
+      .getByRole("link", { name: "Receive privately" })
       .click();
     const page = await opened;
     await expect(page.locator("#status")).toContainText("disabled");

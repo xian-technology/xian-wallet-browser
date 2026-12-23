@@ -49,7 +49,7 @@ export function hasIndexedActivityTx(txs: ActivityTx[], hash: string): boolean {
   );
 }
 
-export function activityStatusLabel(tx: ActivityTx): string {
+export function activityStatusLabel(tx: ActivityTx): "Pending" | "Failed" | "Finalized" | "Accepted" | "Success" {
   if (isLocalUnindexedTx(tx) && tx.local_status === "pending") return "Pending";
   if (!tx.success) return "Failed";
   if (isLocalUnindexedTx(tx)) {

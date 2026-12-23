@@ -1,0 +1,85 @@
+import type { ApprovalView } from "@xian-tech/wallet-core";
+import { describe, expect, it } from "vitest";
+
+import type { PopupRuntimeState } from "../shared/messages";
+import { renderHome, renderManageAssets, type HomeModel } from "./home-view";
+
+const state = {
+  publicKey: "ab".repeat(32),
+  networkStatus: "ready",
+  activeNetworkId: "local",
+  activeNetworkName: "Local node",
+  assetNetworkStates: {},
+  watchedAssets: [
+    { contract: "currency", name: "Xian", symbol: "XIAN", decimals: 8 },
+    { contract: "con_gold", name: "Gold", symbol: "GLD", decimals: 2, order: 1 }
+  ],
+  detectedAssets: [{ contract: "con_drop", name: "Xian", symbol: "XIAN", balance: "5", tracked: false }],
+  assetBalances: { currency: "1234567.25", con_gold: "3" },
+  assetFiatValues: { currency: "$12.34" },
+  pendingApprovals: [] as ApprovalView[]
+} as unknown as PopupRuntimeState;
+
+const model: HomeModel = {
+  state,
+  balancesLoading: false,
+  balanceChanged: false,
+  phraseUnsaved: false,
+  swap: { status: "available", reason: null }
+};
+const html = (change: Partial<HomeModel> = {}) => renderHome({ ...model, ...change });
+
+describe("renderHome", () => {
+  it("leads with the XIAN balance, whole coins before the fraction", () => {
+    expect(html()).toContain('1,234,567<span class="amount-fraction">.25</span>');
+    expect(html()).toContain("$12.34");
+  });
+
+  it("covers balances that are still loading", () => {
+    expect(html({ balancesLoading: true })).not.toContain("1,234,567");
+    expect(html({ balancesLoading: true })).toContain("skeleton");
+  });
+
+  it("explains why swapping is off", () => {
+    expect(html()).toContain("data-go-trade");
+    const off = html({ swap: { status: "unavailable", reason: "No DEX here." } });
+    expect(off).not.toContain("data-go-trade");
+    expect(off).toContain('title="No DEX here."');
+  });
+
+  it("puts requests that wait for the user first, and escapes what sites send", () => {
+    const approval = { id: "a1", title: "<i>Send</i>", origin: "https://swap.example" } as ApprovalView;
+    const waiting = html({ state: { ...state, pendingApprovals: [approval] } });
+    expect(waiting).toContain('data-open-approval="a1"');
+    expect(waiting).toContain("swap.example");
+    expect(waiting).not.toContain("<i>Send</i>");
+    expect(waiting.indexOf("data-open-approval")).toBeLessThan(waiting.indexOf("data-select-token"));
+    expect(html()).not.toContain("Pending");
+  });
+
+  it("reminds of an unsaved recovery phrase and of a network it cannot trust", () => {
+    expect(html({ phraseUnsaved: true })).toContain('data-settings-page="phrase"');
+    expect(html()).not.toContain('data-settings-page="phrase"');
+    expect(html({ state: { ...state, networkStatus: "unreachable" } })).toContain("cannot be reached");
+    expect(html({ state: { ...state, networkStatus: "mismatch" } })).toContain("different chain");
+  });
+
+  it("announces found tokens instead of mixing them with the user's own", () => {
+    expect(html()).toContain("1 token found");
+    expect(html()).not.toContain('data-select-token="con_drop"');
+  });
+});
+
+describe("renderManageAssets", () => {
+  it("lists every asset with its visibility, and offers found ones", () => {
+    const hidden = {
+      ...state,
+      watchedAssets: [state.watchedAssets[0]!, { ...state.watchedAssets[1]!, hidden: true }]
+    } as PopupRuntimeState;
+    const page = renderManageAssets(hidden);
+    expect(page).toMatch(/data-toggle-hide="currency"[^>]*aria-checked="true"/);
+    expect(page).toMatch(/data-toggle-hide="con_gold"[^>]*aria-checked="false"/);
+    expect(page).toContain('data-track-asset="con_drop"');
+    expect(page).toContain('data-select-token="con_drop"');
+  });
+});

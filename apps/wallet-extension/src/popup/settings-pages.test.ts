@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+
+import type { PopupRuntimeState } from "../shared/messages";
+import {
+  renderAccountsPage,
+  renderBackupPage,
+  renderContactsPage,
+  renderHybridPage,
+  renderNetworkForm,
+  renderNetworksPage,
+  renderRemovePage,
+  renderSecretPage
+} from "./settings-pages";
+
+const state = {
+  accounts: [
+    { index: 0, name: "Main", publicKey: "ab".repeat(32) },
+    { index: 1, name: "Savings", publicKey: "cd".repeat(32) }
+  ],
+  activeAccountIndex: 1,
+  activeNetworkId: "local",
+  chainId: "xian-local-1",
+  networkStatus: "ready",
+  networkPresets: [
+    { id: "local", name: "Local node", rpcUrl: "http://127.0.0.1:26657", builtin: true },
+    { id: "mine", name: "<b>Mine</b>", rpcUrl: "http://10.0.0.2:26657", builtin: false, allowInsecureHttp: true }
+  ]
+} as unknown as PopupRuntimeState;
+
+describe("accounts page", () => {
+  it("never offers to remove the first account", () => {
+    const html = renderAccountsPage(state, null);
+    expect(html).toContain('data-delete-account="1"');
+    expect(html).not.toContain('data-delete-account="0"');
+  });
+
+  it("edits a name in place", () => {
+    const html = renderAccountsPage(state, 1);
+    expect(html).toMatch(/data-rename-input="1"[^>]*value="Savings"/);
+    expect(html).not.toContain('data-rename-input="0"');
+  });
+});
+
+describe("contacts page", () => {
+  it("shows the whole address of each contact, escaped", () => {
+    const html = renderContactsPage([{ id: "c1", name: "<b>Al</b>", address: "ef".repeat(32) }]);
+    expect(html).toContain("ef".repeat(32));
+    expect(html).not.toContain("<b>Al</b>");
+    expect(renderContactsPage([])).toContain("No contacts yet");
+  });
+});
+
+describe("networks page", () => {
+  it("marks the network in use, and edits only the user's own", () => {
+    const html = renderNetworksPage(state);
+    expect(html).toMatch(/data-switch-network="local"[^>]*aria-pressed="true"/);
+    expect(html).toMatch(/data-switch-network="mine"[^>]*aria-pressed="false"/);
+    expect(html).toContain('data-edit-network="mine"');
+    expect(html).not.toContain('data-edit-network="local"');
+    expect(html).not.toContain("<b>Mine</b>");
+    expect(html).toContain("HTTP allowed");
+    expect(html).toContain("xian-local-1");
+  });
+
+  it("deletes only a network that was saved before", () => {
+    const draft = { name: "Mine", chainId: "", rpcUrl: "", dashboardUrl: "", allowInsecureHttp: true, makeActive: false };
+    expect(renderNetworkForm(draft)).not.toContain("data-delete-network");
+    expect(renderNetworkForm({ ...draft, id: "mine" })).toContain('data-delete-network="mine"');
+    expect(renderNetworkForm(draft)).toMatch(/id="network-allow-insecure-http"[^>]*checked/);
+    expect(renderNetworkForm(draft)).not.toMatch(/id="network-make-active"[^>]*checked/);
+  });
+});
+
+describe("secret pages", () => {
+  it("shows a secret only after the password", () => {
+    expect(renderSecretPage("phrase", null)).toContain('id="export-password"');
+    const phrase = renderSecretPage("phrase", "alpha bravo");
+    expect(phrase).not.toContain("export-password");
+    expect(phrase).toContain("<li>alpha</li>");
+    expect(renderSecretPage("privateKey", "f00d")).toContain("f00d");
+    expect(renderSecretPage("privateKey", null)).toContain("data-export-private-key");
+  });
+});
+
+describe("the other pages", () => {
+  it("export and import are separate choices with their own password", () => {
+    expect(renderBackupPage()).toContain('id="backup-password"');
+    expect(renderBackupPage()).toContain('id="import-backup-password"');
+  });
+
+  it("removal says what is lost and what brings it back", () => {
+    expect(renderRemovePage(true, false)).toContain("recovery phrase");
+    expect(renderRemovePage(false, false)).not.toContain("recovery phrase");
+    expect(renderRemovePage(true, true)).toContain("not saved");
+  });
+
+  it("the hybrid page asks for the current credential only when the operation needs it", () => {
+    const html = renderHybridPage("ab".repeat(32));
+    expect(html).toMatch(/data-account-action="submit"[^>]*disabled/);
+    for (const action of ["begin", "export", "verify", "submit", "status", "retry", "archive", "activate", "restore"]) {
+      expect(html).toContain(`data-account-action="${action}"`);
+    }
+  });
+});

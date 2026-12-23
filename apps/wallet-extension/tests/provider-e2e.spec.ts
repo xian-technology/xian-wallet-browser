@@ -7,6 +7,7 @@ import {
   createWalletInPopup,
   launchExtension,
   openExtensionPage,
+  openSettings,
   sendRuntimeMessage,
   startDappServer,
   startMockRpcServer,
@@ -338,10 +339,10 @@ test("approves connect and send-call requests through the injected provider brid
     await expect(sendApproval.getByText("500 (~20 XIAN)")).toBeVisible();
     await expect(
       sendApproval
-        .locator(".detail-row", { hasText: "Contract" })
-        .locator("strong")
-    ).not.toHaveClass(/code/);
-    await sendApproval.locator("#trust-toggle").check({ force: true });
+        .locator(".s-row", { hasText: "Contract" })
+        .locator(".s-row-val")
+    ).not.toHaveClass(/mono/);
+    await sendApproval.locator('[data-trust="exact"]').check({ force: true });
     const sendClose = sendApproval.waitForEvent("close");
     await sendApproval.getByRole("button", { name: "Approve call" }).click();
     await sendClose;
@@ -872,8 +873,7 @@ test("returns to setup after removing the wallet from settings", async () => {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
     await createWalletInPopup(popup, "correct horse battery");
 
-    await popup.getByRole("button", { name: "Settings" }).click();
-    await popup.locator("[data-remove-wallet]").click();
+    await openSettings(popup, "Remove wallet");
     await popup.locator("[data-confirm-remove]").click();
 
     await expect(
@@ -914,9 +914,8 @@ test("imports a wallet backup from file pickers", async ({}, testInfo) => {
     const backupFilePath = testInfo.outputPath("xian-wallet-backup.json");
     await writeFile(backupFilePath, JSON.stringify(backup, null, 2), "utf8");
 
-    await popup.getByRole("button", { name: "Settings" }).click();
-    await popup.locator("#backup-password").fill("backup password");
-    await popup.locator("[data-import-trigger]").click();
+    await openSettings(popup, "Encrypted backup");
+    await popup.locator("#import-backup-password").fill("backup password");
     await popup.locator("#import-backup-file").setInputFiles(backupFilePath);
     await expect(popup.locator("#import-backup-json")).toHaveValue(
       JSON.stringify(backup, null, 2)
@@ -944,13 +943,15 @@ test("imports a wallet backup from file pickers", async ({}, testInfo) => {
     ).toBeVisible();
 
     // Chrome's enhanced spell check would send a typed seed or key to its server.
-    for (const [mode, field] of [["Seed", "#setup-mnemonic"], ["Key", "#setup-private-key"]] as const) {
-      await popup.getByRole("button", { name: mode, exact: true }).click();
+    await popup.getByRole("button", { name: "I already have a wallet" }).click();
+    for (const [mode, field] of [["Recovery phrase", "#setup-mnemonic"], ["Private key", "#setup-private-key"]] as const) {
+      await popup.getByRole("button", { name: mode }).click();
       await expect(popup.locator(field)).toHaveAttribute("spellcheck", "false");
       await expect(popup.locator(field)).toHaveAttribute("autocomplete", "off");
+      await popup.getByRole("button", { name: "Back", exact: true }).click();
     }
 
-    await popup.getByRole("button", { name: "Backup" }).click();
+    await popup.getByRole("button", { name: "Backup file" }).click();
     await popup.getByLabel("Backup password").fill("backup password");
     await popup.locator("#setup-backup-file").setInputFiles(backupFilePath);
     await expect(popup.locator("#setup-backup-json")).toHaveValue(
@@ -980,8 +981,9 @@ test("keeps settings position when actions re-render and updates auto-lock expir
   try {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
     await createWalletInPopup(popup, "correct horse battery");
-    await popup.getByRole("button", { name: "Settings" }).click();
-    await expect(popup.locator("[data-remove-wallet]")).toBeVisible();
+    await openSettings(popup);
+    const remove = popup.getByRole("button", { name: "Remove wallet" });
+    await expect(remove).toBeVisible();
 
     const content = popup.locator(".wallet-content");
     const before = await content.evaluate((element) => {
@@ -990,15 +992,17 @@ test("keeps settings position when actions re-render and updates auto-lock expir
     });
     expect(before).toBeGreaterThan(100);
 
-    await popup.locator("[data-remove-wallet]").click();
+    await remove.click();
     await expect(popup.locator("[data-confirm-remove]")).toBeVisible();
+    await popup.getByRole("button", { name: "Back", exact: true }).click();
     await expect
       .poll(() => content.evaluate((element) => element.scrollTop))
       .toBeGreaterThan(before - 120);
 
-    await popup.locator("[data-cancel-remove]").click();
-    await popup.locator("[data-toggle-auto-lock]").click();
-    await expect(popup.locator("[data-toggle-auto-lock]")).toContainText("Disabled");
+    const autoLock = popup.locator("[data-toggle-auto-lock]");
+    await expect(autoLock).toHaveAttribute("aria-checked", "true");
+    await autoLock.click();
+    await expect(autoLock).toHaveAttribute("aria-checked", "false");
 
     await expect
       .poll(() =>
@@ -1013,6 +1017,69 @@ test("keeps settings position when actions re-render and updates auto-lock expir
         unlocked: true,
         sessionExpiresAt: Number.MAX_SAFE_INTEGER
       });
+  } finally {
+    await cleanupExtension(context, userDataDir);
+  }
+});
+
+test("keeps what is typed while wallet data refreshes", async () => {
+  const rpc = await startMockRpcServer({ balances: { currency: "100" } });
+  const { context, extensionId, userDataDir } = await launchExtension();
+
+  try {
+    const popup = await openExtensionPage(context, extensionId, "popup.html");
+    await createWalletInPopup(popup, "correct horse battery");
+    await sendRuntimeMessage(popup, {
+      type: "wallet_update_settings", networkName: "Mock local node",
+      expectedChainId: rpc.chainId, rpcUrl: rpc.url, dashboardUrl: rpc.url
+    });
+    await popup.reload();
+
+    const refreshed = popup.getByText("Data refreshed.");
+    const recipient = popup.locator("#simple-to");
+    await popup.locator("[data-go-send]").click();
+    await recipient.fill("b0b0");
+    await popup.locator("[data-refresh]").click();
+    await expect(refreshed).toBeVisible();
+    await expect(recipient).toHaveValue("b0b0");
+    await expect(popup.getByText("Available: 100 XIAN")).toBeVisible();
+
+    await popup.getByRole("button", { name: "Back", exact: true }).click();
+    await openSettings(popup, "Contacts");
+    await popup.locator("#contact-name").fill("Alice");
+    await popup.locator("[data-refresh]").click();
+    await expect(refreshed).toBeVisible();
+    await expect(popup.locator("#contact-name")).toHaveValue("Alice");
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
+test("reminds of an unsaved recovery phrase until it is saved", async () => {
+  const { context, extensionId, userDataDir } = await launchExtension();
+
+  try {
+    const popup = await openExtensionPage(context, extensionId, "popup.html");
+    await popup.getByRole("button", { name: "Create wallet" }).click();
+    await popup.locator("#setup-password").fill("correct horse battery");
+    await popup.locator("#setup-confirm").fill("another password");
+    await popup.getByRole("button", { name: "Create wallet" }).click();
+    await expect(popup.locator(".flash-toast")).toContainText("The two passwords differ.");
+    await popup.locator("#setup-confirm").fill("correct horse battery");
+    await popup.getByRole("button", { name: "Create wallet" }).click();
+    await popup.getByRole("button", { name: "Later" }).click();
+
+    const reminder = popup.getByRole("button", { name: "Save your recovery phrase" });
+    await expect(reminder).toBeVisible();
+    await popup.reload();
+    await reminder.click();
+    await popup.locator("#export-password").fill("correct horse battery");
+    await popup.getByRole("button", { name: "Show recovery phrase" }).click();
+    await expect(popup.locator(".recovery-phrase li")).toHaveCount(12);
+    await popup.getByRole("button", { name: "I saved it" }).click();
+    await expect(popup.locator("[data-go-send]")).toBeVisible();
+    await expect(reminder).toHaveCount(0);
   } finally {
     await cleanupExtension(context, userDataDir);
   }
@@ -1073,13 +1140,13 @@ test("keeps an inline approval scrolled while wallet data refreshes", async () =
       ]
     });
 
-    const inlineApproval = popup.locator("[data-inline-approval-id]");
+    const inlineApproval = popup.locator("[data-approval-id]");
     await expect(inlineApproval.getByText("Send contract call")).toBeVisible();
     await inlineApproval.locator("details.disclosure").evaluate((element) => {
       (element as HTMLDetailsElement).open = true;
     });
-    const exactTrust = inlineApproval.locator("[data-trust-inline]");
-    await inlineApproval.locator("[data-trust-inline-option]").click();
+    const exactTrust = inlineApproval.locator('[data-trust="exact"]');
+    await inlineApproval.locator('[data-trust-option="exact"]').click();
     await expect(exactTrust).toBeChecked();
 
     const walletContent = popup.locator(".wallet-content");
@@ -1101,7 +1168,7 @@ test("keeps an inline approval scrolled while wallet data refreshes", async () =
       "open",
       true
     );
-    await expect(inlineApproval.locator("[data-trust-inline]")).toBeChecked();
+    await expect(inlineApproval.locator('[data-trust="exact"]')).toBeChecked();
 
     await inlineApproval.getByRole("button", { name: "Approve call" }).click();
     await expect(await waitForInjectedProviderResult(dappPage, "inline-send-call"))
@@ -1605,7 +1672,7 @@ test("requires one exported master backup to be reopened before enrollment", asy
     const popup = await openExtensionPage(context, extensionId, "popup.html");
     await createWalletInPopup(popup, "correct horse battery");
     await sendRuntimeMessage(popup, { type: "wallet_update_settings", networkName: "Registry test", expectedChainId: rpc.chainId, rpcUrl: rpc.url, dashboardUrl: rpc.url });
-    await popup.getByRole("button", { name: "Settings", exact: true }).click();
+    await openSettings(popup, "Hybrid account keys");
     await popup.locator("#account-operation").selectOption("enroll");
     await popup.locator('[data-account-action="begin"]').click();
     await expect(popup.locator("#account-result")).toHaveText("Backup step complete.");

@@ -1,4 +1,7 @@
-import { ICONS } from "./icons";
+import { formatNumber } from "@xian-tech/wallet-core";
+
+import { formatBalance } from "../shared/format";
+import { ICONS } from "../shared/icons";
 import type { StoredLocalActivityTx } from "../shared/storage";
 
 /**
@@ -49,32 +52,11 @@ export type TxCategory =
   | "private_pool"
   | "contract";
 
-export type TxAccent = "success" | "danger" | "info" | "warning" | "accent" | "neutral";
-
 export interface TxClassification {
   category: TxCategory;
   label: string;
   icon: string;
-  accent: TxAccent;
 }
-
-export const TX_ACCENT_BG: Record<TxAccent, string> = {
-  success: "var(--success-soft, rgba(173,255,47,0.12))",
-  danger: "var(--danger-soft, rgba(255,77,79,0.12))",
-  info: "var(--accent-soft, rgba(173,255,47,0.08))",
-  warning: "var(--warning-soft, rgba(250,173,20,0.12))",
-  accent: "var(--accent-soft, rgba(173,255,47,0.08))",
-  neutral: "var(--bg-3, rgba(255,255,255,0.06))",
-};
-
-export const TX_ACCENT_FG: Record<TxAccent, string> = {
-  success: "var(--success, #adff2f)",
-  danger: "var(--danger, #ff4d4f)",
-  info: "var(--accent, #adff2f)",
-  warning: "var(--warning, #faad14)",
-  accent: "var(--accent, #adff2f)",
-  neutral: "var(--muted, #888)",
-};
 
 const DEX_CONTRACT = "con_dex";
 const TOKEN_FACTORY_CONTRACT = "token_factory";
@@ -104,48 +86,48 @@ export function classifyTx(tx: ActivityTx): TxClassification {
 
   if (contract === "con_native_shielded_pool" && (fn === "deposit" || fn === "pay" || fn === "withdraw")) {
     const labels = { deposit: "Private XIAN deposit", pay: "Private XIAN payment", withdraw: "Private XIAN withdrawal" };
-    return { category: "private_pool", label: labels[fn], icon: ICONS.shieldCheck, accent: "info" };
+    return { category: "private_pool", label: labels[fn], icon: ICONS.shieldCheck };
   }
   if (contract === "currency" && fn === "approve" && kwargs.to === "con_native_shielded_pool") {
-    return { category: "approve", label: "Private XIAN deposit allowance", icon: ICONS.shieldCheck, accent: "warning" };
+    return { category: "approve", label: "Private XIAN deposit allowance", icon: ICONS.shieldCheck };
   }
 
   if (contract === TOKEN_FACTORY_CONTRACT && fn === "create_token") {
-    return { category: "create_token", label: "Create token", icon: ICONS.sparkles, accent: "accent" };
+    return { category: "create_token", label: "Create token", icon: ICONS.sparkles };
   }
 
   if (contract === DEX_CONTRACT) {
     if (fn === "addLiquidity") {
-      return { category: "add_liquidity", label: "Add liquidity", icon: ICONS.dropletPlus, accent: "info" };
+      return { category: "add_liquidity", label: "Add liquidity", icon: ICONS.dropletPlus };
     }
     if (fn === "removeLiquidity") {
-      return { category: "remove_liquidity", label: "Remove liquidity", icon: ICONS.dropletMinus, accent: "warning" };
+      return { category: "remove_liquidity", label: "Remove liquidity", icon: ICONS.dropletMinus };
     }
     if (fn.startsWith("swap")) {
       const src = typeof kwargs.src === "string" ? (kwargs.src as string) : null;
       const path = Array.isArray(kwargs.path) ? (kwargs.path as unknown[]) : null;
       const last = path && path.length > 0 ? path[path.length - 1] : null;
       if (src === "currency") {
-        return { category: "buy", label: "Buy", icon: ICONS.trendingUp, accent: "success" };
+        return { category: "buy", label: "Buy", icon: ICONS.trendingUp };
       }
       if (typeof last === "string" && last === "currency") {
-        return { category: "sell", label: "Sell", icon: ICONS.trendingDown, accent: "danger" };
+        return { category: "sell", label: "Sell", icon: ICONS.trendingDown };
       }
-      return { category: "swap", label: "Swap", icon: ICONS.repeat, accent: "info" };
+      return { category: "swap", label: "Swap", icon: ICONS.repeat };
     }
   }
 
   if (fn === "transfer") {
-    return { category: "send", label: "Send", icon: ICONS.arrowUp, accent: "danger" };
+    return { category: "send", label: "Send", icon: ICONS.arrowUp };
   }
   if (fn === "transfer_from") {
-    return { category: "send", label: "Transfer from", icon: ICONS.arrowUp, accent: "danger" };
+    return { category: "send", label: "Transfer from", icon: ICONS.arrowUp };
   }
   if (fn === "approve") {
-    return { category: "approve", label: "Approve", icon: ICONS.shieldCheck, accent: "warning" };
+    return { category: "approve", label: "Approve", icon: ICONS.shieldCheck };
   }
 
-  return { category: "contract", label: "Contract call", icon: ICONS.zap, accent: "neutral" };
+  return { category: "contract", label: "Contract call", icon: ICONS.zap };
 }
 
 export function formatTxAmount(value: unknown): string | null {
@@ -153,15 +135,14 @@ export function formatTxAmount(value: unknown): string | null {
     return null;
   }
   if (typeof value === "bigint") {
-    return value.toLocaleString();
+    return formatNumber(value);
   }
   if (typeof value === "number" && Number.isFinite(value)) {
-    return value.toLocaleString(undefined, { maximumFractionDigits: 8 });
+    return formatNumber(value);
   }
   if (typeof value === "string") {
     const trimmed = value.trim();
-    if (trimmed === "") return null;
-    return trimmed;
+    return trimmed === "" ? null : formatBalance(trimmed, 18);
   }
   if (typeof value === "object" && value && "__fixed__" in (value as Record<string, unknown>)) {
     const fixed = (value as Record<string, unknown>).__fixed__;

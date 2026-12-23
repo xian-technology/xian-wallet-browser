@@ -194,20 +194,15 @@ export async function closeApprovalPages(
   }
 }
 
-export async function createWalletInPopup(
-  popup: Page,
-  password: string,
-  createButtonLabel = "Create wallet"
-): Promise<void> {
-  await expect(
-    popup.getByRole("heading", { name: "Xian Wallet" })
-  ).toBeVisible();
-  await expect(
-    popup.getByRole("button", { name: "Create wallet" })
-  ).toBeVisible();
-  await popup.getByLabel("Password").fill(password);
-  await popup.getByRole("button", { name: createButtonLabel }).click();
-  await expect(popup.locator(".recovery-phrase").first()).toBeVisible();
+export async function createWalletInPopup(popup: Page, password: string): Promise<void> {
+  await expect(popup.getByRole("heading", { name: "Xian Wallet" })).toBeVisible();
+  await popup.getByRole("button", { name: "Create wallet" }).click();
+  await popup.locator("#setup-password").fill(password);
+  await popup.locator("#setup-confirm").fill(password);
+  await popup.getByRole("button", { name: "Create wallet" }).click();
+  await popup.getByRole("button", { name: "Show the words" }).click();
+  await popup.getByRole("button", { name: "I saved it" }).click();
+  await expect(popup.locator("[data-go-send]")).toBeVisible();
   await expect
     .poll(() =>
       sendRuntimeMessage<{ hasWallet: boolean; unlocked: boolean }>(popup, {
@@ -218,6 +213,14 @@ export async function createWalletInPopup(
       hasWallet: true,
       unlocked: true
     });
+}
+
+/** Opens a page of the settings by its name in the list. */
+export async function openSettings(popup: Page, page?: string): Promise<void> {
+  await popup.getByRole("button", { name: "Settings", exact: true }).click();
+  if (page) {
+    await popup.getByRole("button", { name: page }).click();
+  }
 }
 
 export async function waitForInjectedProvider(page: Page): Promise<void> {
