@@ -278,7 +278,7 @@ export function renderRemovePage(hasRecoveryPhrase: boolean, phraseUnsaved: bool
     "remove",
     `
       <div class="banner banner-danger">
-        <p>This deletes the wallet and all its accounts from this browser. Only your ${way} or a backup file brings them back.</p>
+        <p>This deletes the wallet and all its accounts from this browser. A backup file brings them back. Your ${way} does too, except for hybrid accounts and private XIAN.</p>
         ${phraseUnsaved ? "<p><strong>You have not saved your recovery phrase yet.</strong></p>" : ""}
       </div>
       <footer class="page-actions">

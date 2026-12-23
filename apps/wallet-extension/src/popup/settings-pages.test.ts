@@ -93,6 +93,8 @@ describe("the other pages", () => {
     expect(renderRemovePage(true, false)).toContain("recovery phrase");
     expect(renderRemovePage(false, false)).not.toContain("recovery phrase");
     expect(renderRemovePage(true, true)).toContain("not saved");
+    // The phrase knows neither: importing it alone left both behind.
+    for (const phrase of [true, false]) expect(renderRemovePage(phrase, false)).toContain("except for hybrid accounts and private XIAN");
   });
 
   it("the hybrid page asks for the current credential only when the operation needs it", () => {
