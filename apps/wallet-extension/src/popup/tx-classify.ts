@@ -149,12 +149,13 @@ export function formatTxAmount(value: unknown): string | null {
   }
 }
 
-/** A contract's own encoding of a moment, in UTC: year, month, day, hour, minute, second, microsecond. */
+/** A contract's own encoding of a moment: year, month, day, hour, minute, second, microsecond. Shown in the UTC it is entered in. */
 function contractTime(value: object): string | null {
   const parts = (value as Record<string, unknown>).__time__;
   if (!Array.isArray(parts) || !parts.every(Number.isInteger)) return null;
   const [year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0] = parts as number[];
-  return new Date(Date.UTC(year, month - 1, day, hour, minute, second)).toLocaleString();
+  const two = (...units: number[]) => units.map((unit) => String(unit).padStart(2, "0"));
+  return `${[year, ...two(month, day)].join("-")} ${two(hour, minute, second).join(":")} UTC`;
 }
 
 export function formatTxArgValue(value: unknown): string {

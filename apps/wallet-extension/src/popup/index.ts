@@ -30,7 +30,7 @@ import {
   isPositiveRuntimeAmount,
   runtimeNumericText,
   isRecognizedXianRecipient,
-  parseArgValue,
+  parseArguments,
   parseRuntimeNumberInput
 } from "../runtime-input";
 import { activityNetworkKey as activityKey, normalizedActivityTxHash } from "../shared/activity";
@@ -592,15 +592,6 @@ function syncSendArgsForSelectedFunction(): void {
   if (sendArgs.length === 0) {
     sendArgs = sendArgsFromMethod(method);
   }
-}
-
-function buildSendKwargs(): Record<string, unknown> {
-  const kwargs: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-  for (const arg of sendArgs) {
-    if (!arg.name) continue;
-    kwargs[arg.name] = parseArgValue(arg.value, arg.type);
-  }
-  return kwargs;
 }
 
 async function loadContractMethodsForSend(
@@ -3503,7 +3494,7 @@ async function reviewContractCall(state: PopupRuntimeState): Promise<void> {
     return warn("Contract and function are required.");
   }
   try {
-    sendParsedKwargs = buildSendKwargs();
+    sendParsedKwargs = parseArguments(sendArgs);
     sendReviewedContext = signingContextForPopup(state);
   } catch (error) {
     return warn(formatError(error));

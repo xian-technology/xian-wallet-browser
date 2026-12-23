@@ -4,6 +4,7 @@ import {
   isPositiveRuntimeAmount,
   runtimeNumericText,
   isRecognizedXianRecipient,
+  parseArguments,
   parseArgValue,
   parseRuntimeNumberInput
 } from "./runtime-input";
@@ -52,6 +53,13 @@ describe("runtime input parsing", () => {
     "refuses %j as a %s instead of sending something else", (text, type) => {
       expect(() => parseArgValue(text, type)).toThrow(/^Enter /);
     });
+
+  it("names the argument that is wrong and says what to enter", () => {
+    expect(parseArguments([{ name: "to", type: "str", value: "bob" }, { name: "", type: "int", value: "x" }])).toEqual({ to: "bob" });
+    expect(() => parseArguments([{ name: "amount", type: "decimal", value: "" }])).toThrow("amount: Enter a number.");
+    expect(() => parseArguments([{ name: "data", type: "dict", value: "{oops" }])).toThrow(/^data: Enter JSON/);
+    expect(Object.hasOwn(parseArguments([{ name: "__proto__", type: "dict", value: "{}" }]), "__proto__")).toBe(true);
+  });
 
   it("preserves nested contract numbers before JSON can round them", () => {
     const nested = parseArgValue('[1.000000000000000000000000000001,9007199254740993,"1.23"]', "list");

@@ -79,9 +79,9 @@ describe("renderTxDetail", () => {
     expect(renderTxDetail(tx(), undefined)).not.toContain("Other arguments");
   });
 
-  it("tells a contract's moments as local time", () => {
+  it("tells a contract's moments in the UTC they are entered in", () => {
     const at = (deadline: unknown) => renderTxDetail(tx({ function: "post", payload: { kwargs: { deadline } } }), undefined);
-    expect(at({ __time__: [2026, 12, 23, 6, 23, 59, 735000] })).toContain(new Date("2026-12-23T06:23:59Z").toLocaleString());
+    expect(at({ __time__: [2026, 12, 23, 6, 23, 59, 735000] })).toContain("2026-12-23 06:23:59 UTC");
     expect(at({ __time__: "soon" })).toContain("soon");
   });
 

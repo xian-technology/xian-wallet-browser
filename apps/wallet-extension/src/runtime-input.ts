@@ -95,6 +95,34 @@ function parseTimedeltaInput(value: string): { __delta__: [number, number] } {
   return { __delta__: [days, seconds - days * 86_400] };
 }
 
+function parseDecimalInput(value: string): RuntimeFixed {
+  const parsed = parseFixedInput(value);
+  if (parsed == null) throw new Error("Enter a number.");
+  return parsed;
+}
+
+function parseJsonInput(value: string): ReturnType<typeof parseContractJson> {
+  try {
+    return parseContractJson(value);
+  } catch {
+    throw new Error('Enter JSON, like {"key": 1} or [1, 2].');
+  }
+}
+
+/** A call's arguments. Names are the contract's data, so also `__proto__` is one. */
+export function parseArguments(args: Array<{ name: string; type: RuntimeArgType; value: string }>): Record<string, unknown> {
+  const kwargs = Object.create(null) as Record<string, unknown>;
+  for (const { name, type, value } of args) {
+    if (!name) continue;
+    try {
+      kwargs[name] = parseArgValue(value, type);
+    } catch (error) {
+      throw new Error(`${name}: ${error instanceof Error ? error.message : `Enter a ${type}.`}`);
+    }
+  }
+  return kwargs;
+}
+
 export function parseArgValue(val: string, type: RuntimeArgType): unknown {
   switch (type) {
     case "str":
@@ -106,12 +134,12 @@ export function parseArgValue(val: string, type: RuntimeArgType): unknown {
       return integer;
     }
     case "decimal":
-      return fixed(normalizeDecimalText(val));
+      return parseDecimalInput(val);
     case "bool":
       return val.toLowerCase() === "true" || val === "1";
     case "dict":
     case "list":
-      return parseContractJson(val);
+      return parseJsonInput(val);
     case "datetime":
       return parseDatetimeInput(val);
     case "timedelta":
