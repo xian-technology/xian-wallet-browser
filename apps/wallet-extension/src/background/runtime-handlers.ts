@@ -68,7 +68,6 @@ function transactionHandlers({ controller }: RuntimeHandlerContext) {
         kwargs: message.kwargs
       }),
     wallet_get_chi_rate: () => controller.getChiRate(),
-    wallet_lookup_account: (message) => controller.lookupAccount(message.text),
     wallet_send_direct_transaction: (message) =>
       controller.sendDirectTransaction({
         contract: message.contract,
@@ -79,6 +78,17 @@ function transactionHandlers({ controller }: RuntimeHandlerContext) {
       }),
     wallet_get_contract_methods: (message) =>
       controller.getContractMethods(message.contract)
+  } satisfies Partial<RuntimeHandlerTable>;
+}
+
+function nameHandlers({ controller }: RuntimeHandlerContext) {
+  return {
+    wallet_lookup_account: (message) => controller.lookupAccount(message.text),
+    wallet_get_name_offer: () => controller.getNameOffer(),
+    wallet_get_names: (message) => controller.getNames(message.remembered),
+    wallet_get_name_standing: (message) => controller.getNameStanding(message.name),
+    wallet_get_name_pictures: () => controller.getNamePictures(),
+    wallet_get_name_picture: (message) => controller.getNamePicture(message.text)
   } satisfies Partial<RuntimeHandlerTable>;
 }
 
@@ -157,6 +167,7 @@ export function createRuntimeHandlers(
     wallet,
     assets,
     transactions,
+    names,
     network,
     preferences,
     approvals,
@@ -165,6 +176,7 @@ export function createRuntimeHandlers(
     walletHandlers(context),
     assetHandlers(context),
     transactionHandlers(context),
+    nameHandlers(context),
     networkHandlers(context),
     preferenceHandlers(context),
     approvalHandlers(context),
@@ -174,6 +186,7 @@ export function createRuntimeHandlers(
     ...wallet,
     ...assets,
     ...transactions,
+    ...names,
     ...network,
     ...preferences,
     ...approvals,

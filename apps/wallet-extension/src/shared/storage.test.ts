@@ -15,6 +15,8 @@ import {
   loadWalletShellMode,
   loadApprovalState,
   loadLocalActivityTxs,
+  loadRememberedNames,
+  rememberName,
   loadRequestState,
   loadWalletState,
   saveWalletState,
@@ -105,6 +107,24 @@ describe("wallet-extension storage", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("remembers each name once per account and network", async () => {
+    await expect(loadRememberedNames("local|alice")).resolves.toEqual([]);
+    await rememberName("local|alice", "alice");
+    await rememberName("local|alice", "wonder");
+    await rememberName("local|alice", "alice");
+    await rememberName("local|bob", "bob");
+    await expect(loadRememberedNames("local|alice")).resolves.toEqual(["wonder", "alice"]);
+    await expect(loadRememberedNames("local|bob")).resolves.toEqual(["bob"]);
+  });
+
+  it("starts over when the remembered names are unreadable", async () => {
+    storage.xianWalletNames = { "local|alice": ["alice", 7], "local|bob": "bob" };
+    await expect(loadRememberedNames("local|alice")).resolves.toEqual(["alice"]);
+    await expect(loadRememberedNames("local|bob")).resolves.toEqual([]);
+    storage.xianWalletNames = "broken";
+    await expect(loadRememberedNames("local|alice")).resolves.toEqual([]);
   });
 
   it("atomically claims an approval once and preserves concurrent request writes", async () => {

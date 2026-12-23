@@ -166,6 +166,30 @@ export interface WalletLookupAccountRuntimeMessage {
   text: string;
 }
 
+export interface WalletGetNameOfferRuntimeMessage {
+  type: "wallet_get_name_offer";
+}
+
+export interface WalletGetNamesRuntimeMessage {
+  type: "wallet_get_names";
+  remembered: string[];
+}
+
+export interface WalletGetNameStandingRuntimeMessage {
+  type: "wallet_get_name_standing";
+  name: string;
+}
+
+export interface WalletGetNamePicturesRuntimeMessage {
+  type: "wallet_get_name_pictures";
+}
+
+export interface WalletGetNamePictureRuntimeMessage {
+  type: "wallet_get_name_picture";
+  /** `collection/token` */
+  text: string;
+}
+
 export interface WalletGetTokenMetadataRuntimeMessage {
   type: "wallet_get_token_metadata";
   contract: string;
@@ -325,6 +349,11 @@ export type RuntimeMessage =
   | WalletGetDetectedAssetsRuntimeMessage
   | WalletGetTokenMetadataRuntimeMessage
   | WalletLookupAccountRuntimeMessage
+  | WalletGetNameOfferRuntimeMessage
+  | WalletGetNamesRuntimeMessage
+  | WalletGetNameStandingRuntimeMessage
+  | WalletGetNamePicturesRuntimeMessage
+  | WalletGetNamePictureRuntimeMessage
   | WalletTrackAssetRuntimeMessage
   | WalletUpdateAssetsRuntimeMessage
   | WalletUpdateAssetDecimalsRuntimeMessage

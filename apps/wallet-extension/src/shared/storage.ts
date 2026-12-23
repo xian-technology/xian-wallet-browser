@@ -737,6 +737,28 @@ export async function saveContacts(contacts: StoredContact[]): Promise<void> {
   await chrome.storage.local.set({ [CONTACTS_STORAGE_KEY]: contacts });
 }
 
+/* ── Names ────────────────────────────────────────────────── */
+
+const NAMES_STORAGE_KEY = "xianWalletNames";
+
+async function loadNamesStore(): Promise<Record<string, unknown>> {
+  const store = decodeStorageValue(await storageGet<unknown>(NAMES_STORAGE_KEY));
+  return isRecord(store) ? store : {};
+}
+
+/** Names the account registered or looked up here: a node without an index cannot list them. */
+export async function loadRememberedNames(networkKey: string): Promise<string[]> {
+  const names = (await loadNamesStore())[networkKey];
+  return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
+}
+
+export async function rememberName(networkKey: string, name: string): Promise<void> {
+  const others = (await loadRememberedNames(networkKey)).filter((known) => known !== name);
+  await storageSet({
+    [NAMES_STORAGE_KEY]: encodeStorageValue({ ...(await loadNamesStore()), [networkKey]: [...others, name] })
+  });
+}
+
 /* ── DEX availability ──────────────────────────────────────── */
 
 const DEX_AVAILABILITY_STORAGE_KEY = "xianWalletDexAvailability";

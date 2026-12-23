@@ -1,3 +1,4 @@
+import type { OwnedName } from "@xian-tech/client";
 import type {StoredPrivateProfile} from "@xian-tech/client/matrict-product";
 import type {
   XianDappPolicy,
@@ -296,6 +297,15 @@ export interface WalletDexTokenInfo {
   balance: string;
   allowance: string;
   feeOnTransfer: boolean;
+}
+
+/** An `OwnedName` as it crosses runtime messages, which carry no Date. */
+export type WalletName = Omit<OwnedName, "expires"> & { expires: number | null };
+
+export interface WalletNames {
+  names: WalletName[];
+  /** False when the node keeps no index: some names may be missing. */
+  complete: boolean;
 }
 
 export interface WalletDexSnapshot {

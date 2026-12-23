@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { AccountVault, MasterAccountTransitionDraft, canonicalAccountJson, decodeRuntime, lookupAccount, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type NamedAccount } from "@xian-tech/client";
+import { AccountVault, MasterAccountTransitionDraft, canonicalAccountJson, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -105,6 +105,7 @@ import type {
   WalletDexPairInfo,
   WalletDexSnapshot,
   WalletDexTokenInfo,
+  WalletNames,
   WalletAssetBalanceSnapshot,
   WalletAssetNetworkState,
   WalletAssetNetworkStates,
@@ -3426,6 +3427,40 @@ export class WalletController {
   async lookupAccount(text: string): Promise<NamedAccount | null> {
     const state = this.requireStoredWallet(await this.loadWalletState());
     return lookupAccount(this.currentClient(state) as NameLookupClient, text);
+  }
+
+  /** The network's terms for names, or null where none are sold. */
+  async getNameOffer(): Promise<NameOffer | null> {
+    const { client, account } = await this.nameOwner();
+    return nameOffer(client, account);
+  }
+
+  /** The names of the active account; `remembered` ones help where the node keeps no index. */
+  async getNames(remembered: string[]): Promise<WalletNames> {
+    const { client, account } = await this.nameOwner();
+    const { names, complete } = await ownedNames(client, account, remembered);
+    return { names: names.map((name) => ({ ...name, expires: name.expires?.getTime() ?? null })), complete };
+  }
+
+  async getNameStanding(name: string): Promise<NameStanding> {
+    const { client, account } = await this.nameOwner();
+    return nameStanding(client, name, account);
+  }
+
+  /** NFTs of the active account that can be the picture of a name. */
+  async getNamePictures(): Promise<NftPicture[]> {
+    const { client, account } = await this.nameOwner();
+    return ownedPictures(client, account);
+  }
+
+  async getNamePicture(text: string): Promise<NftPicture | null> {
+    const { client, account } = await this.nameOwner();
+    return ownedPicture(client, account, text);
+  }
+
+  private async nameOwner(): Promise<{ client: NameOwnerClient; account: string }> {
+    const state = this.requireStoredWallet(await this.loadWalletState());
+    return { client: this.currentClient(state) as unknown as NameOwnerClient, account: state.publicKey };
   }
 
   async sendDirectTransaction(intent: {

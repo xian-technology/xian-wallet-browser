@@ -25,6 +25,11 @@ const CONTROLLER_METHODS = [
   "getAssetBalanceSnapshot",
   "getChiRate",
   "lookupAccount",
+  "getNameOffer",
+  "getNames",
+  "getNameStanding",
+  "getNamePictures",
+  "getNamePicture",
   "getContractMethods",
   "getDetectedAssets",
   "getDexSnapshot",
@@ -252,6 +257,11 @@ const CONTROLLER_PASSTHROUGH = {
   ],
   wallet_get_chi_rate: [{ type: "wallet_get_chi_rate" }, "getChiRate", []],
   wallet_lookup_account: [{ type: "wallet_lookup_account", text: "alice" }, "lookupAccount", ["alice"]],
+  wallet_get_name_offer: [{ type: "wallet_get_name_offer" }, "getNameOffer", []],
+  wallet_get_names: [{ type: "wallet_get_names", remembered: ["alice"] }, "getNames", [["alice"]]],
+  wallet_get_name_standing: [{ type: "wallet_get_name_standing", name: "alice" }, "getNameStanding", ["alice"]],
+  wallet_get_name_pictures: [{ type: "wallet_get_name_pictures" }, "getNamePictures", []],
+  wallet_get_name_picture: [{ type: "wallet_get_name_picture", text: "con_nft/1" }, "getNamePicture", ["con_nft/1"]],
   wallet_send_direct_transaction: [
     {
       type: "wallet_send_direct_transaction",
@@ -351,7 +361,7 @@ describe("background runtime message listener", () => {
     expect(everyTypePinned).toBe(true);
     const passthrough = Object.keys(CONTROLLER_PASSTHROUGH);
     expect(passthrough.filter((type) => (DEDICATED as readonly string[]).includes(type))).toEqual([]);
-    expect(passthrough.length + DEDICATED.length).toBe(45);
+    expect(passthrough.length + DEDICATED.length).toBe(50);
   });
 
   it.each(Object.entries(CONTROLLER_PASSTHROUGH))(

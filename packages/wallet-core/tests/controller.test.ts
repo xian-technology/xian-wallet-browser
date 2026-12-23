@@ -1819,6 +1819,40 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(client.call).toHaveBeenCalledWith(expect.objectContaining({ contract: "con_nameservice", kwargs: { name: "alice" } }));
   });
 
+  it("reads what the owner of a name needs", async () => {
+    const pages: Record<string, object[]> = { NameRegistered: [{ dataIndexed: { name: "alice" } }] };
+    const answers: Record<string, unknown> = { primary_name: null, expiry_of: "2027-12-23 17:25:23.274418", get_records: {} };
+    let owner = "";
+    const client = Object.assign(createClient(), {
+      call: vi.fn(async ({ function: name }: { function: string }) => (name === "resolve" ? owner : answers[name])),
+      getState: vi.fn(async (contract: string, variable: string): Promise<unknown> =>
+        contract === "currency" ? null : ({ enabled: true, mint_price: 5, registration_period: 365 } as Record<string, unknown>)[variable]),
+      getEventPage: vi.fn(async (_contract: string, event: string) => ({ items: pages[event] ?? [], scannedId: 1, full: false })),
+      getRecentEvents: vi.fn(async () => ({ items: [] })),
+      listTxsBySender: vi.fn(async () => [])
+    });
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "0.1.0-test",
+      store: createStore(),
+      createClient: () => client as unknown as WalletNetworkClient
+    });
+    owner = (await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY })).popupState.publicKey!;
+
+    const offer = { open: true, price: "5", days: 365, approved: "0" };
+    await expect(controller.getNameOffer()).resolves.toEqual(offer);
+    await expect(controller.getNames(["alice", "bob"])).resolves.toEqual({
+      // Runtime messages carry no Date, so the time is a number.
+      names: ["alice", "bob"].map((name) => ({ name, primary: false, expires: Date.UTC(2027, 11, 23, 17, 25, 23), avatar: null, image: null })),
+      complete: true
+    });
+    await expect(controller.getNameStanding("alice")).resolves.toBe("own");
+    await expect(controller.getNamePictures()).resolves.toEqual([]);
+    await expect(controller.getNamePicture("con_nft/1")).resolves.toBeNull();
+    answers.expiry_of = null;
+    await expect(controller.getNames([])).resolves.toMatchObject({ names: [{ name: "alice", expires: null }] });
+  });
+
   it("says when a token's contract does not exist, and keeps one that only has no name", async () => {
     const client = createClient();
     client.getTokenMetadata = vi.fn(async (contract: string) => ({ contract, name: null, symbol: null, logoUrl: null, logoSvg: null }));
