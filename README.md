@@ -14,7 +14,7 @@ Dapps can pass tagged numeric arguments on all supported browsers. Native
 
 Native XIAN offers **Send → Send privately** and **Receive → Receive privately**. Enable an explicitly trusted validating-node profile and create or restore the private wallet. Share each one-time invoice with one payer as a plain-text `.xmi` file or by copying its complete text. Compare its SHA-256 fingerprint over a channel you trust.
 
-Open **Settings → Manage private XIAN** to check a finalized balance, save an encrypted backup, add XIAN, or withdraw. Funding and withdrawals are public. Funding requires separate reviews for the exact public allowance and the deposit. After reopening the page, enter the amount and choose **Use existing exact allowance** to verify a previously finalized approval. The public account pays transaction fees. **Manual budget** keeps the draft on-device. For a public allowance or its revocation, **Estimate with validating node** sends the public approval and fee payer to the trusted node before signing. Deposits, private payments and withdrawals use local manual budgets. The wallet checks the numeric budget against the transaction limit from the selected validating node during preparation and again before signing. Half of unused chi is charged. Keep the encrypted backup and its password separately. [Private wallet workflow](../xian-docs-web/tools/xian-wallet-browser.md#private-xian)
+Open **Settings → Private XIAN** to check a finalized balance, save an encrypted backup, add XIAN, or withdraw. Funding and withdrawals are public. Funding requires separate reviews for the exact public allowance and the deposit. After reopening the page, enter the amount and choose **Use existing exact allowance** to verify a previously finalized approval. The public account pays transaction fees. **Manual budget** keeps the draft on-device. For a public allowance or its revocation, **Estimate with validating node** sends the public approval and fee payer to the trusted node before signing. Deposits, private payments and withdrawals use local manual budgets. The wallet checks the numeric budget against the transaction limit from the selected validating node during preparation and again before signing. Half of unused chi is charged. Keep the encrypted backup and its password separately. [Private wallet workflow](../xian-docs-web/tools/xian-wallet-browser.md#private-xian)
 
 ## Product Shape
 
@@ -148,6 +148,11 @@ const wallet = await window.xian?.provider?.request({
 - **Extension transport and UI stay out of `wallet-core`.** MV3 background
   / content / popup transport and the wallet UI live in
   `apps/wallet-extension/`, not in the core package.
+- **One look for popup, approvals and private payments.** Colours, type and
+  controls come from `public/base.css`; `src/popup/*-view.ts` turn state into
+  markup and `src/popup/index.ts` wires it up. Red is kept for signing and for
+  what needs the user. The theme uses `light-dark()`, so the extension needs
+  Chrome 123 or newer.
 - **Independent release cadence.** `xian-js` and `xian-wallet-browser`
   release independently. Local development uses npm `overrides` to point
   at the sibling SDK; published artifacts resolve SDK deps from npm.
@@ -201,6 +206,6 @@ packaged popup or approval page. Opaque frame origins are rejected.
 
 ## Hybrid Xian accounts
 
-In the wallet’s Account security settings, create a native hybrid account or enroll an eligible existing address. Save and reopen the encrypted master backup with a password of at least 12 characters before submitting a transition. Fund the displayed native address for the registration fee on metered networks. Check the status and activate the confirmed account. Keep the master offline. Rotation and recovery both require the current recovery credential from the encrypted master or recovery backup. This workflow is private to the extension UI.
+In **Settings → Hybrid account keys**, create a native hybrid account or enroll an eligible existing address. Save and reopen the encrypted master backup with a password of at least 12 characters before submitting a transition. Fund the displayed native address for the registration fee on metered networks. Check the status and activate the confirmed account. Keep the master offline. Rotation and recovery both require the current recovery credential from the encrypted master or recovery backup. This workflow is private to the extension UI.
 
 Receive verifies the selected address against the committed account policy before showing its QR code. On a strict network, create or restore and activate a hybrid account before accepting payments. Use the address displayed during native creation only to prefund registration.
