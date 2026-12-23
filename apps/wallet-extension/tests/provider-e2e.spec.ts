@@ -1143,9 +1143,7 @@ test("keeps an inline approval scrolled while wallet data refreshes", async () =
 
     const inlineApproval = popup.locator("[data-approval-id]");
     await expect(inlineApproval.getByText("Send contract call")).toBeVisible();
-    await inlineApproval.locator("details.disclosure").evaluate((element) => {
-      (element as HTMLDetailsElement).open = true;
-    });
+    await inlineApproval.locator("details.disclosure > summary").click();
     const exactTrust = inlineApproval.locator('[data-trust="exact"]');
     await inlineApproval.locator('[data-trust-option="exact"]').click();
     await expect(exactTrust).toBeChecked();

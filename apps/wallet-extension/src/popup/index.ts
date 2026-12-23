@@ -3632,8 +3632,11 @@ function bindApps(): void {
 function resolveApproval(approvalId: string, approved: boolean, trust?: "exact" | "any"): void {
   void withErrorFlash(async () => {
     await sendRuntimeMessage<null>({ type: "approval_resolve", approvalId, approved, trust });
-    activeApprovalId = null;
-    overlay = null;
+    // The app may have sent its next request already: that one stays open.
+    if (activeApprovalId === approvalId) {
+      activeApprovalId = null;
+      overlay = null;
+    }
     await refresh(approved ? { tone: "success", message: "Approved." } : { tone: "info", message: "Rejected." });
   });
 }
@@ -3682,6 +3685,15 @@ function bindAccounts(): void {
   });
   onClick("[data-add-account-prompt]", () => {
     overlay = null;
+/** Opens a request only once its data is here: a redraw before that would find nothing to show and close it. */
+async function openArrivedApproval(approvalId: string): Promise<void> {
+  const state = await sendRuntimeMessage<PopupRuntimeState>({ type: "wallet_get_popup_state" });
+  overlay = null;
+  clearFlash();
+  activeApprovalId = approvalId;
+  await applyPopupState(state);
+}
+
     void withErrorFlash(async () => {
       await sendRuntimeMessage<PopupState>({ type: "wallet_add_account" });
       await refresh({ tone: "success", message: "Account added." });
@@ -4039,9 +4051,7 @@ chrome.runtime.onMessage.addListener(
       runtimeMessage?.type === "approval_notify" &&
       typeof runtimeMessage.approvalId === "string"
     ) {
-      overlay = null;
-      activeApprovalId = runtimeMessage.approvalId;
-      void refresh(null);
+      void openArrivedApproval(runtimeMessage.approvalId);
       return;
     }
     if (isWalletActivityChangedMessage(message)) {
