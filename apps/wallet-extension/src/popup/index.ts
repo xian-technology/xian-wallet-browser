@@ -1789,7 +1789,7 @@ function renderHomeTab(state: PopupRuntimeState): string {
   }
   selectedAsset = null;
   if (showReceive) {
-    return renderReceive(state.publicKey ?? "");
+    return renderReceive(state.publicKey ?? "", accountProfile);
   }
   if (managingAssets) {
     return renderManageAssets(state);

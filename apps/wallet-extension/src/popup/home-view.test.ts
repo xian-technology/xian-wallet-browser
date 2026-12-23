@@ -2,7 +2,7 @@ import type { ApprovalView } from "@xian-tech/wallet-core";
 import { describe, expect, it } from "vitest";
 
 import type { PopupRuntimeState } from "../shared/messages";
-import { renderHome, renderManageAssets, type HomeModel } from "./home-view";
+import { renderHome, renderManageAssets, renderReceive, type HomeModel } from "./home-view";
 
 const state = {
   publicKey: "ab".repeat(32),
@@ -89,4 +89,13 @@ describe("renderManageAssets", () => {
     expect(page).toContain('data-track-asset="con_drop"');
     expect(page).toContain('data-select-token="con_drop"');
   });
+});
+
+it("offers a name where the address is given away, and shows the one there is", () => {
+  const address = "ab".repeat(32);
+  const profile = { account: address, name: "alice", image: null };
+  expect(renderReceive(address, null)).toMatch(/data-settings-page="names"[\s\S]*Get paid by name/);
+  expect(renderReceive(address, profile)).toMatch(/data-settings-page="names"[\s\S]*alice[\s\S]*Others can pay you by this name/);
+  // The answer for another account may still be on the page after a switch.
+  expect(renderReceive("cd".repeat(32), profile)).toContain("Get paid by name");
 });

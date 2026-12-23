@@ -224,7 +224,8 @@ export function renderAddress(address: string): string {
   return `<div class="address mono">${groups.map((group) => `<span>${escapeHtml(group)}</span>`).join("")}</div>`;
 }
 
-export function renderReceive(address: string): string {
+export function renderReceive(address: string, profile: NamedAccount | null): string {
+  const name = profile?.account === address ? profile.name : null;
   return `
     <div class="page">
       ${renderPageHeader("Receive", { "data-close-receive": true })}
@@ -234,6 +235,13 @@ export function renderReceive(address: string): string {
         ${renderAddress(address)}
       </div>
       ${renderGroup(
+        renderRow({
+          title: name ?? "Get paid by name",
+          note: name ? "Others can pay you by this name" : "Instead of by your address",
+          leadHtml: rowIcon(ICONS.tag),
+          endHtml: ICONS.chevronRight,
+          attributes: { "data-settings-page": "names" }
+        }) +
         renderRow({
           title: "Receive privately",
           note: "With an invoice you use once",

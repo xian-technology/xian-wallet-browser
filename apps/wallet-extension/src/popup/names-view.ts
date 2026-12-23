@@ -7,6 +7,7 @@ import { renderSeal } from "../shared/brand";
 import { escapeHtml, formatBalance } from "../shared/format";
 import { ICONS } from "../shared/icons";
 import {
+  renderAttributes,
   renderCard,
   renderEmpty,
   renderFeeCard,
@@ -106,7 +107,7 @@ export function renderNames(model: NamesModel): string {
     case "offer":
       return renderOffer(model, step.change);
     case "pictures":
-      return renderPictures(model);
+      return renderPictures(model, step.name);
     case "review":
       return renderReview(model, step);
     case "sending":
@@ -117,6 +118,8 @@ export function renderNames(model: NamesModel): string {
 const period = (days: number) => (days === 1 ? "1 day" : `${days} days`);
 const terms = (offer: NameOffer) => `${offer.price} XIAN for ${period(offer.days)}`;
 const day = (time: number) => new Date(time).toLocaleDateString(undefined, { dateStyle: "medium" });
+const DAY_MS = 86_400_000;
+const expiresSoon = ({ expires }: WalletName) => expires !== null && expires - Date.now() <= 30 * DAY_MS;
 const page = (headerHtml: string, bodyHtml: string) => `<div class="page">${headerHtml}${bodyHtml}</div>`;
 const subPage = (title: string, bodyHtml: string) => page(renderPageHeader(title, { "data-names-back": true }), bodyHtml);
 
@@ -136,7 +139,7 @@ function renderListBody(model: NamesModel): string {
     return `<div class="rows is-loading" role="status" aria-label="Loading names">${`<div class="row"><span class="skeleton row-icon"></span><span class="skeleton">Loading names</span></div>`.repeat(2)}</div>`;
   }
   return offer
-    ? renderOwned(owned, model.account) + renderSearch(offer, model.busy)
+    ? renderOwned(owned, model.account) + renderSearch(offer, owned.names.length === 0, model.busy)
     : renderEmpty(ICONS.tag, "No names here", "This network has no name registry.");
 }
 
@@ -149,15 +152,16 @@ function renderOwned({ names, complete }: WalletNames, account: string): string 
   `;
 }
 
-function renderSearch(offer: NameOffer, busy: boolean): string {
+function renderSearch(offer: NameOffer, first: boolean, busy: boolean): string {
+  const text = offer.open
+    ? { title: first ? "Get a name" : "Get another name", hint: `A free name costs ${terms(offer)}. It has 3 to 32 characters: a to z and digits.` }
+    : { title: "Look up a name", hint: "This network does not register new names at the moment." };
   return `
     <form id="name-form" class="s-card stack">
-      <h2 class="s-card-title">Find a name</h2>
+      <h2 class="s-card-title">${text.title}</h2>
       <label>Name <input id="name-text" class="mono" required maxlength="32" placeholder="e.g. alice" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
-      <p class="hint">${offer.open
-        ? `A free name costs ${escapeHtml(terms(offer))}. It has 3 to 32 characters: a to z and digits.`
-        : "This network does not register new names at the moment."}</p>
-      <button type="submit" class="button secondary" ${busy ? "disabled" : ""}>${busy ? `<span class="spinner"></span> Looking it up` : "Look up"}</button>
+      <p class="hint">${escapeHtml(text.hint)}</p>
+      <button type="submit" class="button${first && offer.open ? "" : " secondary"}" ${busy ? "disabled" : ""}>${busy ? `<span class="spinner"></span> Looking it up` : "Look up"}</button>
     </form>
   `;
 }
@@ -167,6 +171,7 @@ function renderNameRow(name: WalletName, account: string): string {
     title: name.name,
     note: name.expires === null ? "Starts with the next block" : `Until ${day(name.expires)}`,
     leadHtml: renderAccountSeal(account, name.image),
+    attention: expiresSoon(name) ? "Expires soon" : undefined,
     endHtml: `${name.primary ? `<span class="pill">Primary</span>` : ""}${ICONS.chevronRight}`,
     attributes: { "data-name-open": name.name }
   });
@@ -184,10 +189,11 @@ function renderName(model: NamesModel, text: string): string {
         ${renderAccountSeal(model.account, name.image)}
         <strong>${escapeHtml(name.name)}</strong>
         <span class="muted">${name.expires === null ? "Registered" : `Yours until ${escapeHtml(day(name.expires))}`}</span>
+        ${name.primary ? `<span class="pill">Primary name</span>` : ""}
       </div>
       ${name.expires === null ? `<div class="banner" role="status">The new period starts with the next block. You can change the name in a moment.</div>` : ""}
+      ${expiresSoon(name) ? `<div class="banner banner-warning">This name expires soon. Renew it, or others can register it.</div>` : ""}
       ${renderGroup(renderNameActions(name, model))}
-      ${name.primary ? `<p class="hint">This is your primary name. Wallets show it instead of your address.</p>` : ""}
     `
   );
 }
@@ -201,18 +207,17 @@ function renderNameActions(name: WalletName, { offer, busy }: NamesModel): strin
       endHtml: ICONS.chevronRight,
       attributes: { [attribute]: name.name, disabled: name.expires === null || busy }
     });
-  const pictures = name.avatar === null
-    ? action("Set a picture", "One of your NFTs", ICONS.sparkles, "data-name-pictures")
-    : action("Change picture", "One of your NFTs", ICONS.sparkles, "data-name-pictures") +
-      action("Remove picture", "Your NFT stays yours", ICONS.trash, "data-name-unpicture");
-  return (name.primary ? "" : action("Use as my name", "Wallets show it instead of your address", ICONS.check, "data-name-choose")) +
-    pictures +
-    action("Renew", offer ? terms(offer) : "", ICONS.repeat, "data-name-renew");
+  const renew = action("Renew", offer ? terms(offer) : "", ICONS.repeat, "data-name-renew");
+  const rows = [
+    name.primary ? "" : action("Use as my name", "Wallets show it instead of your address", ICONS.check, "data-name-choose"),
+    action("Picture", "One of your NFTs", ICONS.sparkles, "data-name-pictures")
+  ];
+  return (expiresSoon(name) ? [renew, ...rows] : [...rows, renew]).join("");
 }
 
 const OFFER_TEXT = {
-  register: { title: "Register", note: "This name is free", period: "Period" },
-  renew: { title: "Renew", note: "Renew it before it expires, or others can register it", period: "Adds" }
+  register: { title: "Register", note: "This name is free" },
+  renew: { title: "Renew", note: "Renew it before it expires, or others can register it" }
 } as const;
 
 function renderOffer(model: NamesModel, change: PaidNameChange): string {
@@ -233,8 +238,8 @@ function renderOffer(model: NamesModel, change: PaidNameChange): string {
       ${renderCard(
         "",
         renderSummaryRow("Price", `${offer.price} XIAN`) +
-          renderSummaryRow(text.period, period(offer.days)) +
-          (owned?.expires ? renderSummaryRow("Expires", day(owned.expires)) : "") +
+          renderSummaryRow("Period", period(offer.days)) +
+          renderSummaryRow("Yours until", day((owned?.expires ?? Date.now()) + offer.days * DAY_MS)) +
           renderSummaryRow("You have", `${formatBalance(model.balance ?? "0", undefined)} XIAN`)
       )}
       ${renderOfferStep(offer, model.busy)}
@@ -245,9 +250,9 @@ function renderOffer(model: NamesModel, change: PaidNameChange): string {
 /** What comes next: the approval, or the review once the registry may take the price. */
 function renderOfferStep(offer: NameOffer, busy: boolean): string {
   const step = isApproved(offer)
-    ? { hint: "The registry may take the price from your account. Next you see the fee.", button: "", action: "data-name-review", label: "Review" }
+    ? { hint: "Step 2 of 2: the registry may take the price from your account. Next you see the fee.", button: "", action: "data-name-review", label: "Review" }
     : {
-        hint: "Two steps, each with a network fee: allow the registry to take the price, then review and send.",
+        hint: "Step 1 of 2: allow the registry to take the price from your account. Each step has a network fee.",
         button: "sign",
         action: "data-name-approve",
         label: `Approve ${offer.price} XIAN`
@@ -263,33 +268,53 @@ function renderOfferStep(offer: NameOffer, busy: boolean): string {
   `;
 }
 
-function renderPictures({ pictures, account, busy }: NamesModel): string {
-  const rows = (pictures ?? []).map((picture, index) =>
-    renderRow({
-      title: picture.title,
-      note: picture.avatar.replace(/^xsc005:/, ""),
-      noteMono: true,
-      leadHtml: renderAccountSeal(account, picture.image),
-      endHtml: ICONS.chevronRight,
-      attributes: { "data-name-picture": index, disabled: busy }
-    })
-  );
+function renderPictures({ pictures, owned, account, busy }: NamesModel, text: string): string {
+  const avatar = owned?.names.find(({ name }) => name === text)?.avatar ?? null;
   return subPage(
     "Picture",
     `
-      ${pictures === null
-        ? `<div class="banner" role="status"><span class="spinner"></span> Looking for your NFTs</div>`
-        : rows.length > 0
-          ? renderGroup(rows.join(""), "Your NFTs")
-          : renderEmpty(ICONS.sparkles, "No NFTs found", "If you own one, enter its collection and token below.")}
-      <form id="picture-form" class="s-card stack">
-        <h2 class="s-card-title">Another NFT of yours</h2>
-        <label>Collection and token <input id="picture-text" class="mono" required placeholder="con_collection/token" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
-        <p class="hint">Its picture must be stored on the chain: wallets do not load pictures from the web for others.</p>
-        <button type="submit" class="button secondary" ${busy ? "disabled" : ""}>Review</button>
-      </form>
+      ${renderPictureTiles(pictures, avatar, account, busy)}
+      ${avatar === null ? "" : renderGroup(renderRow({
+        title: "Remove picture",
+        note: "Your NFT stays yours",
+        leadHtml: rowIcon(ICONS.trash),
+        endHtml: ICONS.chevronRight,
+        attributes: { "data-name-unpicture": text, disabled: busy }
+      }))}
+      <details ${pictures?.length === 0 ? `id="picture-only" open` : `id="picture-other"`} class="disclosure">
+        <summary>Another NFT of yours</summary>
+        <form id="picture-form" class="stack">
+          <label>Collection and token <input id="picture-text" class="mono" required placeholder="con_collection/token" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+          <p class="hint">Its picture must be stored on the chain: wallets do not load pictures from the web for others.</p>
+          <button type="submit" class="button secondary" ${busy ? "disabled" : ""}>Review</button>
+        </form>
+      </details>
     `
   );
+}
+
+function renderPictureTiles(pictures: NftPicture[] | null, avatar: string | null, account: string, busy: boolean): string {
+  if (pictures === null) {
+    return `<div class="banner" role="status"><span class="spinner"></span> Looking for your NFTs</div>`;
+  }
+  if (pictures.length === 0) {
+    return renderEmpty(ICONS.sparkles, "No NFTs found", "If you own one, enter its collection and token below.");
+  }
+  const tiles = pictures.map((picture, index) => {
+    const current = picture.avatar === avatar;
+    const attributes = renderAttributes({
+      "data-name-picture": index,
+      title: picture.avatar.replace(/^xsc005:/, ""),
+      "aria-current": current ? "true" : undefined,
+      disabled: current || busy
+    });
+    return `<button type="button" class="picture-tile" ${attributes}>
+      ${renderAccountSeal(account, picture.image)}
+      <span>${escapeHtml(picture.title)}</span>
+      ${current ? `<span class="pill">In use</span>` : ""}
+    </button>`;
+  });
+  return `<section class="group"><div class="group-head"><h2 class="group-title">Your NFTs</h2></div><div class="picture-tiles">${tiles.join("")}</div></section>`;
 }
 
 function renderReview(model: NamesModel, { change, estimate, chiRate }: Extract<NamesStep, { at: "review" }>): string {

@@ -1149,6 +1149,45 @@ input:checked ~ .switch::after {
   border-radius: 18px;
 }
 
+.picture-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.picture-tile {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 8px;
+  padding: 10px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+  transition: border-color 0.2s;
+}
+
+.picture-tile:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.picture-tile[aria-current] {
+  border-color: var(--ink);
+}
+
+.picture-tile .account-seal {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  padding: 18%;
+  border-radius: 12px;
+}
+
 .statement .token-icon,
 .statement-icon {
   margin-bottom: 6px;

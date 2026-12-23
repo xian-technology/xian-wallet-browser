@@ -1109,7 +1109,7 @@ test("registers a name, waits for its start and makes it the account's name", as
     await popup.locator('[data-name-open="alice"]').click();
     await choose.click();
     await popup.getByRole("button", { name: "Use this name" }).click();
-    await expect(popup.getByText("This is your primary name")).toBeVisible();
+    await expect(popup.getByText("Primary name")).toBeVisible();
     expect(rpc.broadcastTransactions.map(({ payload }) => [payload.contract, payload.function, payload.kwargs])).toEqual([
       ["currency", "approve", { amount: { __fixed__: "5" }, to: "con_nameservice" }],
       ["con_nameservice", "mint_name", { name: "alice" }],
@@ -1118,6 +1118,13 @@ test("registers a name, waits for its start and makes it the account's name", as
     await popup.getByRole("button", { name: "Back", exact: true }).click();
     await popup.getByRole("button", { name: "Back", exact: true }).click();
     await expect(popup.locator('[data-settings-page="names"]')).toContainText("alice");
+
+    await popup.getByRole("button", { name: "Home" }).click();
+    await popup.getByRole("button", { name: "Receive", exact: true }).click();
+    await popup.getByRole("button", { name: /^alice/ }).click();
+    await expect(popup.getByRole("heading", { name: "Names" })).toBeVisible();
+    await popup.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(popup.getByRole("heading", { name: "Your Xian address" })).toBeVisible();
   } finally {
     await cleanupExtension(context, userDataDir);
     await rpc.close();
