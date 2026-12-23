@@ -38,6 +38,8 @@ import {
   walletStorageSigningContextChanged,
   loadLocalActivityTxs,
   loadDexAvailability,
+  loadRememberedNames,
+  rememberName,
   saveDexAvailability,
   STORAGE_KEY,
   SESSION_STORAGE_KEY
@@ -123,6 +125,8 @@ import {
   visibleWatchedAssets
 } from "./assets";
 import { renderAddress, renderHome, renderManageAssets, renderReceive } from "./home-view";
+import { NamesPage } from "./names-page";
+import { renderNames, type NamesStep } from "./names-view";
 import {
   renderChoices,
   renderSettingsRoot,
@@ -710,7 +714,8 @@ function applyVisibleBalanceUpdate(contract: string, value: unknown): void {
 
 /** Balances arrive while the user types: only pages that show them are redrawn, with the input kept. */
 function renderPassiveWalletDataUpdate(): void {
-  const shown = activeTab === "home" || (activeTab === "send" && sendMode === "simple" && sendStep === "draft");
+  const shown = activeTab === "home" || settingsPage === "names" ||
+    (activeTab === "send" && sendMode === "simple" && sendStep === "draft");
   if (currentState && shown && !root.querySelector(".dragging")) {
     renderKeepingInput();
   }
@@ -1040,6 +1045,7 @@ function setActiveTab(tab: PopupTab): void {
   showReceive = false;
   managingAssets = false;
   settingsPage = null;
+  names.close();
   networkDraft = null;
   activeApprovalId = null;
   revealedSecret = null;
@@ -1134,6 +1140,7 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
   }
   if (!state.unlocked) {
     balanceGeneration++;
+    names.close();
     overlay = null;
     settingsPage = null;
     networkDraft = null;
@@ -1151,7 +1158,9 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
     (state.watchedAssets.length > 0 ||
       visibleDetectedAssets(state).length > 0);
   if (contextChanged) {
+    names.close();
     render(state);
+    if (settingsPage === "names") void names.open();
   } else {
     renderKeepingInput(state);
   }
@@ -1355,6 +1364,30 @@ async function addTokenToWallet(
   }
   await refresh(null);
 }
+
+/* ── Names ─────────────────────────────────────────────────── */
+
+const names = new NamesPage({
+  request: sendRuntimeMessage,
+  state: () => currentState!,
+  unlocked: async () => !(await reconcileLockedState()),
+  draw: () => {
+    if (settingsPage === "names") renderKeepingInput();
+  },
+  say: (message) => setFlash(message, "warning"),
+  fail: async (error) => {
+    if (!(await reconcileLockedState())) setFlash(formatError(error), "danger");
+  },
+  announce: (result, labels) => {
+    const { generation, sentFlashShown } = showSubmittedTransactionFlash(currentState!, result, labels);
+    scheduleTransactionStatusFlash(currentState!, result, generation, sentFlashShown ? 1600 : 0, labels);
+  },
+  changed: () => void refresh(),
+  remembered: async () => loadRememberedNames(openAccountKey()!),
+  remember: async (name) => rememberName(openAccountKey()!, name)
+});
+
+const NAMES_DEPTH: Record<NamesStep["at"], number> = { list: 1, name: 2, offer: 3, pictures: 3, review: 4, sending: 5 };
 
 /* ── Overlays ──────────────────────────────────────────────── */
 
@@ -1563,6 +1596,7 @@ const TRADE_DEPTH: Record<TradeStep, number> = { form: 1, review: 2, approving: 
 
 function settingsView(): View {
   if (!settingsPage) return { key: "settings", depth: 0 };
+  if (settingsPage === "names") return { key: `settings:names:${names.step.at}`, depth: NAMES_DEPTH[names.step.at] };
   return networkDraft ? { key: "settings:network", depth: 2 } : { key: `settings:${settingsPage}`, depth: 1 };
 }
 
@@ -2054,6 +2088,7 @@ function handleWalletActivityChanged(message: WalletActivityChangedRuntimeMessag
 
   applyReceiptStateWrites(message.execution);
   void refresh(null);
+  if (settingsPage === "names") void names.load();
 
   refreshActivityAfterTransaction(message.networkKey, message.txHash);
 }
@@ -3016,6 +3051,7 @@ function renderSettings(state: PopupRuntimeState): string {
         accountCount: state.accounts.length,
         accountsSwitchable: canSwitchAccounts(state),
         contactCount: contacts.length,
+        accountName: accountProfile?.name ?? null,
         hasRecoveryPhrase: state.hasRecoveryPhrase,
         phraseUnsaved: isPhraseUnsaved(),
         autoLock: autoLockEnabled,
@@ -3028,6 +3064,8 @@ function renderSettings(state: PopupRuntimeState): string {
       });
     case "accounts":
       return renderAccountsPage(state, renamingAccountIndex);
+    case "names":
+      return renderNames(names.model());
     case "contacts":
       return renderContactsPage(contacts);
     case "phrase":
@@ -3060,10 +3098,12 @@ function openSettingsPage(page: SettingsPage): void {
   overlay = null;
   clearFlash();
   render(currentState);
+  if (page === "names") void names.open();
 }
 
 function closeSettingsPage(): void {
   settingsPage = null;
+  names.close();
   revealedSecret = null;
   renamingAccountIndex = null;
   networkDraft = null;
@@ -3207,6 +3247,7 @@ function bindUnlockedEvents(state: PopupRuntimeState): void {
   bindApps();
   bindApproval();
   bindAccounts();
+  bindNames();
   bindContacts(state);
   bindNetworks(state);
   bindSecrets(state);
@@ -3774,6 +3815,24 @@ function bindAccounts(): void {
       await refresh({ tone: "info", message: "Account removed." });
     });
   });
+}
+
+function bindNames(): void {
+  onClick("[data-names-retry]", () => void names.open());
+  onClick("[data-names-back]", () => names.back());
+  onClick("[data-name-open]", (row) => names.openName(row.dataset.nameOpen!));
+  onClick("[data-name-renew]", (row) => names.openOffer(row.dataset.nameRenew!));
+  onClick("[data-name-pictures]", (row) => void names.openPictures(row.dataset.namePictures!));
+  onClick("[data-name-picture]", (row) => void names.pickPicture(Number(row.dataset.namePicture)));
+  onClick("[data-name-choose]", (row) => void names.review({ kind: "choose", name: row.dataset.nameChoose! }));
+  onClick("[data-name-unpicture]", (row) => void names.review({ kind: "unpicture", name: row.dataset.nameUnpicture! }));
+  onClick("[data-name-approve]", () => void names.approve());
+  onClick("[data-name-review]", () => {
+    if (names.step.at === "offer") void names.review(names.step.change);
+  });
+  onClick("[data-name-send]", () => void names.send());
+  onSubmit("#name-form", () => names.lookUp(value("#name-text")));
+  onSubmit("#picture-form", () => names.lookUpPicture(value("#picture-text")));
 }
 
 function bindContacts(state: PopupRuntimeState): void {

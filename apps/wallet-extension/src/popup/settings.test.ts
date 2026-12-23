@@ -6,6 +6,7 @@ const model: SettingsModel = {
   accountCount: 2,
   accountsSwitchable: true,
   contactCount: 3,
+  accountName: "alice",
   hasRecoveryPhrase: true,
   phraseUnsaved: false,
   autoLock: true,
@@ -36,6 +37,8 @@ describe("settingsGroups", () => {
   it("shows the current choice beside each option", () => {
     expect(row("Accounts")?.value).toBe("2");
     expect(row("Contacts")?.value).toBe("3");
+    expect(row("Names")?.value).toBe("alice");
+    expect(row("Names", { accountName: null })?.value).toBeUndefined();
     expect(row("Networks")?.value).toBe("Local node");
     expect(row("Appearance")?.value).toBe("System");
     expect(row("Appearance", { theme: "dark" })?.value).toBe("Dark");

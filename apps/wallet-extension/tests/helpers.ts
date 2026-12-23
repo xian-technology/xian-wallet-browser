@@ -233,6 +233,32 @@ export async function waitForInjectedProvider(page: Page): Promise<void> {
     .toBe(true);
 }
 
+/** The names of the mock registry. The expiry of a new one is unknown before `startsAt`. */
+type MockNames = Record<string, { account: string; avatar?: string; secondary?: boolean; startsAt?: number }>;
+
+const NAME_TERMS: Record<string, string> = { enabled: "True", mint_price: "5", registration_period: "365" };
+
+function expiryOf(name: MockNames[string] | undefined): string | null {
+  return !name || Date.now() < (name.startsAt ?? 0) ? null : "2027-12-23 17:25:23.274418";
+}
+
+/** What a sent transaction changes in the mock registry. */
+function applyNameTransaction(names: MockNames, state: { approved: string }, { payload }: XianSignedTransaction): void {
+  const { sender, kwargs } = payload;
+  const name = String(kwargs.name);
+  switch (`${payload.contract}.${payload.function}`) {
+    case "currency.approve":
+      state.approved = (kwargs.amount as { __fixed__: string }).__fixed__;
+      break;
+    case "con_nameservice.mint_name":
+      names[name] = { account: sender, secondary: true, startsAt: Date.now() + 3_000 };
+      break;
+    case "con_nameservice.set_primary_name":
+      names[name]!.secondary = false;
+      break;
+  }
+}
+
 /** The mock simulator's answer: a balance_of from `balances`, else the estimate (or failure). */
 function simulationValue(
   payloadHex: string,
@@ -240,7 +266,7 @@ function simulationValue(
     chiEstimate?: number | null;
     balances?: Record<string, string>;
     simulationFailure?: string;
-    names?: Record<string, { account: string; avatar?: string }>;
+    names?: MockNames;
   }
 ): string | null {
   const call = JSON.parse(Buffer.from(payloadHex, "hex").toString("utf8")) as {
@@ -252,7 +278,8 @@ function simulationValue(
     const { names } = options;
     const answers: Record<string, unknown> = {
       resolve: names[call.kwargs.name ?? ""]?.account ?? null,
-      primary_name: Object.keys(names).find((name) => names[name]!.account === call.kwargs.address) ?? null,
+      primary_name: Object.keys(names).find((name) => names[name]!.account === call.kwargs.address && !names[name]!.secondary) ?? null,
+      expiry_of: expiryOf(names[call.kwargs.name ?? ""]),
       get_records: { avatar: names[call.kwargs.name ?? ""]?.avatar }
     };
     return base64(JSON.stringify({ status: 0, chi_used: 1, result: answers[call.function ?? ""] }));
@@ -285,7 +312,7 @@ export async function startMockRpcServer(options?: {
   chiRate?: number | string | null;
   chiEstimate?: number | null;
   /** The network's name registry; without it, the network has none. */
-  names?: Record<string, { account: string; avatar?: string }>;
+  names?: MockNames;
   /** Committed XIAN and simulated token balances (decimal text). */
   balances?: Record<string, string>;
   /** Fails every simulated call except balance_of with this result. */
@@ -304,6 +331,7 @@ export async function startMockRpcServer(options?: {
   const requests: string[] = [];
   const broadcastTransactions: XianSignedTransaction[] = [];
   const broadcastHashes: string[] = [];
+  const allowance = { approved: "0" };
 
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -320,6 +348,7 @@ export async function startMockRpcServer(options?: {
           const hash = createHash("sha256").update(wire).digest("hex").toUpperCase();
           broadcastHashes.push(hash);
           broadcastTransactions.push(transaction);
+          if (options?.names) applyNameTransaction(options.names, allowance, transaction);
           requests.push(`JSON-RPC ${rpc.method}`);
           if (options?.loseBroadcastAndReceipt) return json(response, 502, {});
           json(response, 200, { jsonrpc: "2.0", id: rpc.id, result: { hash, ...result } });
@@ -404,6 +433,15 @@ export async function startMockRpcServer(options?: {
           const balance = options?.balances?.currency;
           const value = balance === undefined ? "AA==" : base64(balance);
           json(response, 200, { result: { response: { code: 0, info: "decimal", value } } });
+          return;
+        }
+        const term = options?.names && queryPath.startsWith("/get/con_nameservice.") ? NAME_TERMS[queryPath.slice("/get/con_nameservice.".length)] : undefined;
+        if (term !== undefined) {
+          json(response, 200, { result: { response: { code: 0, info: term === "True" ? "bool" : "int", value: base64(term) } } });
+          return;
+        }
+        if (queryPath.startsWith("/get/currency.approvals:")) {
+          json(response, 200, { result: { response: { code: 0, info: "decimal", value: base64(allowance.approved) } } });
           return;
         }
         if (queryPath.startsWith("/simulate_tx/")) {

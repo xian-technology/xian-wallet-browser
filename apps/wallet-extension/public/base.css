@@ -1141,6 +1141,14 @@ input:checked ~ .switch::after {
   border-radius: 7px;
 }
 
+.statement > .account-seal {
+  width: 72px;
+  height: 72px;
+  margin-bottom: 6px;
+  padding: 12px;
+  border-radius: 18px;
+}
+
 .statement .token-icon,
 .statement-icon {
   margin-bottom: 6px;

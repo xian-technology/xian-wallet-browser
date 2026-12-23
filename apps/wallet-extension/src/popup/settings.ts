@@ -9,6 +9,7 @@ import { renderGroup, renderRow, rowIcon } from "../shared/ui";
 /** The pages behind the settings list. */
 export const SETTINGS_PAGES = [
   "accounts",
+  "names",
   "contacts",
   "phrase",
   "privateKey",
@@ -23,6 +24,7 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 
 export const SETTINGS_TITLES: Record<SettingsPage, string> = {
   accounts: "Accounts",
+  names: "Names",
   contacts: "Contacts",
   phrase: "Recovery phrase",
   privateKey: "Private key",
@@ -48,6 +50,8 @@ export interface SettingsModel {
   accountCount: number;
   accountsSwitchable: boolean;
   contactCount: number;
+  /** The primary name of the account in use. */
+  accountName: string | null;
   hasRecoveryPhrase: boolean;
   phraseUnsaved: boolean;
   autoLock: boolean;
@@ -88,6 +92,7 @@ export function settingsGroups(model: SettingsModel): SettingsGroup[] {
         ...(model.accountsSwitchable
           ? [pageRow("accounts", ICONS.layers, { value: String(model.accountCount) })]
           : []),
+        pageRow("names", ICONS.tag, { value: model.accountName ?? undefined }),
         pageRow("contacts", ICONS.contacts, { value: model.contactCount ? String(model.contactCount) : undefined }),
         { title: "Private XIAN", icon: ICONS.veil, target: { href: "private-payments.html#manage" } }
       ]

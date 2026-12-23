@@ -1070,6 +1070,60 @@ test("pays the account behind a name and warns about a name nobody has", async (
   }
 });
 
+test("registers a name, waits for its start and makes it the account's name", async () => {
+  const names = { bob: { account: "c".repeat(64) } };
+  const rpc = await startMockRpcServer({ balances: { currency: "100" }, chiRate: 25, chiEstimate: 500, names });
+  const { context, extensionId, userDataDir } = await launchExtension();
+
+  try {
+    const popup = await openExtensionPage(context, extensionId, "popup.html");
+    await createWalletInPopup(popup, "correct horse battery");
+    await sendRuntimeMessage(popup, {
+      type: "wallet_update_settings", networkName: "Mock local node",
+      expectedChainId: rpc.chainId, rpcUrl: rpc.url, dashboardUrl: rpc.url
+    });
+    await popup.reload();
+    await openSettings(popup, "Names");
+    await expect(popup.getByText("This node keeps no index")).toBeVisible();
+    const lookUp = async (name: string) => {
+      await popup.locator("#name-text").fill(name);
+      await popup.getByRole("button", { name: "Look up" }).click();
+    };
+
+    await lookUp("bob");
+    await expect(popup.locator(".flash-toast")).toContainText("belongs to somebody else");
+    await lookUp("Alice");
+    await expect(popup.getByText("This name is free")).toBeVisible();
+    await popup.getByRole("button", { name: "Approve 5 XIAN" }).click();
+    await popup.getByRole("button", { name: "Register name" }).click();
+
+    const choose = popup.getByRole("button", { name: "Use as my name" });
+    await expect(choose).toBeDisabled();
+    await expect(choose).toBeEnabled();
+    await expect(popup.getByText(/Yours until .*2027/)).toBeVisible();
+    await expectNoHorizontalOverflow(popup);
+
+    // The node cannot list the names, so the wallet remembers its own.
+    await popup.reload();
+    await openSettings(popup, "Names");
+    await popup.locator('[data-name-open="alice"]').click();
+    await choose.click();
+    await popup.getByRole("button", { name: "Use this name" }).click();
+    await expect(popup.getByText("This is your primary name")).toBeVisible();
+    expect(rpc.broadcastTransactions.map(({ payload }) => [payload.contract, payload.function, payload.kwargs])).toEqual([
+      ["currency", "approve", { amount: { __fixed__: "5" }, to: "con_nameservice" }],
+      ["con_nameservice", "mint_name", { name: "alice" }],
+      ["con_nameservice", "set_primary_name", { name: "alice" }]
+    ]);
+    await popup.getByRole("button", { name: "Back", exact: true }).click();
+    await popup.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(popup.locator('[data-settings-page="names"]')).toContainText("alice");
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
 test("keeps what is typed while wallet data refreshes", async () => {
   const rpc = await startMockRpcServer({ balances: { currency: "100" } });
   const { context, extensionId, userDataDir } = await launchExtension();
