@@ -85,6 +85,7 @@ import {
   escapeAttribute,
   escapeHtml,
   formatBalance,
+  formatPanelAmount,
   isValidXianAddress,
   safeOriginLabel,
   truncateHash
@@ -2412,7 +2413,7 @@ function renderSendReview(state: PopupRuntimeState): string {
    ═══════════════════════════════════════════════════════════ */
 
 function formatTradeNumber(value: number | string, maxDecimals = 6): string {
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return formatBalance(value, 18);
   if (!Number.isFinite(value)) return "0";
   if (value === 0) return "0";
   const abs = Math.abs(value);
@@ -2628,7 +2629,7 @@ function renderTradeForm(state: PopupRuntimeState): string {
       <div class="trade-pair">
         ${renderTradePanel("from", fromToken, tracked, `<input id="trade-amount" class="amount-input" type="text" inputmode="decimal" autocomplete="off" value="${escapeAttribute(tradeAmount)}" placeholder="0" aria-label="Amount to pay" />`)}
         <button type="button" class="trade-flip" data-trade-flip aria-label="Swap the two tokens" title="Swap the two tokens">${ICONS.flip}</button>
-        ${renderTradePanel("to", toToken, tracked, `<output class="amount-input">${quote ? escapeHtml(formatTradeNumber(quote.amountOut)) : `<span class="muted">0</span>`}</output>`)}
+        ${renderTradePanel("to", toToken, tracked, `<output class="amount-input">${quote ? escapeHtml(formatPanelAmount(quote.amountOut)) : `<span class="muted">0</span>`}</output>`)}
       </div>
       ${error ? `<div class="banner banner-warning">${escapeHtml(error)}</div>` : ""}
       ${tradeSnapshot && quote ? renderTradeQuoteSummary(tradeSnapshot, quote) : ""}

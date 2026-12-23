@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatBalance, safeOriginLabel } from "./format";
+import { formatBalance, formatPanelAmount, safeOriginLabel } from "./format";
 
 describe("formatBalance", () => {
   it("truncates displayed decimals instead of rounding balances", () => {
@@ -40,5 +40,15 @@ describe("safeOriginLabel", () => {
   it("preserves existing local origin labels", () => {
     expect(safeOriginLabel("http://localhost:3000")).toBe("localhost");
     expect(safeOriginLabel("http://127.0.0.1:3000")).toBe("127.0.0.1");
+  });
+});
+
+describe("formatPanelAmount", () => {
+  it("writes an amount short enough for a panel, never rounded up", () => {
+    expect(formatPanelAmount("2981.09983481")).toBe("2,981.09");
+    expect(formatPanelAmount("1000")).toBe("1,000");
+    expect(formatPanelAmount("999.99999")).toBe("999.9999");
+    expect(formatPanelAmount("1")).toBe("1");
+    expect(formatPanelAmount("0.123456789")).toBe("0.12345678");
   });
 });

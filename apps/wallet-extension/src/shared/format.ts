@@ -105,6 +105,12 @@ export function formatBalance(
     : `${sign}${groupedInteger}`;
 }
 
+/** What fits an amount panel; the facts below it have the rest. */
+export function formatPanelAmount(value: string): string {
+  const size = Number(value);
+  return formatBalance(value, size >= 1000 ? 2 : size >= 1 ? 4 : 8);
+}
+
 export function isValidXianAddress(addr: string): boolean {
   return /^[0-9a-fA-F]{64}$/.test(addr);
 }
