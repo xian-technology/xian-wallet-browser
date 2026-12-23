@@ -300,64 +300,25 @@ function decodeStorageValue(value: unknown): unknown {
   return value;
 }
 
-async function storageGet<T>(key: string): Promise<T | undefined> {
-  return new Promise<T | undefined>((resolve, reject) => {
-    chrome.storage.local.get([key], (result: Record<string, unknown>) => {
+function storageResult<T>(run: (done: (value: T) => void) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    run((value) => {
       if (chrome.runtime.lastError) {
         reject(new Error(chrome.runtime.lastError.message));
         return;
       }
-      resolve(result[key] as T | undefined);
+      resolve(value);
     });
   });
 }
 
-async function storageSet(value: Record<string, unknown>): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    chrome.storage.local.set(value, () => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      resolve();
-    });
-  });
+async function storageGet<T>(key: string, area = chrome.storage.local): Promise<T | undefined> {
+  const result = await storageResult<Record<string, unknown>>((done) => area.get([key], done));
+  return result[key] as T | undefined;
 }
 
-async function sessionStorageGet<T>(key: string): Promise<T | undefined> {
-  return new Promise<T | undefined>((resolve, reject) => {
-    chrome.storage.session.get([key], (result: Record<string, unknown>) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      resolve(result[key] as T | undefined);
-    });
-  });
-}
-
-async function sessionStorageSet(value: Record<string, unknown>): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    chrome.storage.session.set(value, () => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      resolve();
-    });
-  });
-}
-
-async function sessionStorageRemove(key: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    chrome.storage.session.remove(key, () => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      resolve();
-    });
-  });
+async function storageSet(value: Record<string, unknown>, area = chrome.storage.local): Promise<void> {
+  return storageResult<void>((done) => area.set(value, done));
 }
 
 function normalizeUnlockedSession(value: unknown): StoredUnlockedSession | null {
@@ -624,7 +585,7 @@ export async function clearWalletState(): Promise<void> {
 }
 
 export async function loadUnlockedSession(): Promise<StoredUnlockedSession | null> {
-  const raw = await sessionStorageGet<unknown>(SESSION_STORAGE_KEY);
+  const raw = await storageGet<unknown>(SESSION_STORAGE_KEY, chrome.storage.session);
   const normalized = normalizeUnlockedSession(raw);
   if (raw !== undefined && normalized === null) {
     await clearUnlockedSession();
@@ -635,13 +596,11 @@ export async function loadUnlockedSession(): Promise<StoredUnlockedSession | nul
 export async function saveUnlockedSession(
   state: StoredUnlockedSession
 ): Promise<void> {
-  await sessionStorageSet({
-    [SESSION_STORAGE_KEY]: state
-  });
+  await storageSet({ [SESSION_STORAGE_KEY]: state }, chrome.storage.session);
 }
 
 export async function clearUnlockedSession(): Promise<void> {
-  await sessionStorageRemove(SESSION_STORAGE_KEY);
+  await storageResult<void>((done) => chrome.storage.session.remove(SESSION_STORAGE_KEY, done));
 }
 
 export async function loadWalletShellMode(): Promise<WalletShellMode> {

@@ -1067,6 +1067,30 @@ function removeAssetNetworkStateFromWallet(
   return changed ? { ...state, assetNetworkStates } : state;
 }
 
+export function serializeError(error: unknown): WalletSerializedError {
+  if (typeof error === "object" && error != null) {
+    const candidate = error as {
+      name?: unknown;
+      message?: unknown;
+      code?: unknown;
+      data?: unknown;
+    };
+    return {
+      name: typeof candidate.name === "string" ? candidate.name : "Error",
+      message:
+        typeof candidate.message === "string"
+          ? candidate.message
+          : String(error),
+      code: typeof candidate.code === "number" ? candidate.code : undefined,
+      data: candidate.data
+    };
+  }
+  return {
+    name: "Error",
+    message: String(error)
+  };
+}
+
 function hydrateError(error: WalletSerializedError): Error {
   const hydrated = new Error(error.message) as Error & {
     code?: number;
@@ -1105,30 +1129,6 @@ export class WalletController {
 
   private now(): number {
     return this.options.now?.() ?? Date.now();
-  }
-
-  private serializeError(error: unknown): WalletSerializedError {
-    if (typeof error === "object" && error != null) {
-      const candidate = error as {
-        name?: unknown;
-        message?: unknown;
-        code?: unknown;
-        data?: unknown;
-      };
-      return {
-        name: typeof candidate.name === "string" ? candidate.name : "Error",
-        message:
-          typeof candidate.message === "string"
-            ? candidate.message
-            : String(error),
-        code: typeof candidate.code === "number" ? candidate.code : undefined,
-        data: candidate.data
-      };
-    }
-    return {
-      name: "Error",
-      message: String(error)
-    };
   }
 
   private privateProduct?: PrivateWalletProduct;
@@ -2862,7 +2862,7 @@ export class WalletController {
     error: unknown
   ): Promise<ProviderRequestStatusResult> {
     const execution = (await this.store.loadRequestState(requestState.requestId))?.execution;
-    const serialized = this.serializeError(error);
+    const serialized = serializeError(error);
     if (execution?.txHash) {
       serialized.data = {
         ...(isRecord(serialized.data) ? serialized.data : {}),
@@ -4439,7 +4439,7 @@ export class WalletController {
         }, immediate.context);
       });
     } catch (error) {
-      return { status: "rejected", error: this.serializeError(error) };
+      return { status: "rejected", error: serializeError(error) };
     }
   }
 

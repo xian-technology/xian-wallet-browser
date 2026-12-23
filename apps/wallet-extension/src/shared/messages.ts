@@ -2,6 +2,10 @@ import type {
   XianDappPolicyArgumentScope,
   XianProviderRequest
 } from "@xian-tech/provider";
+import {
+  serializeError,
+  type WalletSerializedError
+} from "@xian-tech/wallet-core";
 import type {
   ApprovalContext,
   ApprovalView,
@@ -19,13 +23,6 @@ import type { WalletShellMode } from "./preferences";
 
 export const PAGE_BRIDGE_SOURCE = "xian-wallet-shell";
 
-export interface SerializedError {
-  name?: string;
-  message: string;
-  code?: number;
-  data?: unknown;
-}
-
 export interface PageProviderRequestMessage {
   source: typeof PAGE_BRIDGE_SOURCE;
   direction: "request";
@@ -39,7 +36,7 @@ export interface PageProviderResponseMessage {
   id: string;
   success: boolean;
   result?: unknown;
-  error?: SerializedError;
+  error?: WalletSerializedError;
 }
 
 export interface PageProviderEventMessage {
@@ -363,7 +360,7 @@ export type WalletDexSnapshotRuntimeResult = WalletDexSnapshot;
 
 export interface RuntimeFailure {
   ok: false;
-  error: SerializedError;
+  error: WalletSerializedError;
 }
 
 export interface RuntimeSuccess<T> {
@@ -379,32 +376,6 @@ export function isPageBridgeMessage(value: unknown): value is PageBridgeMessage 
     value != null &&
     (value as { source?: string }).source === PAGE_BRIDGE_SOURCE
   );
-}
-
-export function serializeError(error: unknown): SerializedError {
-  if (typeof error === "object" && error != null) {
-    const maybeError = error as {
-      name?: unknown;
-      message?: unknown;
-      code?: unknown;
-      data?: unknown;
-    };
-    return {
-      name:
-        typeof maybeError.name === "string" ? maybeError.name : "Error",
-      message:
-        typeof maybeError.message === "string"
-          ? maybeError.message
-          : String(error),
-      code:
-        typeof maybeError.code === "number" ? maybeError.code : undefined,
-      data: maybeError.data
-    };
-  }
-  return {
-    name: "Error",
-    message: String(error)
-  };
 }
 
 export function ok<T>(result: T): RuntimeSuccess<T> {
