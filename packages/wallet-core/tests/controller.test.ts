@@ -3885,7 +3885,7 @@ describe("wallet session cancellation", () => {
 
     it.each([
       ["currency", "transfer", 502],
-      ["validators", "undelegate", 620]
+      ["validators", "claim_unbond", 620]
     ])("supplies the simulated chi plus the margin of %s.%s for dapp calls", async (contract, method, supply) => {
       const store = createStore();
       const client = createClient();
@@ -4027,7 +4027,7 @@ describe("wallet session cancellation", () => {
         controller.estimateTransactionChi({ contract: "currency", function: "transfer", kwargs: {} })
       ).resolves.toEqual({ estimated: 500, supply: 502 });
       await expect(
-        controller.estimateTransactionChi({ contract: "validators", function: "undelegate", kwargs: {} })
+        controller.estimateTransactionChi({ contract: "validators", function: "claim_unbond", kwargs: {} })
       ).resolves.toEqual({ estimated: 500, supply: 620 });
     });
 
