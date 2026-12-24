@@ -1,4 +1,4 @@
-import { encodeRuntime } from "@xian-tech/client";
+import { chiEstimateMargin, encodeRuntime } from "@xian-tech/client";
 import type { XianProviderRequest } from "@xian-tech/provider";
 
 import type {
@@ -112,7 +112,7 @@ export interface UnusedChiCost {
   unused: number;
   /** What the unused chi costs: half of it, rounded down (execution revision 14). */
   extraChi: number;
-  /** none: at most ACCEPTED_EXTRA_CHI; high: the extra at least doubles the fee. */
+  /** none: at most ACCEPTED_EXTRA_CHI or half the margin; high: the extra at least doubles the fee. */
   severity: UnusedChiSeverity;
 }
 
@@ -124,14 +124,20 @@ function isChiCount(value: unknown): value is number {
  * What a chi limit costs beyond what the call needs: a paid transaction pays
  * the chi it uses plus half of the chi it supplies but leaves unused.
  */
-export function unusedChiCost(input: { supplied: number; estimated: number }): UnusedChiCost | null {
-  const { supplied, estimated } = input;
+export function unusedChiCost(input: {
+  supplied: number;
+  estimated: number;
+  /** The margin the wallet itself would add for this call. */
+  margin?: number;
+}): UnusedChiCost | null {
+  const { supplied, estimated, margin = 0 } = input;
   if (!isChiCount(supplied) || !isChiCount(estimated)) {
     return null;
   }
   const unused = Math.max(supplied - estimated, 0);
   const extraChi = Math.floor(unused / 2);
-  const severity = extraChi <= ACCEPTED_EXTRA_CHI ? "none" : extraChi >= estimated ? "high" : "caution";
+  const accepted = Math.max(ACCEPTED_EXTRA_CHI, Math.floor(margin / 2));
+  const severity = extraChi <= accepted ? "none" : extraChi >= estimated ? "high" : "caution";
   return { supplied, estimated, unused, extraChi, severity };
 }
 
@@ -540,9 +546,17 @@ function sendCallChiDetail(
 }
 
 /** What the site's chi limit costs beyond the simulated need, when both are known. */
-function siteChiCost(chi: unknown, options: ApprovalViewOptions | undefined): UnusedChiCost | null {
+function siteChiCost(
+  chi: unknown,
+  intent: Record<string, unknown>,
+  options: ApprovalViewOptions | undefined
+): UnusedChiCost | null {
   return typeof chi === "number" && typeof options?.estimatedChi === "number"
-    ? unusedChiCost({ supplied: chi, estimated: options.estimatedChi })
+    ? unusedChiCost({
+        supplied: chi,
+        estimated: options.estimatedChi,
+        margin: chiEstimateMargin({ contract: String(intent.contract), function: String(intent.function) })
+      })
     : null;
 }
 
@@ -554,7 +568,7 @@ function sendCallView(
   const intent = requestPart(payload, "intent");
   const kwargs = intentKwargs(intent);
   const chi = intent.chiSupplied ?? intent.chi;
-  const unusedCost = siteChiCost(chi, options);
+  const unusedCost = siteChiCost(chi, intent, options);
   const chiDetail = sendCallChiDetail(chi, options, unusedCost);
   const chiKnown = chi != null && chi !== "";
   const unusedWarning = unusedCost ? unusedChiWarning(unusedCost, options?.chiRate) : null;

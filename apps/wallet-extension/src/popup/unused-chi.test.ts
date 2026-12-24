@@ -30,6 +30,12 @@ describe("renderUnusedChiBanner", () => {
     expect(html).toContain(`${(160).toLocaleString()}x what the call needs`);
   });
 
+  it("accepts the margin the estimate itself includes", () => {
+    const estimate = { estimated: 4_968, supply: 5_088 };
+    expect(renderUnusedChiBanner({ supplied: 5_088, estimate, chiRate: 20 })).toBe("");
+    expect(renderUnusedChiBanner({ supplied: 5_090, estimate, chiRate: 20 })).toContain("leaves 122 chi unused");
+  });
+
   it("shows nothing near the estimate or without a simulation", () => {
     expect(renderUnusedChiBanner({ supplied: 402, estimate: { estimated: 400, supply: 402 }, chiRate: 20 })).toBe("");
     expect(renderUnusedChiBanner({ supplied: 50_000, estimate: null, chiRate: 20 })).toBe("");

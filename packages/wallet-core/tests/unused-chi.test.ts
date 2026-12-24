@@ -104,6 +104,18 @@ describe("send-call approvals with a site-chosen chi limit", () => {
     expect(view.details?.find((detail) => detail.label === "Chi")?.tone).toBe("danger");
   });
 
+  it("accept the margin a withdrawal needs, but not more", () => {
+    const withdrawal = (chi: number) => {
+      const approval = sendCall(chi);
+      const [{ intent }] = approval.request.params as [{ intent: Record<string, unknown> }];
+      Object.assign(intent, { contract: "validators", function: "undelegate" });
+      return buildApprovalView(approval, { chiRate: 20, estimatedChi: 4_968 }).warnings ?? [];
+    };
+
+    expect(withdrawal(5_088).some((warning) => warning.includes("unused"))).toBe(false);
+    expect(withdrawal(5_090).some((warning) => warning.includes("unused"))).toBe(true);
+  });
+
   it("stay quiet for a chi limit near the estimate", () => {
     const view = buildApprovalView(sendCall(314), { chiRate: 20, estimatedChi: 312 });
 

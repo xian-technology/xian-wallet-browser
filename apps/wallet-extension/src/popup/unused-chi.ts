@@ -15,7 +15,11 @@ export function renderUnusedChiBanner(input: {
   if (!input.estimate) {
     return "";
   }
-  const cost = unusedChiCost({ supplied: input.supplied, estimated: input.estimate.estimated });
+  const cost = unusedChiCost({
+    supplied: input.supplied,
+    estimated: input.estimate.estimated,
+    margin: input.estimate.supply - input.estimate.estimated
+  });
   const warning = cost ? unusedChiWarning(cost, input.chiRate) : null;
   if (!cost || !warning) {
     return "";

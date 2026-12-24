@@ -3883,7 +3883,10 @@ describe("wallet session cancellation", () => {
       });
     }
 
-    it("supplies the simulated chi plus the margin for dapp calls", async () => {
+    it.each([
+      ["currency", "transfer", 502],
+      ["validators", "undelegate", 620]
+    ])("supplies the simulated chi plus the margin of %s.%s for dapp calls", async (contract, method, supply) => {
       const store = createStore();
       const client = createClient();
       vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 500 });
@@ -3896,17 +3899,17 @@ describe("wallet session cancellation", () => {
 
       const start = await controller.startProviderRequest("send", ORIGIN, {
         method: "xian_sendCall",
-        params: [{ intent: { contract: "currency", function: "transfer", kwargs: {} } }]
+        params: [{ intent: { contract, function: method, kwargs: {} } }]
       });
       const approvalId = (start as { approvalId: string }).approvalId;
       await expect(controller.getApprovalView(approvalId)).resolves.toEqual(
         expect.objectContaining({
-          details: expect.arrayContaining([expect.objectContaining({ label: "Chi", value: "502" })])
+          details: expect.arrayContaining([expect.objectContaining({ label: "Chi", value: String(supply) })])
         })
       );
       await controller.resolveApproval(approvalId, true);
 
-      expect(client.buildTx).toHaveBeenCalledWith(expect.objectContaining({ chi: 502 }));
+      expect(client.buildTx).toHaveBeenCalledWith(expect.objectContaining({ chi: supply }));
     });
 
     it("waits for the receipt of a direct wallet send", async () => {
@@ -4023,6 +4026,9 @@ describe("wallet session cancellation", () => {
       await expect(
         controller.estimateTransactionChi({ contract: "currency", function: "transfer", kwargs: {} })
       ).resolves.toEqual({ estimated: 500, supply: 502 });
+      await expect(
+        controller.estimateTransactionChi({ contract: "validators", function: "undelegate", kwargs: {} })
+      ).resolves.toEqual({ estimated: 500, supply: 620 });
     });
 
     it("refuses a wallet send whose estimate exceeds the transaction cap", async () => {

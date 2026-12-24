@@ -365,12 +365,12 @@ function sendCallIntentWithSiteChi(request: XianProviderRequest): SendCallTarget
 }
 
 /** The chi to supply for a positive estimate, or null (none, or above the per-transaction limit). */
-function supplyFor(estimated: number): number | null {
+function supplyFor(estimated: number, call: SendCallTarget["intent"]): number | null {
   if (!Number.isFinite(estimated) || estimated <= 0) {
     return null;
   }
   try {
-    return chiToSupply(estimated);
+    return chiToSupply(estimated, undefined, call);
   } catch {
     return null;
   }
@@ -2911,7 +2911,7 @@ export class WalletController {
       return request;
     }
     assertSimulationSucceeds(estimate.simulation);
-    const chi = supplyFor(estimate.estimated);
+    const chi = supplyFor(estimate.estimated, target.intent);
     return chi === null
       ? request
       : withSendCallIntent(request, target.firstParam, { ...target.intent, kwargs, chi });
@@ -3405,7 +3405,7 @@ export class WalletController {
       kwargs: request.kwargs
     });
     assertSimulationSucceeds(simulation);
-    return { estimated, supply: chiToSupply(estimated) };
+    return { estimated, supply: chiToSupply(estimated, undefined, request) };
   }
 
   async getChiRate(): Promise<number | null> {
