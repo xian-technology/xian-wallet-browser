@@ -6,6 +6,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+## 0.6.2 - 2026-12-25
+
 ### Fixed
 
 - Built with the current Xian SDK.
