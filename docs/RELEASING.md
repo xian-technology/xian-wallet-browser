@@ -53,13 +53,15 @@ normally through npm.
    The SDK lockfile pins the published compiler for SDK development.
    The wallet leaves this optional peer out of the extension bundle.
 5. Run `npm install` and commit the resulting `package-lock.json` update.
-6. Run `node scripts/release-context.mjs validate-manifest`.
-7. Run `npm ci`, `npm run audit:dependencies`, and `npm run validate`. CI and
+6. Run `python3 ../xian-meta/scripts/changelog.py release X.Y.Z`. It dates the entries under
+   `Unreleased` in `CHANGELOG.md`, which become the release notes.
+7. Run `node scripts/release-context.mjs validate-manifest`.
+8. Run `npm ci`, `npm run audit:dependencies`, and `npm run validate`. CI and
    tagged releases fail on any npm advisory, including for dev dependencies.
-8. Run `npm run test:browser --workspace xian-wallet-extension`.
-9. Run `npm run test:visual --workspace xian-wallet-extension`.
-10. Commit the release version and manifest changes from a clean tree.
-11. Create and push a tag in the form `vX.Y.Z`.
+9. Run `npm run test:browser --workspace xian-wallet-extension`.
+10. Run `npm run test:visual --workspace xian-wallet-extension`.
+11. Commit the release version and manifest changes from a clean tree.
+12. Create and push a tag in the form `vX.Y.Z`.
 
 ## What The Release Workflow Does
 
