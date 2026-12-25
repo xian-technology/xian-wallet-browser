@@ -30,3 +30,5 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
   review. Before, it still opened for the token picked first.
 - **Contract call** reads arguments the contract calls `list[str]` or
   `dict[str, int]` as a list or dict. They were sent as plain text.
+- The review of a very large whole number shows its digits, not the notation it
+  is sent in.

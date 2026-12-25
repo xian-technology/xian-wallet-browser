@@ -158,20 +158,15 @@ function contractTime(value: object): string | null {
   return `${[year, ...two(month, day)].join("-")} ${two(hour, minute, second).join(":")} UTC`;
 }
 
+/** The whole value as text: what a review leaves out would be signed unseen. */
 export function formatTxArgValue(value: unknown): string {
   if (value === null || value === undefined) return "—";
-  if (typeof value === "string") return value;
-  if (typeof value === "bigint") return value.toString();
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (typeof value === "object" && "__fixed__" in (value as Record<string, unknown>)) {
-    const fixed = (value as Record<string, unknown>).__fixed__;
-    if (typeof fixed === "string" || typeof fixed === "number") return String(fixed);
-  }
-  try {
-    return contractTime(value) ?? JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
+  if (typeof value !== "object") return String(value);
+  const { __fixed__, __big_int__ } = value as Record<string, unknown>;
+  const number = __fixed__ ?? __big_int__;
+  if (typeof number === "string" || typeof number === "number") return String(number);
+  return contractTime(value) ?? JSON.stringify(value, (_key, entry: unknown) =>
+    typeof entry === "bigint" ? { __big_int__: String(entry) } : entry);
 }
 
 export function formatTxTimestamp(raw: unknown): string | null {

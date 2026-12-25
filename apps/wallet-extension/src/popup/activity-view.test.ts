@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { activityDay, activitySubtitle, renderActivityList, renderTxDetail } from "./activity-view";
-import type { ActivityTx } from "./tx-classify";
+import { formatTxArgValue, type ActivityTx } from "./tx-classify";
 
 const bob = "b0".repeat(32);
 const tx = (change: Partial<ActivityTx> = {}): ActivityTx => ({
@@ -61,6 +61,17 @@ describe("renderActivityList", () => {
     expect(html).toContain("Pending");
     expect(html).toContain("Failed");
     expect(html).not.toContain("Success");
+  });
+});
+
+describe("formatTxArgValue", () => {
+  it("shows a number beyond JavaScript's own as its digits, and marks it inside a list", () => {
+    expect(formatTxArgValue({ __big_int__: "90071992547409931" })).toBe("90071992547409931");
+    expect(formatTxArgValue({ __fixed__: "1.5" })).toBe("1.5");
+    expect([null, undefined, true].map(formatTxArgValue)).toEqual(["—", "—", "true"]);
+    expect(formatTxArgValue([{ __big_int__: "90071992547409931" }, "5n"])).toBe('[{"__big_int__":"90071992547409931"},"5n"]');
+    expect(formatTxArgValue({ __big_int__: true })).toBe('{"__big_int__":true}');
+    expect(formatTxArgValue({ to: "bob", limit: 90071992547409931n })).toBe('{"to":"bob","limit":{"__big_int__":"90071992547409931"}}');
   });
 });
 
