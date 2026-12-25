@@ -474,6 +474,8 @@ test("a single piece of private XIAN can be prepared for spending where it stops
     await expect(page.locator("#one-piece")).toBeHidden();
 
     await page.goto(page.url().replace("#send", "#withdraw"));
+    // The page clears its fields when it switches, so wait for the new one.
+    await expect(page.locator("#title")).toHaveText("Withdraw XIAN");
     await page.locator("#amount").fill("1");
     await page.locator("#recipient").fill("b".repeat(64));
     await page.locator("#password").fill("private-test-password");
@@ -492,6 +494,7 @@ test("a single piece of private XIAN can be prepared for spending where it stops
     });
 
     await page.locator("#manage-link").click();
+    await expect(page.locator("#title")).toHaveText("Manage private XIAN");
     await page.locator("#password").fill("private-test-password");
     await page.locator("#sync").click();
     await expect(page.locator("#balance-amount")).toHaveText("22 XIAN");
