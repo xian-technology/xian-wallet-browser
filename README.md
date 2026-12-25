@@ -1,22 +1,21 @@
 # xian-wallet-browser
 
-`xian-wallet-browser` is the browser-wallet product workspace for Xian. It
-owns the reusable wallet domain layer (`@xian-tech/wallet-core`) and the
-concrete browser-extension wallet that consumes it. The official JS / TS
-SDK lives in the sibling [`xian-js`](../xian-js) repo; this repo is the
-*product* on top of those primitives.
+[![CI](https://github.com/xian-technology/xian-wallet-browser/actions/workflows/validate.yml/badge.svg)](https://github.com/xian-technology/xian-wallet-browser/actions/workflows/validate.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Transfers and contract calls target `xian_vm_v2`. Enter exact amounts as decimal
-text. The trade screen uses the SDK's fixed-point quotes, compares balances
-and allowances exactly, and displays the minimum amount included in the swap.
-Dapps can pass tagged numeric arguments on all supported browsers. Native
-`bigint` in extension messages uses structured cloning on Chromium 148 and newer.
+`xian-wallet-browser` is the Xian wallet for Chrome and other Chromium browsers.
+People use it to hold accounts, send and swap tokens, and approve what websites
+ask for. The repo contains the extension and `@xian-tech/wallet-core`, the wallet
+logic it is built on.
 
-Native XIAN offers **Send → Send privately** and **Receive → Receive privately**. Enable an explicitly trusted validating-node profile and create or restore the private wallet. Share each one-time invoice with one payer as a plain-text `.xmi` file or by copying its complete text. Compare its SHA-256 fingerprint over a channel you trust.
+The [user guide](https://docs.xian.technology/tools/xian-wallet-browser) explains
+the wallet screen by screen. The other wallets are
+[`xian-wallet-mobile`](https://github.com/xian-technology/xian-wallet-mobile) and
+[`xian-wallet-cli`](https://github.com/xian-technology/xian-wallet-cli). If you
+build a website, connect to the wallet with
+[`xian-js`](https://github.com/xian-technology/xian-js).
 
-Open **Settings → Private XIAN** to check a finalized balance, save an encrypted backup, add XIAN, or withdraw. Funding and withdrawals are public. Funding requires separate reviews for the exact public allowance and the deposit. After reopening the page, enter the amount and choose **Use existing exact allowance** to verify a previously finalized approval. The public account pays transaction fees. **Manual budget** keeps the draft on-device. For a public allowance or its revocation, **Estimate with validating node** sends the public approval and fee payer to the trusted node before signing. Deposits, private payments and withdrawals use local manual budgets. The wallet checks the numeric budget against the transaction limit from the selected validating node during preparation and again before signing. Half of unused chi is charged. Keep the encrypted backup and its password separately. [Private wallet workflow](../xian-docs-web/tools/xian-wallet-browser.md#private-xian)
-
-## Product Shape
+## Overview
 
 ```mermaid
 flowchart LR
@@ -31,18 +30,39 @@ flowchart LR
   Background --> Node["Xian node"]
 ```
 
+The wallet has two layers. `wallet-core` owns keys, accounts, approval policy,
+durable request state and transaction classification. The extension owns the
+browser transport, the popup, the approval pages and storage.
+
+| Task | Where it lives | Notes |
+| --- | --- | --- |
+| Create, restore, lock and unlock | `wallet-core`, popup | secrets stay inside the wallet and are never exposed while it is locked |
+| Send tokens, also to names | popup | the review is bound to the account and network it was made for |
+| Swap tokens | `wallet-core`, popup | uses the DEX contract `con_dex`, with slippage, deadline and automatic approval |
+| Pay and receive privately | private pages | native XIAN with one-time invoices; see [Private XIAN](#private-xian) |
+| Names and pictures | popup | register, renew and show XSC-006 names |
+| Connect a site | content and inpage bridge, approval page | `window.xian`, as `xian-js` defines it |
+| Sign a message | provider bridge, approval page | bound to the chain and account; the site gets only the signature |
+| Prepare, sign and send for a site | provider bridge, `@xian-tech/client` | automatic sends use ordered nonces; prebuilt transactions with the same nonce cannot run at the same time |
+| Track a token | provider bridge, token list | a site can ask for it |
+| Switch networks | popup | connected sites are told about the change |
+| Activity | popup | indexed history where the node has it, and what this wallet sent |
+
 ## Quick Start
 
-This repo consumes `@xian-tech/client`, `@xian-tech/dex`, and `@xian-tech/provider` from the
-sibling `xian-js` checkout. The expected local layout is:
+To use the wallet, download the zip from the
+[latest release](https://github.com/xian-technology/xian-wallet-browser/releases),
+extract it, open `chrome://extensions`, enable **Developer mode** and choose
+**Load unpacked**. It needs version 123 or newer.
+
+To build it, you need Node.js and a sibling checkout of
+[`xian-js`](https://github.com/xian-technology/xian-js):
 
 ```text
 .../xian/
   xian-js/
   xian-wallet-browser/
 ```
-
-Build the SDK workspace first, then the wallet:
 
 ```bash
 cd ../xian-js
@@ -51,130 +71,100 @@ npm run build
 
 cd ../xian-wallet-browser
 npm install
-npm run validate
+npm run build
 ```
 
-Browser-level wallet checks:
+Load `apps/wallet-extension/dist` as an unpacked extension. For something to talk
+to, start a [localnet](https://github.com/xian-technology/xian-stack#quick-start)
+and set its RPC URL and chain ID in the wallet's network settings.
 
-```bash
-npx playwright install chromium
-npm run test:browser --workspace xian-wallet-extension
-npm run test:visual  --workspace xian-wallet-extension
-```
+## Testing with a Site
 
-To exercise a real transfer through the extension, set `XIAN_LIVE_SDK_RPC`
-to a disposable free-metered V2 node and `XIAN_WALLET_TEST_FUNDING_KEY` to a
-funded development key. Then run
-`npm run test:browser --workspace xian-wallet-extension -- live-node.spec.ts`.
-
-## Product Workflows
-
-The browser wallet has two layers:
-
-- `@xian-tech/wallet-core` owns key material, account state, approval policy,
-  durable request state, and transaction classification.
-- `xian-wallet-extension` owns MV3 background / content / inpage transport,
-  popup UI, approval UI, and browser storage.
-
-Typical user-facing flows covered by this repo:
-
-Simple sends normalize hex public-key recipients to their spendable lowercase
-spelling before review. Direct transfers and swaps remain bound to the reviewed
-account and network, including when another wallet page changes settings.
-Changing either requires a fresh review. Advanced call arguments retain their
-exact values.
-
-If a direct transfer, advanced call or swap is pending, the popup closes
-the review. Check Activity for the original outcome before preparing
-another transaction.
-
-| Flow | Owned by | Notes |
-| --- | --- | --- |
-| Create / restore wallet | `wallet-core`, popup UI | mnemonic and private-key handling stays inside the wallet |
-| Lock / unlock | `wallet-core`, extension storage | UI transport must not expose secrets while locked |
-| Connect dapp | content / inpage bridge, approval UI | exposes `window.xian` / provider methods from `xian-js` |
-| Sign message | provider bridge, approval UI | signs the v1 chain/account-bound Xian message envelope; dapps receive only the signature |
-| Prepare / sign / send tx | provider bridge, `@xian-tech/client` | automatic sends reserve ordered nonces; prebuilt same-nonce broadcasts cannot run concurrently |
-| Swap tokens | `wallet-core`, popup UI | in-wallet DEX swap through `con_dex` with reserve-based quotes, slippage, deadline, and automatic approval |
-| Watch asset | provider bridge, token registry UI | lets dapps request token tracking |
-| Network switching | popup UI, provider events | emits provider chain changes for connected dapps |
-| Review activity | popup UI | pulls indexed transaction history where available and keeps a local fallback for submitted txs |
-
-When a dapp requests a receipt for an approved call, a receipt timeout returns
-the observed admission and transaction hash with `finalized: false`.
-
-Load the extension locally after building:
-
-```bash
-npm run build --workspace xian-wallet-extension
-```
-
-Then open the browser extension management page, enable developer mode, and
-load `apps/wallet-extension/dist` as an unpacked extension. Use a local node
-from `xian-stack` or an explicitly configured custom RPC in the wallet network
-settings.
-
-RPC presets require HTTP or HTTPS URLs. Remote HTTP endpoints require explicit
-HTTP opt-in; loopback HTTP endpoints work without that opt-in.
-Set the expected chain ID even when using a local RPC proxy. Account security
-and Receive check it against the node before using its account registry.
-
-For dapp testing, pair it with the `xian-js` browser example:
+The browser example in `xian-js` calls everything the wallet offers:
 
 ```bash
 cd ../xian-js
 npm run dev --workspace example-browser-dapp
 ```
 
-The extension injects the provider into pages through the same public
-contract that dapps consume:
+The extension puts the provider into each page:
 
 ```ts
-const wallet = await window.xian?.provider?.request({
+const accounts = await window.xian?.provider?.request({
   method: "xian_requestAccounts",
 });
 ```
 
+Sites can pass tagged numeric arguments on all supported browsers. Native `bigint`
+in extension messages needs Chromium 148 or newer.
+
+## Behavior to Know
+
+**Networks.** RPC presets need an HTTP or HTTPS URL. A remote HTTP endpoint needs
+an explicit opt-in; loopback works without it. Set the expected chain ID even for
+a local RPC proxy, because account security and Receive check it before they use
+the network's account registry.
+
+**Reviews.** A simple send puts hex recipients into their lowercase form before the
+review. If another wallet page changes the account or network, the review must be
+done again. Advanced call arguments keep their exact values. Transfers and calls
+use `xian_vm_v2`; enter exact amounts as decimal text.
+
+**Pending transactions.** If a transfer, call or swap is pending, the popup closes
+the review. Check Activity for the outcome before you prepare another one. When a
+site asks for a receipt and the wait times out, it gets the observed admission and
+the hash with `finalized: false`.
+
+### Private XIAN
+
+**Send → Send privately** and **Receive → Receive privately** pay and receive native
+XIAN on a network with the private pool. The wallet needs the profile of a
+validating node you trust. Each one-time invoice is for one payer; compare its
+SHA-256 fingerprint over a channel you trust. **Settings → Private XIAN** has the
+balance, the encrypted backup, funding and withdrawals. Funding and withdrawals
+are public, and the public account pays the fees. The
+[private wallet guide](https://docs.xian.technology/tools/xian-wallet-browser#private-xian)
+covers fees, allowances and recovery.
+
+### Hybrid accounts
+
+**Settings → Hybrid account keys** creates an account that signs with Ed25519 and
+ML-DSA-65, or enrolls an eligible existing address.
+
+1. Save the encrypted master backup with a password of at least 12 characters, and
+   reopen it, before you submit.
+2. On a metered network, fund the displayed address with the registration fee only.
+3. Check the status and activate the confirmed account. Keep the master offline.
+
+Rotation and recovery both need the current recovery credential from the master or
+recovery backup. On a strict network, activate a hybrid account before you accept
+payments: Receive checks the address against the account policy before it shows a
+QR code.
+
 ## Principles
 
-- **Browser wallets are product code.** They are not SDK examples. UX,
-  approvals, permissions, recovery, and storage decisions live here.
-- **Provider / client contract lives in `xian-js`.** Changes to the wallet
-  provider or client contract land in `xian-js` first; this repo consumes
-  them.
-- **Domain logic in `wallet-core`.** Custody, recovery, approvals, durable
-  request state, and provider enforcement live in
-  `@xian-tech/wallet-core`. They must remain transport- and UI-agnostic.
-- **Extension transport and UI stay out of `wallet-core`.** MV3 background
-  / content / popup transport and the wallet UI live in
-  `apps/wallet-extension/`, not in the core package.
-- **One look for popup, approvals and private payments.** Colours, type and
-  controls come from `public/base.css`; `src/popup/*-view.ts` turn state into
-  markup and `src/popup/index.ts` wires it up. Red is kept for signing and for
-  what needs the user. The theme uses `light-dark()`, so the extension needs
-  Chrome 123 or newer.
-- **Independent release cadence.** `xian-js` and `xian-wallet-browser`
-  release independently. Local development uses npm `overrides` to point
-  at the sibling SDK; published artifacts resolve SDK deps from npm.
+- **The wallet is a product, not an SDK example.** UX, approvals, permissions,
+  recovery and storage decisions live here.
+- **The provider contract lives in `xian-js`.** Changes to it land there first.
+- **Domain logic stays in `wallet-core`.** Custody, recovery, approvals and
+  provider enforcement do not depend on a transport or a UI.
+- **Pages cannot manage the wallet.** The background worker binds provider calls to
+  the frame origin that the browser reports. Content scripts can send only provider
+  messages; management and approval need the packaged popup or approval page. Opaque
+  origins are rejected.
+- **One look.** Colours, type and controls come from `public/base.css`;
+  `src/popup/*-view.ts` turn state into markup and `src/popup/index.ts` wires it
+  up. Red is kept for signing and for what needs the user. The theme uses
+  `light-dark()`, which is why Chrome 123 is the minimum.
 
 ## Key Directories
 
-- `packages/wallet-core/` — `@xian-tech/wallet-core`: reusable wallet
-  domain logic for custody, recovery, approvals, durable request state,
-  and provider enforcement.
-- `apps/wallet-extension/` — the MV3 browser-extension wallet built on
-  `@xian-tech/wallet-core` and the SDK packages.
-- `docs/` — repo-local architecture, backlog, QA checklist, UX review,
-  release notes.
-
-## Release Model
-
-- Releases are tag-based, `vX.Y.Z`.
-- Versions are lock-stepped inside this repo, but not across all JS repos.
-- Local development uses root `overrides` to consume `xian-js` from the
-  sibling checkout.
-- Published artifacts resolve `@xian-tech/client` and
-  `@xian-tech/provider` from npm.
+- `packages/wallet-core/` — `@xian-tech/wallet-core`: custody, recovery, approvals,
+  durable request state and provider enforcement
+- `apps/wallet-extension/` — the extension: background, content and inpage scripts,
+  popup, approval and private payment pages
+- `scripts/` — release helpers
+- `docs/` — architecture, backlog, QA checklist, UX review and releases
 
 ## Validation
 
@@ -188,24 +178,31 @@ npm run test:browser --workspace xian-wallet-extension
 npm run test:visual  --workspace xian-wallet-extension
 ```
 
+To send a real transfer through the extension, set `XIAN_LIVE_SDK_RPC` to a
+disposable free-metered V2 node and `XIAN_WALLET_TEST_FUNDING_KEY` to a funded
+development key:
+
+```bash
+npm run test:browser --workspace xian-wallet-extension -- live-node.spec.ts
+```
+
+## Releases
+
+Releases are tags of the form `vX.Y.Z`. All packages in this repo share one
+version, which is independent of `xian-js`. Local development uses the sibling SDK
+through npm `overrides`; published artifacts resolve it from npm. See
+[docs/RELEASING.md](docs/RELEASING.md).
+
 ## Related Docs
 
-- [AGENTS.md](AGENTS.md) — repo-specific guidance for AI agents and contributors
+- [AGENTS.md](AGENTS.md) — guidance for AI agents and contributors
 - [docs/README.md](docs/README.md) — index of internal docs
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — major components and dependency direction
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components and dependency direction
 - [docs/BACKLOG.md](docs/BACKLOG.md) — open work and follow-ups
 - [docs/RELEASING.md](docs/RELEASING.md) — tag-based release process
 - [docs/QA_CHECKLIST.md](docs/QA_CHECKLIST.md) — pre-release QA checklist
 - [docs/UX_REVIEW.md](docs/UX_REVIEW.md) — UX review notes
-- [`../xian-js/README.md`](../xian-js/README.md) — official JS / TS SDK consumed by this repo
 
-The background service worker binds provider calls and status polling to the
-browser-supplied frame origin. Content scripts can send only those provider
-messages; wallet management and approval controls require the extension’s
-packaged popup or approval page. Opaque frame origins are rejected.
+## License
 
-## Hybrid Xian accounts
-
-In **Settings → Hybrid account keys**, create a native hybrid account or enroll an eligible existing address. Save and reopen the encrypted master backup with a password of at least 12 characters before submitting a transition. Fund the displayed native address for the registration fee on metered networks. Check the status and activate the confirmed account. Keep the master offline. Rotation and recovery both require the current recovery credential from the encrypted master or recovery backup. This workflow is private to the extension UI.
-
-Receive verifies the selected address against the committed account policy before showing its QR code. On a strict network, create or restore and activate a hybrid account before accepting payments. Use the address displayed during native creation only to prefund registration.
+MIT, see [LICENSE](LICENSE).

@@ -1,11 +1,14 @@
 # Docs
 
-This folder contains the repo-local internal notes for `xian-wallet-browser`.
+## Purpose
 
-Files:
+Design notes and maintenance guides for people who work on `xian-wallet-browser`. User documentation is on
+[docs.xian.technology](https://docs.xian.technology).
 
-- `ARCHITECTURE.md`: wallet-repo dependency direction and ownership
-- `BACKLOG.md`: follow-up work for the browser wallet product line
-- `QA_CHECKLIST.md`: automated and manual functional validation checklist
-- `RELEASING.md`: versioning policy and tag-based wallet release flow
-- `UX_REVIEW.md`: task-based workflow and visual review script for wallet UX
+## Contents
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — components and dependency direction
+- [BACKLOG.md](BACKLOG.md) — open work and follow-ups
+- [QA_CHECKLIST.md](QA_CHECKLIST.md) — automated and manual checks
+- [RELEASING.md](RELEASING.md) — versions and the tag-based release
+- [UX_REVIEW.md](UX_REVIEW.md) — task-based review of the interface

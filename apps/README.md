@@ -1,11 +1,13 @@
 # Apps
 
-This folder contains user-facing browser wallet applications built on top of
-`@xian-tech/wallet-core`.
+## Purpose
 
-Current apps:
+Wallet apps built on `@xian-tech/wallet-core`.
 
-- `wallet-extension/`: the Manifest V3 Xian browser wallet app
+## Contents
+
+- [wallet-extension/](wallet-extension/README.md) — the Xian browser wallet, a Manifest V3
+  extension
 
 ```mermaid
 flowchart LR
