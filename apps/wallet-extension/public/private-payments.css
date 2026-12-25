@@ -50,7 +50,7 @@ p {
 }
 
 /* Every block that holds fields or actions spaces them the same way. */
-:is(section, fieldset, #onboard, #payment, #enroll, #manage, #receive, #invoice-box) {
+:is(section, fieldset, #onboard, #available, #payment, #enroll, #manage, #receive, #invoice-box) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
@@ -67,7 +67,7 @@ section.s-card {
   padding: 18px;
 }
 
-:is(section, #onboard, #manage, #invoice-box) > p:not(.mono, .banner, #review-amount) {
+:is(section, #onboard, #manage, #invoice-box) > p:not(.mono, .banner, .amount) {
   color: var(--ink-2);
 }
 
@@ -77,6 +77,28 @@ section.s-card {
 
 .disclosure[open] {
   display: grid;
+}
+
+.disclosure > p {
+  color: var(--ink-2);
+}
+
+/* Where the other account is the point of the page, the block is plain content. */
+#destination[data-always] {
+  border: 0;
+  background: none;
+}
+
+#destination[data-always] > summary {
+  display: none;
+}
+
+#destination[data-always] > label {
+  margin: 0 0 14px;
+}
+
+#destination[data-always] > label:last-child {
+  margin-bottom: 0;
 }
 
 #actions .row::after {
@@ -108,7 +130,7 @@ section.s-card {
   outline: none;
 }
 
-#review-amount {
+.amount {
   font-size: 32px;
   font-weight: 800;
   font-stretch: 114%;

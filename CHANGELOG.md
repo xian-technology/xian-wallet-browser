@@ -8,6 +8,21 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## 0.6.2 - 2026-12-25
 
+### Added
+
+- Private XIAN turns on with one tap. The profile of the node operator is only
+  needed to restore while the node is offline.
+- **Prepare for spending** helps when private XIAN is one single piece, which
+  cannot be paid out alone.
+
+### Changed
+
+- Adding private XIAN is two guided steps, with the fee limit filled in and
+  shown in XIAN. The wallet says before a payment when the public account cannot
+  pay for it.
+- A private withdrawal goes to your own account when you name no other.
+
 ### Fixed
 
 - Built with the current Xian SDK.
+- A new hybrid account is no longer called "Recovered account".

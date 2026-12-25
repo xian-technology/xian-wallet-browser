@@ -3,7 +3,7 @@ import {
   estimatePrivatePaymentChi,
   isPrivatePaymentCall,
   parsePrivateProfiles,
-  parsePrivateXianAmount,
+  readPublicXian,
   privatePaymentReceipt,
   recoverPrivatePayment,
   requirePrivatePaymentChi,
@@ -269,7 +269,7 @@ export interface WalletNetworkClient {
 }
 
 export interface WalletControllerOptions {
-  privateEngine?: Pick<PrivateWalletPlatform, "execute" | "history" | "feeCap">;
+  privateEngine?: Pick<PrivateWalletPlatform, "execute" | "history" | "feeCap" | "discover">;
   recordTransactionActivity?(activity: WalletTransactionActivity): Promise<void>;
   wallet: XianWalletDescriptor;
   version: string;
@@ -1148,17 +1148,7 @@ export class WalletController {
     return { state, pin, lease };
   }
 
-  async privatePayments(command: PrivateWalletCommand | { action: "depositAllowance" }) {
-    if (command.action === "depositAllowance") {
-      const { state, pin, lease } = await this.currentPrivateNetwork();
-      const client = this.currentClient(state);
-      if (!client.getState || !this.options.privateEngine) throw Error("Cannot verify the public allowance.");
-      await this.options.privateEngine.history(pin);
-      const raw = await client.getState("currency", "approvals", [state.publicKey, "con_native_shielded_pool"]);
-      if (lease !== (await this.currentPrivateNetwork()).lease) throw Error("Wallet changed while checking allowance.");
-      const decimal = raw == null ? "0" : fixedValueText(raw) ?? (typeof raw === "bigint" || typeof raw === "string" || (typeof raw === "number" && Number.isSafeInteger(raw)) ? String(raw) : "");
-      return { allowance: parsePrivateXianAmount(decimal, 8, true) };
-    }
+  async privatePayments(command: PrivateWalletCommand) {
     if (!this.privateProduct) {
       const current = async () => {
         const state = this.requireStoredWallet(await this.loadWalletState());
@@ -1222,6 +1212,16 @@ export class WalletController {
         feeCap: async (pin) => {
           if (!this.options.privateEngine) throw Error("Private engine unavailable");
           return this.options.privateEngine.feeCap(pin);
+        },
+        discover: async (rpcUrl) => {
+          if (!this.options.privateEngine?.discover) throw Error("Private engine unavailable");
+          return this.options.privateEngine.discover(rpcUrl);
+        },
+        chiRate: () => this.getChiRate(),
+        funds: async (sender) => {
+          const client = this.currentClient(await current());
+          if (!client.getState) throw Error("Current RPC cannot read public balances");
+          return readPublicXian((...key) => client.getState!(...key), sender);
         },
         estimateChi: async (sender, call, pin, guard, maxTxChi) => {
           const state = await current();
@@ -1401,7 +1401,7 @@ export class WalletController {
         if (generation !== this.sessionGeneration || this.accountContext(current) !== this.accountContext(state)) throw new Error("wallet locked or changed during account activation");
         const accounts = this.requireAccounts(current);
         const known = accounts.find(a => a.publicKey === backup.sender);
-        const account = known ?? { index: Math.max(...accounts.map(a => a.index)) + 1, name: "Recovered account", publicKey: backup.sender, encryptedPrivateKey };
+        const account = known ?? { index: Math.max(...accounts.map(a => a.index)) + 1, name: input.action === "activate" ? "Hybrid account" : "Recovered account", publicKey: backup.sender, encryptedPrivateKey };
         return selectAccountInWallet({ ...current, accounts: known ? accounts : [...accounts, account] }, account);
       });
       const privateKey = await decryptPrivateKeyWithSessionKey(latest.encryptedPrivateKey, sessionKey);

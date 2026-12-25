@@ -1,5 +1,6 @@
 import {
   createMatRiCTProver,
+  discoverMatRiCTPool,
   executeMatRiCTWallet,
   loadMatRiCTHistory,
   loadPrivatePaymentFeeCap,
@@ -26,10 +27,11 @@ async function localProver() {
   }
   return prover;
 }
-export const privateEngine: Pick<PrivateWalletPlatform, "execute" | "history" | "feeCap"> =
+export const privateEngine: Pick<PrivateWalletPlatform, "execute" | "history" | "feeCap" | "discover"> =
   {
     execute: async (request) =>
       executeMatRiCTWallet(request, { prover: await localProver() }),
+    discover: (rpcUrl) => discoverMatRiCTPool({ rpcUrl }),
     feeCap: (pin) => loadPrivatePaymentFeeCap(privateHistoryOptions(pin)),
     history: async (pin) => {
       const history = await loadMatRiCTHistory(privateHistoryOptions(pin));

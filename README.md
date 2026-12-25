@@ -118,13 +118,13 @@ the hash with `finalized: false`.
 ### Private XIAN
 
 **Send → Send privately** and **Receive → Receive privately** pay and receive native
-XIAN on a network with the private pool. The wallet needs the profile of a
-validating node you trust. Each one-time invoice is for one payer; compare its
+XIAN on a network with the private pool. The wallet asks
+the node you selected, so turn it on with one you run or trust. Each one-time invoice is for one payer; compare its
 SHA-256 fingerprint over a channel you trust. **Settings → Private XIAN** has the
 balance, the encrypted backup, funding and withdrawals. Funding and withdrawals
 are public, and the public account pays the fees. The
 [private wallet guide](https://docs.xian.technology/tools/xian-wallet-browser#private-xian)
-covers fees, allowances and recovery.
+covers fees, funding and recovery.
 
 ### Hybrid accounts
 

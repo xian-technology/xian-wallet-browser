@@ -1,9 +1,13 @@
 import {
+  describePrivatePayment,
   formatPrivateXianAmount,
   parsePrivateXianAmount,
+  PRIVATE_PAYMENT_CHI,
   PRIVATE_XIAN_INVOICE_FILE_MAX_BYTES,
+  PRIVATE_XIAN_ONE_PIECE,
   readPrivateXianInvoice,
   privateXianInvoiceFingerprint,
+  type PrivatePaymentIntent,
   type PrivatePaymentOperation,
   type PrivatePaymentReview,
   type PrivateWalletCommand,
@@ -18,23 +22,23 @@ import { sendRuntimeMessage } from "../shared/messages";
 const pages = {
   manage: [
     "Manage private XIAN",
-    "Check your finalized balance, save a backup, or move XIAN into or out of this wallet.",
+    "See your private balance, save a backup, or move XIAN in and out.",
   ],
   send: [
     "Send privately",
-    "Pay a one-time invoice with private XIAN. The network can see your fee-paying account.",
+    "Pay an invoice with private XIAN. Everyone can see that your account paid a fee, but not the amount or the receiver.",
   ],
   receive: [
     "Receive privately",
-    "Create a one-time XIAN invoice and share it only with the payer.",
+    "Create an invoice for one payment and give it only to the payer.",
   ],
   deposit: [
     "Add XIAN",
-    "Move public XIAN into the private pool. The funding account and amount are public.",
+    "Move public XIAN into your private balance. Your account and the amount are public.",
   ],
   withdraw: [
     "Withdraw XIAN",
-    "Move private XIAN to a public address. The destination, amount and fee-paying account are public.",
+    "Move private XIAN to a public address. The address and the amount are public.",
   ],
 } as const;
 type Page = keyof typeof pages;
@@ -59,20 +63,14 @@ let busy = false;
 let preparing = false;
 let review: PrivatePaymentReview | undefined;
 let submitted: PrivatePaymentReview | undefined;
+let onePiece = false;
 let confirmedAllowance: string | undefined;
-const names: Record<PrivatePaymentOperation, string> = {
-  allowance: "Review exact allowance",
-  deposit: "Review deposit",
-  withdraw: "Review withdrawal",
-  transfer: "Review private payment",
-};
-async function run(
-  input: PrivateWalletCommand | { action: "depositAllowance" },
-) {
+async function run(input: PrivateWalletCommand) {
   const start = revision;
-  const result = await sendRuntimeMessage<
-    PrivateWalletResult & { allowance?: string }
-  >({ type: "wallet_private_payments", input });
+  const result = await sendRuntimeMessage<PrivateWalletResult>({
+    type: "wallet_private_payments",
+    input,
+  });
   if (start !== revision)
     throw Error("Wallet view changed. Reopen this action.");
   return result;
@@ -94,6 +92,7 @@ function draw() {
   const pending = !!profile.pendingHash;
   const paying =
     screen === "send" || screen === "deposit" || screen === "withdraw";
+  const spending = exists && paying && !pending;
   hide("manage-link", screen === "manage");
   hide("setup", configured);
   hide("wallet", !configured || !!review);
@@ -104,46 +103,47 @@ function draw() {
   hide("manage", !exists || screen !== "manage");
   hide("receive", !exists || screen !== "receive");
   hide("payment", !paying || pending);
-  hide("password-label", exists && paying && pending);
-  hide("fee-notice", !exists || !paying || pending);
-  hide("prepare", !exists || !paying || pending);
+  hide("password-label", exists && paying && (pending || op() === "allowance"));
+  hide("fee", !spending);
+  hide("prepare", !spending);
+  hide("revoke", !spending || !confirmedAllowance);
+  hide("one-piece", !exists || !onePiece || pending);
   hide("pending", !pending);
   el("pending-hash").textContent = profile.pendingHash ?? "";
   el<HTMLFieldSetElement>("wallet").disabled = !configured || busy;
-  for (const id of ["configure", "offline-restore", "approve", "cancel"])
+  el("node").textContent = profile.node ?? "";
+  for (const id of ["turn-on", "configure", "offline-restore", "approve", "cancel"])
     el<HTMLButtonElement>(id).disabled = busy;
   hide("review", !review);
   hide("abort-prepare", !preparing);
   if (!paying) return;
   const action = op();
-  if (action !== "allowance") field("fee-mode").value = "manual";
-  hide("fee-choice", action !== "allowance");
-  hide("local-fee-help", action === "allowance");
-  const estimate =
-    action === "allowance" && field("fee-mode").value === "estimate";
-  const example =
-    action === "deposit" ? "5600" : action === "allowance" ? "410" : "44000";
-  field("chi").placeholder = "e.g. " + example;
-  el("local-fee-help").textContent =
-    `A 50-pair test network used a budget of ${Number(example).toLocaleString("en-US")} chi for this operation. Your network's cost may differ. The draft stays on this device until you confirm.`;
-  hide("estimate-disclosure", !estimate);
-  hide("manual-budget", estimate);
-  hide("destination-label", action === "allowance");
-  hide("invoice-file-label", action !== "transfer" && action !== "deposit");
-  hide("check-allowance", screen !== "deposit" || !!confirmedAllowance);
-  hide("deposit-progress", screen !== "deposit");
-  el("deposit-progress").textContent = confirmedAllowance
-    ? "Allowance finalized. Review the deposit for the same amount."
-    : "First approve the exact public allowance. Then review a separate deposit. Enter zero to revoke an allowance.";
+  const box = el<HTMLDetailsElement>("destination");
+  box.hidden = action === "allowance";
+  box.toggleAttribute("data-always", action !== "deposit");
+  if (action !== "deposit") box.open = true;
+  hide("invoice-file-label", action === "withdraw");
   el("destination-title").textContent =
-    action === "withdraw"
-      ? "Public XIAN address"
-      : action === "deposit"
-        ? "One-time invoice (leave empty to deposit to yourself)"
-        : "Recipient’s one-time invoice";
-  el("prepare").textContent = estimate
-    ? "Estimate and review allowance"
-    : names[action];
+    action === "withdraw" ? "Public XIAN address" : "One-time invoice of the receiver";
+  field("recipient").placeholder = action === "withdraw" ? "Leave empty for your own account" : "";
+  hide("step", screen !== "deposit");
+  el("step").textContent = confirmedAllowance
+    ? "Step 2 of 2: Enter your password to add the XIAN."
+    : "This takes two steps: First you allow the private pool to take the amount, then you add it.";
+  const usual = action === "allowance" ? null : PRIVATE_PAYMENT_CHI[action];
+  field("chi").placeholder = usual === null ? "Estimated by your node" : String(usual);
+  el("fee-help").textContent =
+    usual === null
+      ? "Leave it empty to let your node estimate the fee. The node then sees this permission before you confirm it."
+      : `Leave it empty to use ${usual.toLocaleString("en-US")} chi, which is enough on a network with the usual costs. The payment stays on this device until you confirm it.`;
+  el("prepare").textContent =
+    screen === "deposit" ? "Continue" : "Review payment";
+}
+function clearBalance() {
+  onePiece = false;
+  hide("balance", true);
+  el("balance-amount").textContent = "";
+  el("balance-note").textContent = "";
 }
 function clearReview() {
   review = undefined;
@@ -151,6 +151,7 @@ function clearReview() {
   el("review-checkpoint").replaceChildren();
   el<HTMLDetailsElement>("review-network").open = false;
   el("review-amount").textContent = "";
+  el("review-note").textContent = "";
   hide("review", true);
 }
 function clearDraft() {
@@ -170,7 +171,9 @@ function clearDraft() {
   ])
     field(id).value = "";
   hide("invoice-box", true);
-  field("fee-mode").value = "manual";
+  el<HTMLDetailsElement>("destination").open = false;
+  hide("receipt", true);
+  clearBalance();
   confirmedAllowance = undefined;
   submitted = undefined;
 }
@@ -183,7 +186,7 @@ function bind(id: string, fn: () => Promise<void>, progress?: string) {
     if (busy) return;
     const start = revision;
     busy = true;
-    preparing = id === "prepare";
+    preparing = ["prepare", "revoke", "add-piece"].includes(id);
     draw();
     if (progress) hint(progress);
     try {
@@ -194,19 +197,27 @@ function bind(id: string, fn: () => Promise<void>, progress?: string) {
       await status().catch(() => {
         profile = {};
       });
-      if (start === revision)
-        hint(error instanceof Error ? error.message : String(error));
+      if (start === revision) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message === PRIVATE_XIAN_ONE_PIECE) onePiece = true;
+        hint(message);
+      }
     } finally {
       if (start === revision) {
         busy = false;
         preparing = false;
         draw();
+        window.scrollTo(0, 0);
       }
     }
   });
 }
 function password(id = "password") {
   const value = field(id).value;
+  if (!value) {
+    field(id).focus({ preventScroll: true });
+    throw Error("Enter the password of your private wallet.");
+  }
   field(id).value = "";
   return value;
 }
@@ -229,23 +240,25 @@ bind("offline-restore", async () => {
   });
   await status();
   hint(
-    "Private backup restored offline. Check finalized balance to find received XIAN.",
+    "Private wallet restored. Show your balance once the node is online again.",
   );
 });
-bind(
-  "configure",
-  async () => {
-    await run({ action: "configure", file: text("pin") });
-    await status();
-    hint("Validating node enabled.");
-  },
-  "Checking the validating node…",
-);
+async function turnOn(file?: string) {
+  await run({ action: "configure", ...(file === undefined ? {} : { file }) });
+  await status();
+  hint(
+    profile.exists
+      ? "Private XIAN is on."
+      : "Private XIAN is on. Now create your private wallet.",
+  );
+}
+bind("turn-on", () => turnOn(), "Checking the node…");
+bind("configure", () => turnOn(text("pin")), "Checking the node…");
 bind("create", async () => {
   await run({ action: "create", password: password() });
   await status();
   hint(
-    "Private wallet created. Save an encrypted backup in Manage private XIAN.",
+    "Private wallet created. Save its backup under Manage private XIAN.",
   );
 });
 bind("restore", async () => {
@@ -258,7 +271,7 @@ bind("restore", async () => {
   });
   await status();
   hint(
-    "Private wallet restored. Check finalized balance to find received XIAN.",
+    "Private wallet restored. Show your balance to find received XIAN.",
   );
 });
 bind(
@@ -272,7 +285,7 @@ bind(
       field("invoice-result").value,
     );
     hide("invoice-box", false);
-    hint("Invoice ready. Share it with one payer.");
+    hint("Invoice ready. Give it to one payer.");
   },
   "Creating your invoice…",
 );
@@ -282,13 +295,13 @@ bind("save-invoice", async () => {
     "xian-private-invoice.xmi",
     "text/plain",
   );
-  hint("Invoice file prepared. Share it only with the payer.");
+  hint("Invoice file saved. Give it only to the payer.");
 });
 bind("copy-invoice", async () => {
   await navigator.clipboard.writeText(
     readPrivateXianInvoice(field("invoice-result").value),
   );
-  hint("Invoice copied. Share it only with the payer.");
+  hint("Invoice copied. Give it only to the payer.");
 });
 el("invoice-file").addEventListener("change", async () => {
   const file = field("invoice-file").files?.[0];
@@ -312,153 +325,166 @@ bind(
   "sync",
   async () => {
     const result = await run({ action: "balance", password: password() });
-    hint(
-      `Finalized balance: ${formatPrivateXianAmount(String(result.balance))} XIAN at height ${result.height}.`,
-    );
+    const [balance, spendable] = [result.balance, result.spendable].map(String);
+    onePiece = balance !== "0" && spendable === "0";
+    el("balance-amount").textContent =
+      `${formatPrivateXianAmount(balance!)} XIAN`;
+    el("balance-note").textContent =
+      onePiece || balance === spendable
+        ? `Checked at block ${result.height}.`
+        : `One payment can move up to ${formatPrivateXianAmount(spendable!)} XIAN. Checked at block ${result.height}.`;
+    hide("balance", false);
+    hint("");
   },
-  "Checking finalized payments…",
+  "Looking for your payments…",
 );
 bind("export", async () => {
   const { backup } = await run({ action: "export" });
   if (!backup) throw Error("No encrypted backup.");
   download(backup, "xian-private-wallet.json", "application/json");
-  hint("Encrypted backup exported.");
+  hint("Backup saved.");
 });
 el("amount").addEventListener("input", () => {
   confirmedAllowance = undefined;
   clearReview();
   draw();
 });
-el("fee-mode").addEventListener("change", () => {
-  clearReview();
-  draw();
-});
 el("recipient").addEventListener("input", () => {
   field("invoice-file").value = "";
 });
-bind(
-  "check-allowance",
-  async () => {
-    const amount = parsePrivateXianAmount(text("amount"));
-    const { allowance } = await run({ action: "depositAllowance" });
-    if (allowance !== amount)
-      throw Error(
-        "The current public allowance does not equal this amount. Review an exact allowance first.",
-      );
-    confirmedAllowance = amount;
-    hint("Exact allowance verified. Review the deposit.");
-  },
-  "Checking the funded account’s allowance…",
-);
+function feeLimit(action: PrivatePaymentOperation): PrivatePaymentIntent["chi"] {
+  const chi = text("chi");
+  if (!chi) return action === "allowance" ? "estimate" : PRIVATE_PAYMENT_CHI[action];
+  if (!/^[1-9][0-9]*$/.test(chi) || !Number.isSafeInteger(Number(chi)))
+    throw Error("Enter the highest fee as a whole number of chi, or leave it empty.");
+  return Number(chi);
+}
+function destination(action: PrivatePaymentOperation): string {
+  const entered = field("recipient").value;
+  if (action === "allowance" || (action === "deposit" && !entered)) return "";
+  return action === "withdraw" ? entered.trim() : readPrivateXianInvoice(entered);
+}
+function fact(list: HTMLElement, label: string, value: string | Node) {
+  const term = document.createElement("dt"),
+    entry = document.createElement("dd");
+  term.textContent = label;
+  entry.append(value);
+  list.append(term, entry);
+}
+function feeText({ chi, chiRate }: PrivatePaymentReview): string {
+  const amount = `${chi.toLocaleString("en-US")} chi`;
+  if (!chiRate) return amount;
+  const xian = (chi / chiRate).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  return `${xian} XIAN (${amount})`;
+}
+function fullInvoice(invoice: string) {
+  const details = document.createElement("details"),
+    summary = document.createElement("summary"),
+    code = document.createElement("code");
+  summary.textContent = "Show full one-time invoice";
+  code.textContent = invoice;
+  details.append(summary, code);
+  return details;
+}
+function showReview(next: PrivatePaymentReview) {
+  review = next;
+  const { title, note } = describePrivatePayment(next);
+  el("review-title").textContent = title;
+  el("review-note").textContent = note;
+  el("review-amount").textContent =
+    formatPrivateXianAmount(next.amount) + " XIAN";
+  const detail = el("review-text"),
+    checkpoint = el("review-checkpoint");
+  detail.replaceChildren();
+  checkpoint.replaceChildren();
+  if (next.op === "allowance") fact(detail, "Who may take it", "The private pool");
+  else if (next.recipient.startsWith("xmi1:")) {
+    fact(detail, "To", fullInvoice(next.recipient));
+    fact(detail, "Invoice fingerprint", privateXianInvoiceFingerprint(next.recipient));
+  } else fact(detail, "To", next.recipient || "Your private wallet");
+  fact(detail, "Highest fee", feeText(next));
+  fact(detail, "Account that pays the fee", next.sender);
+  fact(checkpoint, "Network", next.scope.chain_id);
+  fact(checkpoint, "Pool", next.scope.pool_id);
+  fact(checkpoint, "Checked at block", next.height);
+  hint("");
+  requestAnimationFrame(() => {
+    if (review) el("review-title").focus({ preventScroll: true });
+  });
+}
+async function prepareReview(intent: PrivatePaymentIntent, secret: string) {
+  const result = await run({ action: "prepare", password: secret, intent });
+  if (!result.review) throw Error("No prepared payment.");
+  showReview(result.review);
+}
 bind(
   "prepare",
   async () => {
-    const operation = op();
-    const amount = parsePrivateXianAmount(
-      text("amount"),
-      8,
-      operation === "allowance",
-    );
-    const chi = text("chi");
-    const estimate =
-      operation === "allowance" && field("fee-mode").value === "estimate";
-    if (
-      !estimate &&
-      (!/^[1-9][0-9]*$/.test(chi) || !Number.isSafeInteger(Number(chi)))
-    )
-      throw Error("Enter a positive maximum fee budget in chi.");
-    const entered = field("recipient").value;
-    const recipient =
-      operation === "allowance"
-        ? ""
-        : operation === "withdraw"
-          ? entered.trim()
-          : operation === "deposit" && !entered
-            ? ""
-            : readPrivateXianInvoice(entered);
-    if (operation === "deposit" && amount !== confirmedAllowance)
-      throw Error("Review the exact allowance for this amount first.");
-    const result = await run({
-      action: "prepare",
-      password: password(),
-      intent: {
-        op: operation,
-        recipient,
-        amount,
-        chi: estimate ? "estimate" : Number(chi),
-      },
-    });
-    if (!result.review) throw Error("No prepared payment.");
-    review = result.review;
-    el("review-title").textContent = names[review.op];
-    el("review-amount").textContent =
-      formatPrivateXianAmount(review.amount) + " XIAN";
-    const detail = el("review-text");
-    detail.replaceChildren();
-    const rows: Array<[string, string]> = [
-      ["Destination", review.recipient || "Your private wallet"],
-      ["Public fee payer", review.sender],
-      [
-        "Maximum fee budget",
-        review.chi + " chi · half of unused chi is charged",
-      ],
-      ["Network", review.scope.chain_id],
-      ["Pool", review.scope.pool_id],
-      ["Finalized source height", review.height],
-    ];
-    if (review.recipient.startsWith("xmi1:"))
-      rows.splice(1, 0, [
-        "Invoice fingerprint",
-        privateXianInvoiceFingerprint(review.recipient),
-      ]);
-    for (const [label, value] of rows) {
-      const term = document.createElement("dt"),
-        entry = document.createElement("dd");
-      term.textContent = label;
-      if (label === "Destination" && value.startsWith("xmi1:")) {
-        const details = document.createElement("details"),
-          summary = document.createElement("summary"),
-          code = document.createElement("code");
-        summary.textContent = "Show full one-time invoice";
-        code.textContent = value;
-        details.append(summary, code);
-        entry.append(details);
-      } else entry.textContent = value;
-      (["Network", "Pool", "Finalized source height"].includes(label)
-        ? el("review-checkpoint")
-        : detail
-      ).append(term, entry);
-    }
-    hint("Review the destination and fee budget before confirming.");
-    requestAnimationFrame(() => {
-      if (review) {
-        el("review-title").focus({ preventScroll: true });
-        window.scrollTo(0, 0);
+    const amount = parsePrivateXianAmount(text("amount"));
+    if (op() === "allowance") {
+      const { allowance } = await run({ action: "allowance" });
+      if (allowance === amount) {
+        confirmedAllowance = amount;
+        hint("");
+        return;
       }
-    });
+    }
+    const action = op();
+    const intent = {
+      op: action,
+      recipient: destination(action),
+      amount,
+      chi: feeLimit(action),
+    };
+    await prepareReview(intent, action === "allowance" ? "" : password());
   },
   "Preparing the transaction on this device…",
 );
+bind(
+  "revoke",
+  () =>
+    prepareReview(
+      { op: "allowance", recipient: "", amount: "0", chi: "estimate" },
+      "",
+    ),
+  "Preparing the transaction on this device…",
+);
+bind(
+  "add-piece",
+  () =>
+    prepareReview(
+      { op: "deposit", recipient: "", amount: "0", chi: PRIVATE_PAYMENT_CHI.deposit },
+      password(),
+    ),
+  "Preparing the transaction on this device…",
+);
+/** `submitted` is unknown for a transaction from an earlier visit. */
+function receiptText(receipt: NonNullable<PrivateWalletResult["receipt"]>) {
+  if (receipt.failed)
+    return "The transaction failed. No XIAN moved, but the network kept its fee.";
+  if (!receipt.finalized)
+    return "Sent, but not confirmed yet. Do not send it again: check it below.";
+  return submitted ? describePrivatePayment(submitted).done : "The transaction is confirmed.";
+}
+function takeReceipt(receipt: NonNullable<PrivateWalletResult["receipt"]>) {
+  const { op: done, amount } = submitted ?? {};
+  submitted = undefined;
+  if (receipt.failed) return;
+  confirmedAllowance = done === "allowance" && amount !== "0" ? amount : undefined;
+  field("chi").value = "";
+  // After an empty deposit the payment it was made for can go on.
+  if (done === "allowance" || amount === "0") return;
+  for (const id of ["recipient", "invoice-file", "amount"]) field(id).value = "";
+}
 async function showReceipt(receipt: PrivateWalletResult["receipt"]) {
   if (!receipt) throw Error("Missing transaction receipt.");
   await status();
-  if (receipt.finalized) {
-    confirmedAllowance =
-      !receipt.failed &&
-      submitted?.op === "allowance" &&
-      submitted.amount !== "0"
-        ? submitted.amount
-        : undefined;
-    submitted = undefined;
-    if (!receipt.failed && !confirmedAllowance) {
-      field("amount").value = "";
-      field("recipient").value = "";
-      field("invoice-file").value = "";
-    }
-  }
-  hint(
-    `${receipt.failed ? "Failed on chain" : receipt.finalized ? "Finalized" : "Submitted · waiting for finality"} · ${receipt.hash}`,
-  );
+  clearBalance();
+  const message = receiptText(receipt);
+  if (receipt.finalized) takeReceipt(receipt);
+  hint(message);
+  el("receipt").textContent = `Transaction ${receipt.hash}`;
+  hide("receipt", false);
 }
 bind(
   "resume",
@@ -474,12 +500,12 @@ bind(
     clearReview();
     await showReceipt((await run({ action: "approve", id })).receipt);
   },
-  "Submitting the approved transaction…",
+  "Sending the transaction and waiting for its confirmation…",
 );
 bind("cancel", async () => {
   clearReview();
   await run({ action: "cancel" });
-  hint("Review cancelled. Nothing submitted.");
+  hint("Cancelled. Nothing was sent.");
 });
 el("abort-prepare").addEventListener("click", async () => {
   if (!preparing) return;
@@ -487,7 +513,7 @@ el("abort-prepare").addEventListener("click", async () => {
   preparing = false;
   clearReview();
   draw();
-  hint("Preparation cancelled. The wallet has not signed a transaction.");
+  hint("Cancelled. Nothing was signed or sent.");
   try {
     await run({ action: "cancel" });
   } catch {
@@ -514,7 +540,7 @@ async function openView() {
   try {
     await status();
     if (revision === start)
-      hint(profile.configured ? "" : "Private XIAN is disabled.");
+      hint(profile.configured ? "" : "Private XIAN is not turned on yet.");
   } catch (error) {
     if (revision === start)
       hint(error instanceof Error ? error.message : String(error));

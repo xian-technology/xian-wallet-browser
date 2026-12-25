@@ -20,33 +20,41 @@
       <h1 id="title">Private XIAN</h1>
       <p id="description" class="lead"></p>
       <p id="status" class="banner" role="status" aria-live="polite">Checking wallet…</p>
+      <p id="receipt" class="hint mono" hidden></p>
       <section id="setup" class="s-card" hidden>
-        <h2>Enable private XIAN</h2>
+        <h2>Turn on private XIAN</h2>
         <p>
-          Get a profile from a node operator you trust. Your wallet uses this
-          validating node to check finalized payments.
+          Your wallet asks the node you selected which private payments exist.
+          That node could hide payments or make them up, so turn this on only
+          with a node you run or trust.
         </p>
-        <label
-          >Trusted network profile JSON<textarea
-            id="pin" class="mono"
-            spellcheck="false"
-            autocomplete="off"
-          ></textarea>
-        </label>
-        <button class="button" id="configure">Verify and enable</button>
+        <p id="node" class="mono"></p>
+        <button class="button" id="turn-on">Turn on private XIAN</button>
         <details class="disclosure">
-          <summary>Restore an encrypted backup offline</summary>
+          <summary>Use a profile from the node operator</summary>
           <label
-            >Offline recovery password<input
-              id="offline-password"
-              type="password"
+            >Network profile (JSON)<textarea
+              id="pin" class="mono"
+              spellcheck="false"
               autocomplete="off"
-          /></label>
+            ></textarea>
+          </label>
+          <button class="button secondary" id="configure">Check and turn on</button>
+          <p>
+            With a profile you can also restore a private wallet while the node
+            is offline.
+          </p>
           <label
             >Encrypted backup<input
               id="offline-file"
               type="file"
               accept=".json,application/json"
+          /></label>
+          <label
+            >Password of the backup<input
+              id="offline-password"
+              type="password"
+              autocomplete="off"
           /></label>
           <button id="offline-restore" class="button secondary">
             Restore offline with this profile
@@ -63,16 +71,20 @@
           </p>
         </div>
         <section id="pending" class="s-card" hidden>
-          <h2>Waiting for finality</h2>
+          <h2>Waiting for confirmation</h2>
           <p>
-            An approved transaction is saved on this device. Use its original
-            fee-paying account to check the receipt before starting another
-            payment.
+            You confirmed this transaction and it is saved on this device. Check
+            it before you start another payment, with the account that paid for it.
           </p>
           <p id="pending-hash" class="mono"></p>
-          <button class="button" id="resume">Check or resubmit approved transaction</button>
+          <button class="button" id="resume">Check transaction</button>
         </section>
         <div id="available" hidden>
+          <section id="balance" class="s-card" hidden>
+            <h2>Private balance</h2>
+            <p id="balance-amount" class="amount"></p>
+            <p id="balance-note"></p>
+          </section>
           <nav id="actions" class="rows" aria-label="Private XIAN actions" hidden>
             <a class="row" href="#send" aria-label="Send privately"
               ><span class="row-text"
@@ -100,10 +112,7 @@
             >
           </nav>
           <div id="payment" hidden>
-            <p id="deposit-progress" class="banner" hidden></p>
-            <button id="check-allowance" class="button secondary" hidden>
-              Use existing exact allowance
-            </button>
+            <p id="step" class="banner" hidden></p>
             <label
               >Amount in XIAN<input
                 id="amount"
@@ -111,41 +120,23 @@
                 placeholder="0.00"
                 autocomplete="off"
             /></label>
-            <label id="destination-label"
-              ><span id="destination-title">One-time invoice</span
-              ><textarea
-                id="recipient" class="mono"
-                spellcheck="false"
-                autocomplete="off"
-              ></textarea>
-            </label>
-            <label id="invoice-file-label"
-              >Open invoice (.xmi)<input
-                id="invoice-file"
-                type="file"
-                accept=".xmi,text/plain"
-            /></label>
-            <label id="fee-choice"
-              >Fee budget<select id="fee-mode">
-                <option value="manual">Manual budget</option>
-                <option value="estimate">Estimate with validating node</option>
-              </select></label
-            >
-            <p id="estimate-disclosure" class="hint" hidden>
-              Reviewing with an estimate shares the prepared public call and fee
-              payer with your validating node before signing.
-            </p>
-            <p id="local-fee-help" class="hint" hidden>
-              Use your network’s fee budget for this operation. The prepared
-              payment stays on this device until you confirm.
-            </p>
-            <label id="manual-budget"
-              >Maximum fee budget in chi<input
-                id="chi"
-                inputmode="numeric"
-                autocomplete="off"
-                placeholder="Enter a limit"
-            /></label>
+            <details id="destination" class="disclosure">
+              <summary>Deposit into someone else’s invoice</summary>
+              <label
+                ><span id="destination-title">One-time invoice</span
+                ><textarea
+                  id="recipient" class="mono"
+                  spellcheck="false"
+                  autocomplete="off"
+                ></textarea>
+              </label>
+              <label id="invoice-file-label"
+                >Or open the invoice file (.xmi)<input
+                  id="invoice-file"
+                  type="file"
+                  accept=".xmi,text/plain"
+              /></label>
+            </details>
           </div>
         </div>
         <label id="password-label"
@@ -154,6 +145,14 @@
             type="password"
             autocomplete="off"
         /></label>
+        <section id="one-piece" class="s-card" hidden>
+          <h2>Prepare for spending</h2>
+          <p>
+            A payment always uses two private pieces, and you have only one. Add
+            an empty second one with your password. It costs only the network fee.
+          </p>
+          <button class="button" id="add-piece">Prepare for spending</button>
+        </section>
         <div id="enroll" hidden>
           <button class="button" id="create">Create private wallet</button>
           <details class="disclosure">
@@ -168,11 +167,11 @@
           </details>
         </div>
         <div id="manage" hidden>
-          <button class="button" id="sync">Check finalized balance</button>
+          <button class="button" id="sync">Show balance</button>
           <button id="export" class="button secondary">Save encrypted backup</button>
           <p>
-            Keep this file and its password separately. Restore it on a fresh
-            installation with the same trusted profile.
+            The backup and its password bring this private wallet back. Keep them
+            in separate places.
           </p>
         </div>
         <div id="receive" hidden>
@@ -203,25 +202,39 @@
             </details>
           </div>
         </div>
-        <p id="fee-notice" class="hint" hidden>
-          The network charges for half of unused chi. A higher limit can raise
-          your fee.
-        </p>
+        <details id="fee" class="disclosure" hidden>
+          <summary>Fee limit</summary>
+          <label
+            >Highest fee in chi<input
+              id="chi"
+              inputmode="numeric"
+              autocomplete="off"
+          /></label>
+          <p id="fee-help" class="hint"></p>
+        </details>
         <button class="button" id="prepare" hidden>Review payment</button>
+        <button class="button secondary" id="revoke" hidden>
+          Stop and remove the permission
+        </button>
       </fieldset>
       <button id="abort-prepare" class="button secondary" hidden>
         Cancel preparation
       </button>
       <section id="review" class="s-card" hidden>
         <h2 id="review-title" tabindex="-1">Review payment</h2>
-        <p id="review-amount"></p>
+        <p id="review-amount" class="amount"></p>
+        <p id="review-note"></p>
         <dl id="review-text"></dl>
         <details id="review-network" class="disclosure">
-          <summary>Network and finalized checkpoint</summary>
+          <summary>Network details</summary>
           <dl id="review-checkpoint"></dl>
         </details>
+        <p class="hint">
+          You usually pay a little less than the highest fee. The network also
+          charges half of the chi you do not use.
+        </p>
         <div class="action-row">
-          <button class="button sign" id="approve">Confirm and submit</button
+          <button class="button sign" id="approve">Confirm</button
           ><button class="button secondary" id="cancel">Cancel</button>
         </div>
       </section>

@@ -39,7 +39,8 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
       .getByRole("link", { name: "Receive privately" })
       .click();
     const page = await opened;
-    await expect(page.locator("#status")).toContainText("disabled");
+    await expect(page.locator("#status")).toContainText("not turned on");
+    await expect(page.locator("#node")).toContainText(rpc.url);
     await expect(page.locator("#create")).toBeHidden();
     await expect(
       page.getByRole("heading", { name: "Receive privately" }),
@@ -78,7 +79,7 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
             };
           else if (req.method === "abci_query" && path === "/matrict/status") {
             const state = {
-              enabled: true,
+              enabled: !(globalThis as { noPool?: boolean }).noPool,
               suite: "xian-matrict-n50-v1",
               chain_id: pin.chain_id,
               pool_id: pin.pool_id,
@@ -108,15 +109,29 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
       },
       { pin },
     );
+    await page.getByText("Use a profile from the node operator").click();
     await page
       .locator("#pin")
       .fill(JSON.stringify({ ...pin, pool_id: "c".repeat(64) }));
     await page.locator("#configure").click();
     await expect(page.locator("#status")).toContainText("mismatch");
-    await page.locator("#pin").fill(JSON.stringify(pin));
-    await page.locator("#configure").click();
-    await expect(page.locator("#status")).toContainText("enabled");
+    const setPool = (noPool: boolean) =>
+      context.serviceWorkers()[0]!.evaluate((value) => {
+        (globalThis as { noPool?: boolean }).noPool = value;
+      }, noPool);
+    await setPool(true);
+    await page.locator("#turn-on").click();
+    await expect(page.locator("#status")).toHaveText(
+      "This network has no private XIAN.",
+    );
+    await setPool(false);
+    await page.locator("#turn-on").click();
+    await expect(page.locator("#status")).toContainText("is on");
     const password = "private-test-password";
+    await page.locator("#create").click();
+    await expect(page.locator("#status")).toHaveText(
+      "Enter the password of your private wallet.",
+    );
     await page.locator("#password").fill("short");
     await page.locator("#create").click();
     await expect(page.locator("#status")).toContainText("at least 12 characters");
@@ -161,7 +176,6 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
     );
     await page.locator("#manage-link").click();
     await page.getByRole("link", { name: "Send privately" }).click();
-    await expect(page.locator("#fee-choice")).toBeHidden();
     await expect(page.locator("#invoice-file")).toBeVisible();
     await page.locator("#invoice-file").setInputFiles({
       name: "huge.xmi",
@@ -184,7 +198,7 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
     await page.locator("#manage-link").click();
     await page.getByRole("link", { name: "Add XIAN" }).click();
     await expect(page.locator("#prepare")).toBeVisible();
-    await page.locator("#password").fill(password);
+    await expect(page.locator("#password")).toBeHidden();
     const allowanceSims = () =>
       rpc.requests.flatMap((request) => {
         const match = decodeURIComponent(request).match(
@@ -200,6 +214,7 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
       });
     expect(allowanceSims()).toHaveLength(0);
     await page.locator("#amount").fill("0.00000013");
+    await page.getByText("Fee limit").click();
     await page.locator("#chi").fill("2001");
     await page.locator("#prepare").click();
     await expect(page.locator("#status")).toContainText("2000");
@@ -211,18 +226,16 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
       "0.00000013 XIAN",
       { timeout: 45_000 },
     );
-    await expect(page.locator("#review-text")).toContainText("2000 chi");
+    await expect(page.locator("#review-text")).toContainText("2,000");
     await expect(page.locator("#review-title")).toHaveText(
-      "Review exact allowance",
+      "Step 1 of 2: give permission",
     );
     await page.locator("#cancel").click();
-    await expect(page.locator("#status")).toContainText("Nothing submitted");
+    await expect(page.locator("#status")).toContainText("Nothing was sent");
     expect(allowanceSims()).toHaveLength(0);
-    await page.locator("#fee-mode").selectOption("estimate");
-    await expect(page.locator("#estimate-disclosure")).toBeVisible();
-    expect(allowanceSims()).toHaveLength(0);
+    await page.locator("#chi").fill("");
     await page.locator("#prepare").click();
-    await expect(page.locator("#review-text")).toContainText("2000 chi");
+    await expect(page.locator("#review-text")).toContainText("2,000");
     expect(allowanceSims()).toHaveLength(1);
     expect(allowanceSims()[0]).toMatchObject({
       contract: "currency",
@@ -230,7 +243,7 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
       kwargs: { to: "con_native_shielded_pool" },
     });
     await page.locator("#cancel").click();
-    await expect(page.locator("#status")).toContainText("Nothing submitted");
+    await expect(page.locator("#status")).toContainText("Nothing was sent");
 
     await page.locator("#manage-link").click();
     await page.getByRole("link", { name: "Receive privately" }).click();
@@ -315,19 +328,19 @@ test("reopening an approved payment keeps the receipt pending until the node rep
       "private-payments.html#send",
     );
     await expect(
-      page.getByRole("heading", { name: "Waiting for finality" }),
+      page.getByRole("heading", { name: "Waiting for confirmation" }),
     ).toBeVisible();
     await expect(page.locator("#prepare")).toBeHidden();
     await page.locator("#resume").click();
     await expect(page.locator("#status")).toContainText(
-      "Submitted · waiting for finality",
+      "not confirmed yet",
     );
     await page.reload();
     await expect(page.locator("#pending-hash")).toHaveText("A".repeat(64));
     await page.locator("#resume").click();
-    await expect(page.locator("#status")).toContainText("Failed on chain");
+    await expect(page.locator("#status")).toContainText("The transaction failed");
     await expect(page.locator("#pending")).toBeHidden();
-    await expect(page.locator("#prepare")).toHaveText("Review private payment");
+    await expect(page.locator("#prepare")).toHaveText("Review payment");
   } finally {
     await cleanupExtension(context, userDataDir);
   }
@@ -365,16 +378,128 @@ test("cancelling while the worker prepares discards a late private review", asyn
       "private-payments.html#withdraw",
     );
     await page.locator("#amount").fill("0.00000001");
+    await expect(page.locator("#recipient")).toHaveAttribute("placeholder", "Leave empty for your own account");
     await page.locator("#recipient").fill("a".repeat(64));
-    await page.locator("#chi").fill("44000");
+    await page.locator("#password").fill("private-test-password");
     await page.locator("#prepare").click();
     await page.getByRole("button", { name: "Cancel preparation" }).click();
     await expect(page.locator("#status")).toContainText(
-      "Preparation cancelled",
+      "Nothing was signed",
     );
     await expect(page.locator("#review")).toBeHidden();
     await expect(page.locator("#approve")).toBeHidden();
     await expect(page.locator("#prepare")).toBeEnabled();
+  } finally {
+    await cleanupExtension(context, userDataDir);
+  }
+});
+
+/** Answers the page like the background would, and records what the page asked for. */
+async function openWithWallet(hash: string, answers: Record<string, unknown[]>) {
+  const extension = await launchExtension();
+  await extension.context.addInitScript((answers) => {
+    if (location.pathname !== "/private-payments.html") return;
+    const asked: unknown[] = [];
+    Object.assign(globalThis, { asked });
+    chrome.runtime.sendMessage = ((message, reply) => {
+      const { action } = message.input;
+      if (action === "status")
+        return reply({ ok: true, result: { configured: true, exists: true } });
+      asked.push(message.input);
+      const next = answers[action]?.shift();
+      if (typeof next === "string") reply({ ok: false, error: { message: next } });
+      else reply({ ok: true, result: next });
+    }) as typeof chrome.runtime.sendMessage;
+  }, answers);
+  const page = await openExtensionPage(
+    extension.context,
+    extension.extensionId,
+    `private-payments.html#${hash}`,
+  );
+  const asked = () =>
+    page.evaluate(() => (globalThis as unknown as { asked: unknown[] }).asked);
+  return { ...extension, page, asked };
+}
+const reviewOf = (op: string, amount: string, chi: number) => ({
+  review: {
+    id: "1", op, amount, chi, chiRate: 500, recipient: "", sender: "b".repeat(64), height: "18",
+    scope: { chain_id: "test", pool: "con_native_shielded_pool", pool_id: "a".repeat(64) },
+  },
+});
+const receipt = { receipt: { hash: "A".repeat(64), finalized: true } };
+
+test("adding XIAN goes from the permission to the deposit without retyping", async () => {
+  const { page, context, userDataDir } = await openWithWallet("deposit", {
+    allowance: [{ allowance: "0" }],
+    prepare: [reviewOf("allowance", "3000000000", 266), reviewOf("allowance", "0", 266), reviewOf("deposit", "3000000000", 5600)],
+    approve: [receipt, receipt],
+    cancel: [{}],
+  });
+  try {
+    await page.locator("#amount").fill("30");
+    await expect(page.locator("#password")).toBeHidden();
+    await page.locator("#prepare").click();
+    await expect(page.locator("#review-title")).toContainText("Step 1 of 2");
+    await page.locator("#approve").click();
+    await expect(page.locator("#step")).toContainText("Step 2 of 2");
+    await expect(page.locator("#amount")).toHaveValue("30");
+    await page.locator("#revoke").click();
+    await expect(page.locator("#review-title")).toHaveText("Remove the permission");
+    await page.locator("#cancel").click();
+    await page.locator("#password").fill("private-test-password");
+    await page.locator("#prepare").click();
+    await expect(page.locator("#review-text")).toContainText("11.2 XIAN (5,600 chi)");
+  } finally {
+    await cleanupExtension(context, userDataDir);
+  }
+});
+
+test("a single piece of private XIAN can be prepared for spending where it stops a payment", async () => {
+  const onePiece =
+    "Your private XIAN is in one piece, and a payment needs two. Prepare it for spending first.";
+  const { page, asked, context, userDataDir } = await openWithWallet("send", {
+    prepare: [onePiece, reviewOf("deposit", "0", 5600)],
+    approve: [receipt],
+    balance: [
+      { balance: "2200000000", spendable: "0", height: "18" },
+      { balance: "2200000000", spendable: "1500000000", height: "19" },
+    ],
+  });
+  try {
+    await page.locator("#amount").fill("1");
+    await page.locator("#recipient").fill("xmi1:incomplete");
+    await page.locator("#password").fill("private-test-password");
+    await page.locator("#prepare").click();
+    await expect(page.locator("#status")).toContainText("one complete");
+    await expect(page.locator("#one-piece")).toBeHidden();
+
+    await page.goto(page.url().replace("#send", "#withdraw"));
+    await page.locator("#amount").fill("1");
+    await page.locator("#recipient").fill("b".repeat(64));
+    await page.locator("#password").fill("private-test-password");
+    await page.locator("#prepare").click();
+    await expect(page.locator("#one-piece")).toBeVisible();
+    await page.locator("#password").fill("private-test-password");
+    await page.locator("#add-piece").click();
+    await expect(page.locator("#review-title")).toHaveText("Prepare for spending");
+    await page.locator("#approve").click();
+    await expect(page.locator("#status")).toContainText("You can spend");
+    await expect(page.locator("#one-piece")).toBeHidden();
+    await expect(page.locator("#recipient")).toHaveValue("b".repeat(64));
+    expect(await asked()).toContainEqual({
+      action: "prepare", password: "private-test-password",
+      intent: { op: "deposit", recipient: "", amount: "0", chi: 5600 },
+    });
+
+    await page.locator("#manage-link").click();
+    await page.locator("#password").fill("private-test-password");
+    await page.locator("#sync").click();
+    await expect(page.locator("#balance-amount")).toHaveText("22 XIAN");
+    await expect(page.locator("#one-piece")).toBeVisible();
+    await page.locator("#password").fill("private-test-password");
+    await page.locator("#sync").click();
+    await expect(page.locator("#balance-note")).toContainText("up to 15 XIAN");
+    await expect(page.locator("#one-piece")).toBeHidden();
   } finally {
     await cleanupExtension(context, userDataDir);
   }

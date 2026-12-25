@@ -4378,6 +4378,7 @@ describe("hybrid wallet migration and recovery", { timeout: 60000 }, () => {
     await fresh.createOrImportWallet({ password: "fresh-password", privateKey: "44".repeat(32) });
     await fresh.accountSecurity({ action: "restore", file: active, password });
     expect(freshStore.current()!.publicKey).toBe(sender);
+    expect(freshStore.current()!.accounts!.at(-1)!.name).toBe("Recovered account");
     await fresh.accountSecurity({ action: "begin", operation: "recover", file: recovery, password });
     const nextActive = await fresh.accountSecurity({ action: "export", role: "active", password }) as string;
 
@@ -4505,6 +4506,7 @@ it("creates a strict native account with a verified backup and activates its add
   await controller.accountSecurity({ action: "submit" });
   await controller.accountSecurity({ action: "activate", sender });
   expect(store.current()!.publicKey).toBe(sender);
+  expect(store.current()!.accounts!.map(({ name }) => name)).toEqual(["Account 1", "Hybrid account"]);
   await expect(controller.accountSecurity({ action: "receive" })).resolves.toBe(sender);
 }, 60_000);
 
@@ -4578,6 +4580,32 @@ describe("private payment fee policy", () => {
     expect(recordTransactionActivity).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       call: { contract: call.contract, function: call.function, kwargs: {} }
     }));
+  });
+
+  it("tells the fee in XIAN, reads the pool allowance and says when the public account is short", async () => {
+    const { client, controller, execute, sender } = await setup();
+    client.getChiRate = vi.fn(async () => 100);
+    client.getState = vi.fn(async (_contract, variable) => ({ __fixed__: variable === "balances" ? "80" : "1.5" }));
+    await expect(controller.privatePayments({ action: "allowance" })).resolves.toEqual({ allowance: "150000000" });
+    expect(client.getState).toHaveBeenCalledWith("currency", "approvals", [sender, "con_native_shielded_pool"]);
+    const allow = (amount: string) => controller.privatePayments({ action: "prepare", password: "", intent: { op: "allowance", amount, recipient: "", chi: 1000 } });
+    await expect(allow("1000000000")).resolves.toMatchObject({ review: { chiRate: 100 } });
+    await expect(allow("2000000000")).rejects.toThrow("Your public account has 80 XIAN. You need 20 XIAN, plus up to 66 XIAN for network fees");
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("turns private XIAN on for the selected node without a profile file", async () => {
+    const discover = vi.fn(async () => ({ chain_id: "xian-local", pool_id: "a".repeat(64), first_block_hash: "b".repeat(64) }));
+    const store = createStore();
+    const history = vi.fn(async () => ({ height: "2", history: { height: 2, block_hash: "c".repeat(64), notes: [], spent: [] } }));
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" }, version: "test", store,
+      createClient: () => createClient(), privateEngine: { discover, history, execute: vi.fn(), feeCap: vi.fn() }
+    });
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+    await expect(controller.privatePayments({ action: "configure" })).resolves.toMatchObject({ configured: true });
+    expect(discover).toHaveBeenCalledWith(store.current()!.rpcUrl);
+    expect(store.current()!.privateProfiles?.[0]?.pin.pool_id).toBe("a".repeat(64));
   });
 
   it("rejects a manual fee before generating a deposit proof and rechecks an allowance before signing", async () => {

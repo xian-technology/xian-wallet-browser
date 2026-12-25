@@ -1,8 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import {
+  describePrivatePayment,
   formatPrivateXianAmount,
   parsePrivateXianAmount,
+  type PrivatePaymentOperation,
 } from "@xian-tech/client/matrict-product";
 import { expect, test, type Page } from "@playwright/test";
 import {
@@ -80,11 +82,9 @@ test("fund a private account, pay with change, restore on a clean installation a
     const opened = ext.context.waitForEvent("page");
     await popup.getByRole("link", { name: "Receive privately" }).click();
     const page = await opened;
-    await page.locator("#pin").fill(JSON.stringify(pin));
     if (offline) {
-      await page
-        .getByText("Restore an encrypted backup offline", { exact: true })
-        .click();
+      await page.getByText("Use a profile from the node operator").click();
+      await page.locator("#pin").fill(JSON.stringify(pin));
       await page.locator("#offline-password").fill(secret);
       await page.locator("#offline-file").setInputFiles({
         name: "private.json",
@@ -92,12 +92,12 @@ test("fund a private account, pay with change, restore on a clean installation a
         buffer: Buffer.from(offline),
       });
       await page.locator("#offline-restore").click();
-      await expect(page.locator("#status")).toContainText("restored offline", {
+      await expect(page.locator("#status")).toContainText("wallet restored", {
         timeout: 60_000,
       });
     } else {
-      await page.locator("#configure").click();
-      await expect(page.locator("#status")).toContainText("enabled", {
+      await page.locator("#turn-on").click();
+      await expect(page.locator("#status")).toContainText("Private XIAN is on", {
         timeout: 60_000,
       });
       await page.locator("#password").fill(secret);
@@ -122,8 +122,8 @@ test("fund a private account, pay with change, restore on a clean installation a
       // A reopened tab must continue using the confirmed, exact on-chain allowance.
       await page.reload();
       await page.locator("#amount").fill(amount);
-      await page.locator("#check-allowance").click();
-      await expect(page.locator("#prepare")).toHaveText("Review deposit", {
+      await page.locator("#prepare").click();
+      await expect(page.locator("#step")).toContainText("Step 2 of 2", {
         timeout: 90_000,
       });
     } else {
@@ -139,6 +139,8 @@ test("fund a private account, pay with change, restore on a clean installation a
     }
     if (to) await page.locator("#recipient").fill(to);
     const estimated = op === "allowance" && amount === "0.00000002";
+    if (!estimated)
+      await page.locator("#fee").evaluate((box: HTMLDetailsElement) => (box.open = true));
     const manual = op === "allowance" ? 420 : op === "deposit" ? 5600 : 44000;
     if (op === "deposit" && amount === "0.00000002") {
       await page.locator("#password").fill(secret);
@@ -147,12 +149,11 @@ test("fund a private account, pay with change, restore on a clean installation a
       await expect(page.locator("#status")).toContainText(`${maxTxChi} chi`);
       await expect(page.locator("#review")).toBeHidden();
     }
-    if (estimated) await page.locator("#fee-mode").selectOption("estimate");
-    else
+    if (!estimated)
       await page
         .locator("#chi")
         .fill(String(Math.min(manual, env.max_chi ?? maxTxChi, maxTxChi)));
-    await page.locator("#password").fill(secret);
+    if (op !== "allowance") await page.locator("#password").fill(secret);
     await page.locator("#prepare").click();
     await expect(page.locator("#review")).toBeVisible({ timeout: 120_000 });
     await expect(page.locator("#review-text")).toContainText(env.sender);
@@ -161,18 +162,24 @@ test("fund a private account, pay with change, restore on a clean installation a
     );
     const budget = await page
       .locator("#review-text dt")
-      .filter({ hasText: "Maximum fee budget" })
+      .filter({ hasText: "Highest fee" })
       .locator("+ dd")
       .innerText();
-    const reviewedChi = Number(budget.match(/^\d+/)![0]);
+    const reviewedChi = Number(budget.match(/([\d,]+) chi/)![1]!.replaceAll(",", ""));
     expect(reviewedChi).toBeLessThanOrEqual(maxTxChi);
     await capture(page, estimated ? "estimated-allowance" : op + "-review");
     await page.locator("#approve").click();
-    await expect(page.locator("#status")).toHaveText(
-      /^Finalized · [0-9a-f]+$/i,
+    await expect(page.locator("#receipt")).toHaveText(
+      /^Transaction [0-9a-f]+$/i,
       { timeout: 120_000 },
     );
-    const hash = (await page.locator("#status").innerText()).split(" · ")[1]!;
+    await expect(page.locator("#status")).toHaveText(
+      describePrivatePayment({
+        op: op as PrivatePaymentOperation,
+        amount: parsePrivateXianAmount(amount),
+      }).done,
+    );
+    const hash = (await page.locator("#receipt").innerText()).split(" ")[1]!;
     const lookup = await fetch(env.rpc_url + "/tx?hash=0x" + hash);
     const { result } = await lookup.json();
     expect(result.hash).toBe(hash);
@@ -222,8 +229,8 @@ test("fund a private account, pay with change, restore on a clean installation a
     await view(page, "Manage private XIAN");
     await page.locator("#password").fill(secret);
     await page.locator("#sync").click();
-    await expect(page.locator("#status")).toContainText(
-      `Finalized balance: ${formatPrivateXianAmount(String(atoms))} XIAN`,
+    await expect(page.locator("#balance-amount")).toHaveText(
+      `${formatPrivateXianAmount(String(atoms))} XIAN`,
       { timeout: 90_000 },
     );
   }
