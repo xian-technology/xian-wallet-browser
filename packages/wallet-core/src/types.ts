@@ -131,6 +131,7 @@ export interface WalletControllerStore extends WalletStateStore {
   loadUnlockedSession(): Promise<StoredUnlockedSession | null>;
   saveUnlockedSession(state: StoredUnlockedSession): Promise<void>;
   clearUnlockedSession(): Promise<void>;
+  /** False while another send younger than `PENDING_SEND_MS` holds the nonce. */
   reserveSendNonce(key: string, txHash: string, committedNextNonce?: bigint): Promise<boolean>;
   releaseSendNonce(key: string, txHash: string): Promise<void>;
   loadRequestState(requestId: string): Promise<StoredProviderRequest | null>;

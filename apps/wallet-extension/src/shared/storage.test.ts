@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PENDING_SEND_MS } from "@xian-tech/wallet-core";
 import {
   walletStorageSigningContextChanged,
   AUTO_LOCK_STORAGE_KEY,
@@ -97,6 +98,28 @@ describe("wallet-extension storage", () => {
     await expect(reserveSendNonce(next, "NEXT", 8n)).resolves.toBe(true);
     await expect(reserveSendNonce(key, "THIRD")).resolves.toBe(true);
     await expect(reserveSendNonce(otherChain, "REPLACEMENT")).resolves.toBe(false);
+  });
+
+  it("frees the nonce of a send that no node can still hold", async () => {
+    vi.useFakeTimers();
+    try {
+      const key = JSON.stringify(["local", "alice", "7"]);
+      await reserveSendNonce(key, "LOST");
+      vi.advanceTimersByTime(PENDING_SEND_MS - 1);
+      await expect(reserveSendNonce(key, "SECOND")).resolves.toBe(false);
+      vi.advanceTimersByTime(1);
+      await expect(reserveSendNonce(key, "SECOND")).resolves.toBe(true);
+      await expect(reserveSendNonce(key, "THIRD")).resolves.toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("frees a nonce that an earlier version reserved without a time", async () => {
+    const key = JSON.stringify(["local", "alice", "7"]);
+    storage[STORAGE_KEY] = { version: STORAGE_SCHEMA_VERSION, sendNonces: { [key]: "LOST" } };
+    await expect(reserveSendNonce(key, "SECOND")).resolves.toBe(true);
+    await expect(reserveSendNonce(key, "THIRD")).resolves.toBe(false);
   });
 
   beforeEach(() => {

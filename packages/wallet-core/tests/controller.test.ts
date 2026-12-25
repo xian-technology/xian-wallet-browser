@@ -717,6 +717,33 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(client.broadcastTx).toHaveBeenCalledTimes(2);
   });
 
+  it("sends again with the same nonce once a lost transaction can no longer arrive", async () => {
+    const store = createStore();
+    const client = createClient();
+    const sdk = new XianClient({ rpcUrl: "http://localhost", vmProfile: "xian_vm_v2" });
+    sdk.getNonce = async () => 7;
+    client.getNonce = sdk.getNonce;
+    sdk.broadcastTx = client.broadcastTx;
+    client.sendTx = (request) => sdk.sendTx(request);
+    client.resetNonceReservation = sdk.resetNonceReservation.bind(sdk);
+    const answer = vi.mocked(client.broadcastTx).getMockImplementation()!;
+    client.broadcastTx = sdk.broadcastTx = vi.fn(answer).mockRejectedValueOnce(new TransportError("offline"));
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store, createClient: () => client
+    });
+    const { popupState } = await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+    const send = () => controller.sendDirectTransaction({
+      reviewedContext: signingContextForPopup(popupState),
+      contract: "currency", function: "transfer", kwargs: { to: "alice", amount: 1 }, chi: 500
+    });
+    const lost = await send();
+    expect(lost).toMatchObject({ nonce: 7, admission: "unknown", finalized: false });
+    await expect(send()).rejects.toThrow(/awaiting confirmation.*10 minutes/);
+    await store.releaseSendNonce(JSON.stringify(["xian-local", popupState.publicKey, "7"]), lost.txHash!);
+    await expect(send()).resolves.toMatchObject({ nonce: 7, admission: "accepted" });
+  });
+
   it("guards a prebuilt nonce across concurrent sends, a lost reply and a restart", async () => {
     const store = createStore();
     const client = createClient();

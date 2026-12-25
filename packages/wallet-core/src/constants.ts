@@ -9,6 +9,11 @@ export const LOCAL_NETWORK_PRESET_NAME = "Local node";
 /** Applies to new wallets; existing wallets and backups keep their password. */
 export const MIN_WALLET_PASSWORD_LENGTH = 12;
 export const UNLOCKED_SESSION_TIMEOUT_MS = 5 * 60 * 1000;
+/**
+ * How long a send without a known outcome keeps its nonce. Nodes drop a waiting
+ * transaction after five minutes, and only one with the same nonce can run.
+ */
+export const PENDING_SEND_MS = 10 * 60_000;
 
 export const DEFAULT_NETWORK_PRESETS: WalletNetworkPreset[] = [
   {

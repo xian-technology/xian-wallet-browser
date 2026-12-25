@@ -64,7 +64,8 @@ import {
   DEFAULT_WALLET_CAPABILITIES,
   LOCAL_NETWORK_PRESET_ID,
   MIN_WALLET_PASSWORD_LENGTH,
-  UNLOCKED_SESSION_TIMEOUT_MS
+  UNLOCKED_SESSION_TIMEOUT_MS,
+  PENDING_SEND_MS
 } from "./constants.js";
 import { assertRpcTransportAllowed } from "./network.js";
 import {
@@ -186,6 +187,7 @@ export interface WalletNetworkClient {
   getTx?(hash:string):Promise<import("@xian-tech/client").TransactionReceipt>;
   getChainId(): Promise<string>;
   getNonce?(sender: string): Promise<number | bigint>;
+  resetNonceReservation?(sender: string, chainId?: string): Promise<void>;
   getChiRate?(): Promise<number | string | bigint | null>;
   getState?(contract: string, variable: string, keys?: string[]): Promise<unknown>;
   call?(request: {
@@ -2562,7 +2564,8 @@ export class WalletController {
     }
     if (!await this.store.reserveSendNonce(key, txHash, next)) {
       throw new ProviderUnauthorizedError(
-        "another transaction with this sender, chain, and nonce is already being submitted or awaiting confirmation"
+        "another transaction with this sender, chain, and nonce is already being submitted or awaiting confirmation. " +
+          `If it never arrives, you can send again after ${PENDING_SEND_MS / 60_000} minutes`
       );
     }
     return key;
@@ -2598,11 +2601,16 @@ export class WalletController {
     } catch (error) {
       if (!identity.txHash) throw error;
       // The signed identity was persisted and handed off for broadcast.
-      return {
+      result = {
         submitted: true, admission: "unknown", finalized: false, txHash: identity.txHash,
         mode: broadcastOptions.mode ?? "checktx", nonce: identity.payload?.nonce ?? 0,
         chiSupplied: identity.payload?.chi_supplied ?? 0, response: {}
       };
+    }
+    if (result.admission === "unknown" && identity.payload) {
+      // The stored nonce decides when to send again; the client would wait forever.
+      const { sender, chain_id: chainId } = identity.payload;
+      await client.resetNonceReservation?.(sender, chainId);
     }
     const txHash = identity.txHash ?? result.txHash;
     const finalized = matchingReceipt(txHash, result.receipt);

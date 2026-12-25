@@ -6,6 +6,7 @@ import {
   DEFAULT_RPC_URL,
   LOCAL_NETWORK_PRESET_ID,
   LOCAL_NETWORK_PRESET_NAME,
+  PENDING_SEND_MS,
   type PersistedApproval,
   type StoredProviderRequest,
   type StoredUnlockedSession,
@@ -35,7 +36,13 @@ interface WalletStorageEnvelope {
   wallet: StoredWalletState | null;
   providerRequests: Record<string, StoredProviderRequest>;
   approvals: Record<string, PersistedApproval>;
-  sendNonces: Record<string, string>;
+  sendNonces: Record<string, PendingSend>;
+}
+
+interface PendingSend {
+  txHash: string;
+  /** When it was signed, in milliseconds. */
+  at: number;
 }
 
 function emptyEnvelope(): WalletStorageEnvelope {
@@ -495,6 +502,15 @@ async function saveEnvelope(envelope: WalletStorageEnvelope): Promise<void> {
   });
 }
 
+/** Earlier versions kept only the hash, without a time: those sends are over. */
+function normalizeSendNonces(value: unknown): Record<string, PendingSend> {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, PendingSend] => {
+    const [, send] = entry;
+    return isRecord(send) && typeof send.txHash === "string" && typeof send.at === "number";
+  }));
+}
+
 async function loadEnvelope(): Promise<WalletStorageEnvelope> {
   const raw = await storageGet<unknown>(STORAGE_KEY);
   const decoded = decodeStorageValue(raw);
@@ -512,11 +528,7 @@ async function loadEnvelope(): Promise<WalletStorageEnvelope> {
       wallet: normalizeWalletState(decoded.wallet),
       providerRequests: normalizeRequestStates(decoded.providerRequests),
       approvals: normalizeApprovals(decoded.approvals),
-      sendNonces: isRecord(decoded.sendNonces)
-        ? Object.fromEntries(Object.entries(decoded.sendNonces).filter(
-            (entry): entry is [string, string] => typeof entry[1] === "string"
-          ))
-        : {}
+      sendNonces: normalizeSendNonces(decoded.sendNonces)
     };
   }
 
@@ -634,7 +646,9 @@ export async function loadRequestState(
 export async function reserveSendNonce(key: string, txHash: string, committedNextNonce?: bigint): Promise<boolean> {
   let reserved = false;
   await updateEnvelope((envelope) => {
-    if (Object.hasOwn(envelope.sendNonces, key)) return envelope;
+    const now = Date.now();
+    const held = Object.hasOwn(envelope.sendNonces, key) ? envelope.sendNonces[key] : undefined;
+    if (held && now - held.at < PENDING_SEND_MS) return envelope;
     const sendNonces = { ...envelope.sendNonces };
     if (committedNextNonce !== undefined) {
       const [chain, sender] = JSON.parse(key) as [string, string, string];
@@ -646,7 +660,7 @@ export async function reserveSendNonce(key: string, txHash: string, committedNex
       }
     }
     reserved = true;
-    sendNonces[key] = txHash;
+    sendNonces[key] = { txHash, at: now };
     return { ...envelope, sendNonces };
   });
   return reserved;
@@ -654,7 +668,7 @@ export async function reserveSendNonce(key: string, txHash: string, committedNex
 
 export async function releaseSendNonce(key: string, txHash: string): Promise<void> {
   await updateEnvelope((envelope) => {
-    if (envelope.sendNonces[key] !== txHash) return envelope;
+    if (envelope.sendNonces[key]?.txHash !== txHash) return envelope;
     const sendNonces = { ...envelope.sendNonces };
     delete sendNonces[key];
     return { ...envelope, sendNonces };

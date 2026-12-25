@@ -6,6 +6,12 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+### Fixed
+
+- A transaction that gets lost on its way no longer blocks the account forever:
+  after ten minutes the wallet can send again.
+- A private payment that the node refuses no longer blocks private XIAN.
+
 ## 0.7.0 - 2026-12-25
 
 ### Added
