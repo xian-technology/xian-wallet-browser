@@ -872,6 +872,8 @@ test("picking another token stops the review that is being prepared", async () =
     // Well before the 15 seconds after which a review gives up by itself.
     await expect(review).toBeEnabled({ timeout: 5_000 });
     await popup.evaluate(() => (window as unknown as { answerLookup(): void }).answerLookup());
+    await popup.waitForTimeout(1_000);
+    await expect(popup.getByText("Transaction summary")).toHaveCount(0);
 
     await review.click();
     await expect(popup.getByText("Transaction summary")).toBeVisible();
