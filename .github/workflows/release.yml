@@ -22,20 +22,20 @@ jobs:
       notes: ${{ steps.notes.outputs.notes }}
     steps:
       - name: Check out release tag
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           path: xian-wallet-browser
           ref: ${{ github.ref }}
 
-      - name: Read release notes
+      - name: Check the release
         id: notes
-        uses: xian-technology/xian-meta/.github/actions/release-notes@c9971a845320d885aacc4932731b96a7df353261 # main
+        uses: xian-technology/xian-meta/.github/actions/check-release@46aad7cfbdef45b0964f031282e79685f8733a74 # main
         with:
           file: xian-wallet-browser/CHANGELOG.md
 
       - name: Set up Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24.18.0"
 
@@ -60,20 +60,20 @@ jobs:
       contents: read
     steps:
       - name: Check out immutable wallet source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: xian-wallet-browser
           ref: ${{ needs.release-context.outputs.source_sha }}
 
       - name: Check out pinned xian-js source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ needs.release-context.outputs.xian_js_repository }}
           ref: ${{ needs.release-context.outputs.xian_js_ref }}
           path: xian-js
 
       - name: Set up Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24.18.0"
           cache: npm
@@ -122,7 +122,7 @@ jobs:
 
       - name: Upload Playwright diagnostics
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-playwright-diagnostics
           path: |
@@ -152,7 +152,7 @@ jobs:
         run: node ./scripts/release-context.mjs verify-artifacts
 
       - name: Upload validated release artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-dist
           path: xian-wallet-browser/release-dist/*
@@ -170,61 +170,22 @@ jobs:
       name: npm
     steps:
       - name: Set up Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24.18.0"
           registry-url: https://registry.npmjs.org
 
       - name: Download validated release artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-dist
           path: release-dist
 
       - name: Publish wallet-core to npm
-        env:
-          EXPECTED_VERSION: ${{ needs.release-context.outputs.version }}
-        run: |
-          shopt -s nullglob
-          packages=(release-dist/*.tgz)
-          if [ "${#packages[@]}" -ne 1 ]; then
-            echo "Expected one npm artifact, found ${#packages[@]}" >&2
-            exit 1
-          fi
-          package="${packages[0]}"
-          metadata="$(
-            tar -xOf "$package" package/package.json \
-              | node -e 'let input = ""; process.stdin.on("data", chunk => input += chunk); process.stdin.on("end", () => { const pkg = JSON.parse(input); console.log(pkg.name + "\t" + pkg.version); });'
-          )"
-          name="${metadata%%$'\t'*}"
-          version="${metadata#*$'\t'}"
-          if [ "${name}" != "@xian-tech/wallet-core" ] || [ "${version}" != "${EXPECTED_VERSION}" ]; then
-            echo "Unexpected wallet package: ${name}@${version}" >&2
-            exit 1
-          fi
-
-          if published_integrity="$(npm view "${name}@${version}" dist.integrity 2>/dev/null)"; then
-            local_integrity="$(
-              node - "$package" <<'NODE'
-          const crypto = require("node:crypto");
-          const fs = require("node:fs");
-          const archive = fs.readFileSync(process.argv[2]);
-          console.log(`sha512-${crypto.createHash("sha512").update(archive).digest("base64")}`);
-          NODE
-            )"
-            if [ -z "${published_integrity}" ] || [ "${published_integrity}" != "${local_integrity}" ]; then
-              echo "Published ${name}@${version} does not match the validated artifact" >&2
-              exit 1
-            fi
-            echo "${name}@${version} already exists with matching integrity; skipping"
-            exit 0
-          fi
-
-          publish_tag="latest"
-          if [[ "${version}" == *"-"* ]]; then
-            publish_tag="beta"
-          fi
-          npm publish "./$package" --provenance --access public --tag "${publish_tag}"
+        uses: xian-technology/xian-meta/.github/actions/publish-npm@46aad7cfbdef45b0964f031282e79685f8733a74 # main
+        with:
+          directory: release-dist
+          packages: "@xian-tech/wallet-core"
 
   github-release:
     needs:
@@ -236,24 +197,14 @@ jobs:
       contents: write
     steps:
       - name: Download validated release artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-dist
           path: release-dist
 
       - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_NOTES: ${{ needs.release-context.outputs.notes }}
-          RELEASE_VERSION: ${{ needs.release-context.outputs.version }}
-        run: |
-          release_flags=()
-          if [[ "${GITHUB_REF_NAME}" == *"-"* ]]; then
-            release_flags+=(--prerelease)
-          fi
-          gh release create "${GITHUB_REF_NAME}" release-dist/* \
-            --repo "${GITHUB_REPOSITORY}" \
-            --verify-tag \
-            --title "xian-wallet-browser ${RELEASE_VERSION}" \
-            --notes "$RELEASE_NOTES" --generate-notes \
-            "${release_flags[@]}"
+        uses: xian-technology/xian-meta/.github/actions/github-release@46aad7cfbdef45b0964f031282e79685f8733a74 # main
+        with:
+          name: xian-wallet-browser
+          notes: ${{ needs.release-context.outputs.notes }}
+          files: release-dist/*
