@@ -26,3 +26,5 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 - Built with the current Xian SDK.
 - A new hybrid account is no longer called "Recovered account".
+- Picking another token or contact while a send is being prepared cancels that
+  review. Before, it still opened for the token picked first.

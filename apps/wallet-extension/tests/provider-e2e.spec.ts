@@ -841,6 +841,47 @@ test("refuses a XIAN send that leaves no balance for the fee, and takes the fee 
   }
 });
 
+test("picking another token stops the review that is being prepared", async () => {
+  const rpc = await startMockRpcServer({ chiRate: 20, chiEstimate: 255, balances: { currency: "100", con_usdc: "50" } });
+  const { popup, context, userDataDir } = await reviewDirectSend(rpc, "1");
+
+  try {
+    await expect(popup.getByText("Transaction summary")).toBeVisible();
+    await sendRuntimeMessage(popup, { type: "wallet_track_asset", asset: { contract: "con_usdc", symbol: "USDC" } });
+    await popup.reload();
+    await popup.locator("[data-go-send]").click();
+    await popup.locator("#simple-to").fill("b".repeat(64));
+    await popup.locator("#simple-amount").fill("1");
+    // The node takes its time to look up the recipient for the first review.
+    await popup.evaluate(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime) as (...args: unknown[]) => void;
+      let answer: (() => void) | undefined;
+      Object.assign(window, { answerLookup: () => answer!() });
+      Object.assign(chrome.runtime, {
+        sendMessage: (message: { type: string }, ...rest: unknown[]) => {
+          if (message.type === "wallet_lookup_account" && !answer) answer = () => send(message, ...rest);
+          else send(message, ...rest);
+        }
+      });
+    });
+    const review = popup.getByRole("button", { name: "Review", exact: true });
+    await review.click();
+    await expect(popup.getByRole("button", { name: "Estimating the fee" })).toBeDisabled();
+    await popup.locator("[data-toggle-token-picker]").click();
+    await popup.locator('[data-pick-token="con_usdc"]').click();
+    // Well before the 15 seconds after which a review gives up by itself.
+    await expect(review).toBeEnabled({ timeout: 5_000 });
+    await popup.evaluate(() => (window as unknown as { answerLookup(): void }).answerLookup());
+
+    await review.click();
+    await expect(popup.getByText("Transaction summary")).toBeVisible();
+    await expect(popup.locator("#app")).toContainText("con_usdc");
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
 test("locks the wallet when the header lock button is clicked", async () => {
   const { context, extensionId, userDataDir } = await launchExtension();
 

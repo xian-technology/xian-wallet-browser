@@ -3494,7 +3494,10 @@ function bindTrade(state: PopupRuntimeState): void {
 /* ── Send ──────────────────────────────────────────────────── */
 
 function bindSimpleSend(state: PopupRuntimeState): void {
+  // A review being prepared is for what the form said before.
   const change = (apply: () => void) => {
+    simpleReviewRequestId++;
+    simpleReviewLoading = false;
     captureSimpleSendFormState();
     apply();
     overlay = null;
