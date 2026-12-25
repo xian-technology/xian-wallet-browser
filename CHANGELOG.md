@@ -28,3 +28,5 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - A new hybrid account is no longer called "Recovered account".
 - Picking another token or contact while a send is being prepared cancels that
   review. Before, it still opened for the token picked first.
+- **Contract call** reads arguments the contract calls `list[str]` or
+  `dict[str, int]` as a list or dict. They were sent as plain text.

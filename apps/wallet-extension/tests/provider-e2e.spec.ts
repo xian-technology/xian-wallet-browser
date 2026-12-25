@@ -1338,7 +1338,8 @@ test("filters advanced methods by export decorator and formats structured review
           name: "transfer",
           arguments: [
             { name: "amount", type: "decimal" },
-            { name: "to", type: "str" }
+            { name: "to", type: "str" },
+            { name: "tags", type: "list[str]" }
           ]
         },
         {
@@ -1354,7 +1355,7 @@ test("filters advanced methods by export decorator and formats structured review
     contractSources: {
       currency: `
 @export
-def transfer(amount: decimal, to: str):
+def transfer(amount: decimal, to: str, tags: list[str]):
     pass
 
 @export(typecheck=False)
@@ -1394,6 +1395,8 @@ def private_helper():
     const exact = "9007199254740993.000000000000000000000000000001";
     await popup.locator(".arg-value").nth(0).fill(exact);
     await popup.locator(".arg-value").nth(1).fill("bob");
+    await expect(popup.getByLabel("Type of tags")).toHaveValue("list");
+    await popup.locator(".arg-value").nth(2).fill('["abc", "def"]');
     await popup.locator("[data-chi-mode='manual']").check();
     await popup.locator("#send-chi").fill("50000");
     await popup.locator("[data-review-tx]").click();
@@ -1404,7 +1407,8 @@ def private_helper():
       "Contract",
       "Function",
       "amount",
-      "to"
+      "to",
+      "tags"
     ]);
     await expect(summary.locator(".s-section-label")).toHaveText("Arguments");
     await expect(

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  argTypeOf,
   isPositiveRuntimeAmount,
   runtimeNumericText,
   isRecognizedXianRecipient,
@@ -64,6 +65,14 @@ describe("runtime input parsing", () => {
   it("preserves nested contract numbers before JSON can round them", () => {
     const nested = parseArgValue('[1.000000000000000000000000000001,9007199254740993,"1.23"]', "list");
     expect(nested).toEqual([{ __fixed__: "1.000000000000000000000000000001" }, { __big_int__: "9007199254740993" }, "1.23"]);
+  });
+
+  it("reads the type of an argument from the contract's own annotation", () => {
+    expect(["str", "int", "decimal", "bool", "Any"].map(argTypeOf)).toEqual(["str", "int", "decimal", "bool", "Any"]);
+    expect(["datetime.datetime", "datetime.timedelta"].map(argTypeOf)).toEqual(["datetime", "timedelta"]);
+    expect(["list", "list[str]", "list[dict[str, int]]"].map(argTypeOf)).toEqual(["list", "list", "list"]);
+    expect(["dict", "dict[str, int]", "dict[str, list[int]]"].map(argTypeOf)).toEqual(["dict", "dict", "dict"]);
+    expect(argTypeOf("something new")).toBe("str");
   });
 
   it("recognizes normal Xian recipients without requiring extra confirmation", () => {

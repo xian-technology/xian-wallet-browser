@@ -27,11 +27,13 @@ import {
   type WalletShellMode
 } from "../shared/preferences";
 import {
+  argTypeOf,
   isPositiveRuntimeAmount,
   runtimeNumericText,
   isRecognizedXianRecipient,
   parseArguments,
-  parseRuntimeNumberInput
+  parseRuntimeNumberInput,
+  type RuntimeArgType
 } from "../runtime-input";
 import { activityNetworkKey as activityKey, normalizedActivityTxHash } from "../shared/activity";
 import {
@@ -229,7 +231,6 @@ let balanceWatchClientKey: string | null = null;
 const balanceSubscriptions = new Map<string, WatchSubscription>();
 /* ── Send tab state ────────────────────────────────────────── */
 
-type TxArgType = "str" | "int" | "decimal" | "bool" | "dict" | "list" | "datetime" | "timedelta" | "Any";
 type SendMode = "simple" | "advanced";
 type SendStep = "draft" | "review" | "sending";
 
@@ -237,7 +238,7 @@ interface TxArg {
   id: string;
   name: string;
   value: string;
-  type: TxArgType;
+  type: RuntimeArgType;
   fixed?: boolean;
   typeFixed?: boolean;
 }
@@ -538,7 +539,7 @@ function captureSendFormState(): void {
     const t = row.querySelector<HTMLSelectElement>(".arg-type");
     if (n) arg.name = n.value.trim();
     if (v) arg.value = v.value;
-    if (t) arg.type = t.value as TxArgType;
+    if (t) arg.type = t.value as RuntimeArgType;
   }
 }
 
@@ -551,34 +552,9 @@ function captureSimpleSendFormState(): void {
   if (amtInput) simpleAmount = amtInput.value.trim();
 }
 
-function mapContractType(annotation: string): TxArgType {
-  switch (annotation) {
-    case "str":
-      return "str";
-    case "int":
-      return "int";
-    case "decimal":
-      return "decimal";
-    case "bool":
-      return "bool";
-    case "dict":
-      return "dict";
-    case "list":
-      return "list";
-    case "datetime.datetime":
-      return "datetime";
-    case "datetime.timedelta":
-      return "timedelta";
-    case "Any":
-      return "Any";
-    default:
-      return "str";
-  }
-}
-
 function sendArgsFromMethod(method: ContractMethod): TxArg[] {
   return method.arguments.map((a) => {
-    const t = mapContractType(a.type);
+    const t = argTypeOf(a.type);
     return {
       id: String(++argIdCounter),
       name: a.name,
@@ -2352,7 +2328,7 @@ function renderArgValueInput(arg: TxArg): string {
   }
 }
 
-const ARG_TYPE_OPTIONS: TxArgType[] = [
+const ARG_TYPE_OPTIONS: RuntimeArgType[] = [
   "str",
   "int",
   "decimal",

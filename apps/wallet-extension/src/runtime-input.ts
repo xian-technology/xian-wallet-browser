@@ -14,6 +14,23 @@ export type RuntimeArgType =
   | "timedelta"
   | "Any";
 
+/** The contract's annotations that a call form has its own input for. */
+const ARG_TYPES = new Map<string, RuntimeArgType>([
+  ["int", "int"],
+  ["decimal", "decimal"],
+  ["bool", "bool"],
+  ["dict", "dict"],
+  ["list", "list"],
+  ["datetime.datetime", "datetime"],
+  ["datetime.timedelta", "timedelta"],
+  ["Any", "Any"]
+]);
+
+/** A contract may also say what a list or dict holds: `list[str]` is entered like `list`. */
+export function argTypeOf(annotation: string): RuntimeArgType {
+  return ARG_TYPES.get(annotation.split("[", 1)[0]!) ?? "str";
+}
+
 const INTEGER_PATTERN = /^-?\d+$/;
 const DATETIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
 const XIAN_ADDRESS_PATTERN = /^[0-9a-fA-F]{64}$/;
