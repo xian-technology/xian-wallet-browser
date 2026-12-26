@@ -1,4 +1,4 @@
-import { decimalText, fixed } from "@xian-tech/client";
+import { fixed, NO_COMMAS } from "@xian-tech/client";
 import {
   fixedUnits,
   minimumAmountOutV2,
@@ -22,18 +22,20 @@ export type DexQuote = NonNullable<ReturnType<typeof selectBestXianDexV2ExactInR
 
 export function runtimeFixedFromString(value: string): ReturnType<typeof fixed> | null {
   try {
-    const amount = fixed(decimalText(value));
+    const amount = fixed(value.trim());
     return amount.__fixed__.startsWith("-") ? null : amount;
   } catch {
     return null;
   }
 }
 
-export const AMOUNT_HINT = "Enter an amount like 1000 or 0.5.";
+/** How to write an amount that cannot be read. */
+export const amountHint = (value: string): string =>
+  value.includes(",") ? NO_COMMAS : "Enter an amount like 1000 or 0.5.";
 
 /** Why an amount cannot be read, or nothing while it is still being typed. */
 export function amountError(value: string): string | null {
-  return /\d$/.test(value.trim()) && !runtimeFixedFromString(value) ? AMOUNT_HINT : null;
+  return /[\d,]$/.test(value.trim()) && !runtimeFixedFromString(value) ? amountHint(value) : null;
 }
 
 export function buildDexQuote(

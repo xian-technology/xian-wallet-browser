@@ -1,4 +1,4 @@
-import { decimalText, fixed, parseContractJson } from "@xian-tech/client";
+import { fixed, NO_COMMAS, parseContractJson } from "@xian-tech/client";
 
 export type RuntimeFixed = { __fixed__: string };
 type RuntimeBigInt = { __big_int__: string };
@@ -38,7 +38,7 @@ const XIAN_CONTRACT_NAME_PATTERN = /^(?:currency|con_[a-z0-9_]+)$/;
 
 function parseFixedInput(value: string): RuntimeFixed | null {
   try {
-    return fixed(decimalText(value));
+    return fixed(value.trim());
   } catch {
     return null;
   }
@@ -63,7 +63,7 @@ export function parseIntegerInput(value: string): number | RuntimeBigInt | null 
 }
 
 export function parseRuntimeNumberInput(value: string): RuntimeNumeric | null {
-  const trimmed = decimalText(value);
+  const trimmed = value.trim();
   if (INTEGER_PATTERN.test(trimmed)) {
     return parseIntegerInput(trimmed);
   }
@@ -102,7 +102,7 @@ function parseTimedeltaInput(value: string): { __delta__: [number, number] } {
 
 function parseDecimalInput(value: string): RuntimeFixed {
   const parsed = parseFixedInput(value);
-  if (parsed == null) throw new Error("Enter a number.");
+  if (parsed == null) throw new Error(value.includes(",") ? NO_COMMAS : "Enter a number.");
   return parsed;
 }
 

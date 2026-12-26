@@ -1,3 +1,4 @@
+import { typeCommasAsPoints } from "@xian-tech/client";
 import {
   describePrivatePayment,
   formatPrivateXianAmount,
@@ -18,6 +19,8 @@ import {
   walletStoragePrivateContextChanged,
 } from "../shared/storage";
 import { sendRuntimeMessage } from "../shared/messages";
+
+typeCommasAsPoints(document);
 
 const pages = {
   manage: [

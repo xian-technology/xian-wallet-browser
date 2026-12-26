@@ -720,9 +720,8 @@ test("reports a direct send that ran out of chi as a state change, not a success
   }
 });
 
-async function reviewDirectSend(
-  rpc: Awaited<ReturnType<typeof startMockRpcServer>>,
-  amount: string
+async function openDirectSend(
+  rpc: Awaited<ReturnType<typeof startMockRpcServer>>
 ): Promise<{ popup: Page; context: BrowserContext; userDataDir: string }> {
   const { context, extensionId, userDataDir } = await launchExtension();
   const popup = await openExtensionPage(context, extensionId, "popup.html");
@@ -737,10 +736,18 @@ async function reviewDirectSend(
   await popup.reload();
 
   await popup.locator("[data-go-send]").click();
-  await popup.locator("#simple-to").fill("b".repeat(64));
-  await popup.locator("#simple-amount").fill(amount);
-  await popup.getByRole("button", { name: "Review" }).click();
   return { popup, context, userDataDir };
+}
+
+async function reviewDirectSend(
+  rpc: Awaited<ReturnType<typeof startMockRpcServer>>,
+  amount: string
+): ReturnType<typeof openDirectSend> {
+  const opened = await openDirectSend(rpc);
+  await opened.popup.locator("#simple-to").fill("b".repeat(64));
+  await opened.popup.locator("#simple-amount").fill(amount);
+  await opened.popup.getByRole("button", { name: "Review" }).click();
+  return opened;
 }
 
 test("broadcasts once when send is pressed twice while checking the wallet lock", async () => {
@@ -753,6 +760,30 @@ test("broadcasts once when send is pressed twice while checking the wallet lock"
     });
     await expect(popup.locator(".flash-toast")).toContainText("Transaction finalized.");
     expect(rpc.broadcastTransactions).toHaveLength(1);
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
+test("shows a typed comma as a point and refuses a pasted thousand", async () => {
+  const rpc = await startMockRpcServer({ balances: { currency: "100" }, chiRate: 25, chiEstimate: 500 });
+  const { popup, context, userDataDir } = await openDirectSend(rpc);
+  try {
+    const amount = popup.locator("#simple-amount");
+    await amount.pressSequentially("1,5");
+    await expect(amount).toHaveValue("1.5");
+
+    const copied = popup.locator("#simple-to");
+    await copied.fill("1,000");
+    await copied.press("ControlOrMeta+a");
+    await copied.press("ControlOrMeta+x");
+    await amount.press("ControlOrMeta+a");
+    await amount.press("ControlOrMeta+v");
+    await expect(amount).toHaveValue("1,000");
+    await copied.fill("b".repeat(64));
+    await popup.getByRole("button", { name: "Review" }).click();
+    await expect(popup.locator(".flash-toast")).toContainText("Use a point for decimals, like 1.5, and no commas.");
   } finally {
     await cleanupExtension(context, userDataDir);
     await rpc.close();

@@ -1,5 +1,5 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { fixed, normalizeXianRecipient, xianName, XianClient, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
+import { fixed, normalizeXianRecipient, typeCommasAsPoints, xianName, XianClient, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
 import {
   assertRpcTransportAllowed,
   formatChiWithXianCost,
@@ -57,6 +57,7 @@ const root = appRoot;
 const toastRoot = document.createElement("div");
 toastRoot.id = "toast-root";
 document.body.appendChild(toastRoot);
+typeCommasAsPoints(document);
 
 /* ── Types ─────────────────────────────────────────────────── */
 
@@ -191,7 +192,7 @@ import {
   deadlineFromNow,
   minReceived,
   amountError,
-  AMOUNT_HINT,
+  amountHint,
   runtimeFixedFromString,
   sortedDexTokens,
   tradeAction,
@@ -2154,7 +2155,7 @@ function renderSimpleSend(state: PopupRuntimeState): string {
       </label>
       <div class="amount-panel">
         <div class="amount-panel-line">
-          <input id="simple-amount" class="amount-input" type="number" min="0" step="any" value="${escapeAttribute(simpleAmount)}" placeholder="0" aria-label="Amount" />
+          <input id="simple-amount" class="amount-input" type="text" inputmode="decimal" autocomplete="off" value="${escapeAttribute(simpleAmount)}" placeholder="0" aria-label="Amount" />
           ${renderTokenButton({ ...asset, symbol, tracked: true }, "data-toggle-token-picker")}
           <input type="hidden" id="simple-token" value="${escapeAttribute(simpleToken)}" />
         </div>
@@ -2218,7 +2219,7 @@ async function reviewSimpleSend(
   }
   const amount = parseRuntimeNumberInput(simpleAmount);
   if (amount == null || !isPositiveRuntimeAmount(amount)) {
-    setFlash(AMOUNT_HINT, "warning");
+    setFlash(amountHint(simpleAmount), "warning");
     render(activeState);
     return;
   }
@@ -2321,6 +2322,8 @@ function renderArgValueInput(arg: TxArg): string {
       return `<input type="datetime-local" class="arg-value" value="${escapeAttribute(arg.value)}" />`;
     case "timedelta":
       return `<input type="number" class="arg-value" value="${escapeAttribute(arg.value)}" placeholder="seconds" />`;
+    case "decimal":
+      return `<input class="arg-value" data-decimal value="${escapeAttribute(arg.value)}" placeholder="value" />`;
     case "dict":
       return `<input class="arg-value" value="${escapeAttribute(arg.value)}" placeholder='{"key": "value"}' />`;
     case "list":

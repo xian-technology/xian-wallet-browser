@@ -119,12 +119,14 @@ describe("popup DEX helpers", () => {
     expect(runtimeFixedFromString(exact)).toEqual({ __fixed__: exact });
     expect(runtimeFixedFromString("1e-31")).toBeNull();
     expect(runtimeFixedFromString("1,000")).toBeNull();
-    expect(runtimeFixedFromString("1,5")).toEqual({ __fixed__: "1.5" });
+    expect(runtimeFixedFromString("1,5")).toBeNull();
+    expect(runtimeFixedFromString(" 1.5 ")).toEqual({ __fixed__: "1.5" });
     expect(runtimeFixedFromString("0.0000000000000000000000000000001")).toBeNull();
   });
 
   it("explains an amount it cannot read, but not one still being typed", () => {
-    expect(["1,000", "1.2.3", "-5"].map(amountError)).toEqual(Array(3).fill("Enter an amount like 1000 or 0.5."));
-    expect(["", "0,", "5.", "0,5", "0", "1000"].map(amountError)).toEqual(Array(6).fill(null));
+    expect(["1.2.3", "-5"].map(amountError)).toEqual(Array(2).fill("Enter an amount like 1000 or 0.5."));
+    expect(["1,000", "0,5", "1,"].map(amountError)).toEqual(Array(3).fill("Use a point for decimals, like 1.5, and no commas."));
+    expect(["", "0.", "5.", "0.5", "0", "1000"].map(amountError)).toEqual(Array(6).fill(null));
   });
 });

@@ -18,17 +18,15 @@ describe("runtime input parsing", () => {
 
   it("encodes decimal amounts as runtime fixed values", () => {
     expect(parseRuntimeNumberInput("12.5")).toEqual({ __fixed__: "12.5" });
-    expect(parseRuntimeNumberInput("12,5")).toEqual({ __fixed__: "12.5" });
+    expect(parseRuntimeNumberInput(" 12.5 ")).toEqual({ __fixed__: "12.5" });
     expect(isPositiveRuntimeAmount({ __fixed__: "12.5" })).toBe(true);
     expect(isPositiveRuntimeAmount({ __fixed__: "0" })).toBe(false);
   });
 
   // The wallet shows a balance of a thousand as "1,000", so that must not be read as 1.
-  it("refuses a comma that may separate thousands", () => {
-    expect(parseRuntimeNumberInput("1,000")).toBeNull();
-    expect(parseRuntimeNumberInput(" 12,345 ")).toBeNull();
-    expect(() => parseArgValue("999,999", "decimal")).toThrow("Enter a number.");
-    expect(parseRuntimeNumberInput("0,125")).toEqual({ __fixed__: "0.125" });
+  it.each(["1,000", " 12,345 ", "0,125", "1,5"])("refuses the comma in %j", (text) => {
+    expect(parseRuntimeNumberInput(text)).toBeNull();
+    expect(() => parseArgValue(text, "decimal")).toThrow("Use a point for decimals, like 1.5, and no commas.");
   });
 
   it("encodes typed decimal arguments as runtime fixed values", () => {

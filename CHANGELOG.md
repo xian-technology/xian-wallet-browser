@@ -32,7 +32,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
   `dict[str, int]` as a list or dict. They were sent as plain text.
 - The review of a very large whole number shows its digits, not the notation it
   is sent in.
-- An amount like "1,000" is refused. The wallet read it as 1, while it shows a
+- A comma typed into an amount shows as a point at once, and a pasted amount
+  with a comma is refused. The wallet read "1,000" as 1, while it shows a
   thousand the same way.
 - A transaction that gets lost on its way no longer blocks the account forever:
   after ten minutes the wallet can send again.
