@@ -6,14 +6,6 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
-### Fixed
-
-- An amount like "1,000" is refused. The wallet read it as 1, while it shows a
-  thousand the same way.
-- A transaction that gets lost on its way no longer blocks the account forever:
-  after ten minutes the wallet can send again.
-- A private payment that the node refuses no longer blocks private XIAN.
-
 ## 0.7.0 - 2026-12-25
 
 ### Added
@@ -40,3 +32,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
   `dict[str, int]` as a list or dict. They were sent as plain text.
 - The review of a very large whole number shows its digits, not the notation it
   is sent in.
+- An amount like "1,000" is refused. The wallet read it as 1, while it shows a
+  thousand the same way.
+- A transaction that gets lost on its way no longer blocks the account forever:
+  after ten minutes the wallet can send again.
+- A private payment that the node refuses no longer blocks private XIAN.
