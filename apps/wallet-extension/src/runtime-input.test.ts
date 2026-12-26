@@ -23,6 +23,14 @@ describe("runtime input parsing", () => {
     expect(isPositiveRuntimeAmount({ __fixed__: "0" })).toBe(false);
   });
 
+  // The wallet shows a balance of a thousand as "1,000", so that must not be read as 1.
+  it("refuses a comma that may separate thousands", () => {
+    expect(parseRuntimeNumberInput("1,000")).toBeNull();
+    expect(parseRuntimeNumberInput(" 12,345 ")).toBeNull();
+    expect(() => parseArgValue("999,999", "decimal")).toThrow("Enter a number.");
+    expect(parseRuntimeNumberInput("0,125")).toEqual({ __fixed__: "0.125" });
+  });
+
   it("encodes typed decimal arguments as runtime fixed values", () => {
     expect(parseArgValue("0.0001", "decimal")).toEqual({ __fixed__: "0.0001" });
     expect(parseArgValue("5", "decimal")).toEqual({ __fixed__: "5" });

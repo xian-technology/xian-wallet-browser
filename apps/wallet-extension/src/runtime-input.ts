@@ -1,4 +1,4 @@
-import { fixed, parseContractJson } from "@xian-tech/client";
+import { decimalText, fixed, parseContractJson } from "@xian-tech/client";
 
 export type RuntimeFixed = { __fixed__: string };
 type RuntimeBigInt = { __big_int__: string };
@@ -36,13 +36,9 @@ const DATETIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$
 const XIAN_ADDRESS_PATTERN = /^[0-9a-fA-F]{64}$/;
 const XIAN_CONTRACT_NAME_PATTERN = /^(?:currency|con_[a-z0-9_]+)$/;
 
-function normalizeDecimalText(value: string): string {
-  return value.trim().replace(",", ".");
-}
-
 function parseFixedInput(value: string): RuntimeFixed | null {
   try {
-    return fixed(normalizeDecimalText(value));
+    return fixed(decimalText(value));
   } catch {
     return null;
   }
@@ -67,7 +63,7 @@ export function parseIntegerInput(value: string): number | RuntimeBigInt | null 
 }
 
 export function parseRuntimeNumberInput(value: string): RuntimeNumeric | null {
-  const trimmed = normalizeDecimalText(value);
+  const trimmed = decimalText(value);
   if (INTEGER_PATTERN.test(trimmed)) {
     return parseIntegerInput(trimmed);
   }

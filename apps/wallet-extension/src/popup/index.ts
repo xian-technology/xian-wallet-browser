@@ -190,6 +190,8 @@ import {
   buildDexQuote,
   deadlineFromNow,
   minReceived,
+  amountError,
+  AMOUNT_HINT,
   runtimeFixedFromString,
   sortedDexTokens,
   tradeAction,
@@ -2216,7 +2218,7 @@ async function reviewSimpleSend(
   }
   const amount = parseRuntimeNumberInput(simpleAmount);
   if (amount == null || !isPositiveRuntimeAmount(amount)) {
-    setFlash("Enter a valid amount.", "warning");
+    setFlash(AMOUNT_HINT, "warning");
     render(activeState);
     return;
   }
@@ -2527,7 +2529,7 @@ function currentTradeQuote(): {
   }
   const amount = runtimeFixedFromString(tradeAmount);
   if (!amount || amount.__fixed__ === "0") {
-    return { quote: null, error: null };
+    return { quote: null, error: amountError(tradeAmount) };
   }
   if (!tradeFromToken || !tradeToToken) {
     return { quote: null, error: "Select both tokens." };

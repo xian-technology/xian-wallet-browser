@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- An amount like "1,000" is refused. The wallet read it as 1, while it shows a
+  thousand the same way.
 - A transaction that gets lost on its way no longer blocks the account forever:
   after ten minutes the wallet can send again.
 - A private payment that the node refuses no longer blocks private XIAN.
