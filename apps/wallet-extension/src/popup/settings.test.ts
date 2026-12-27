@@ -54,6 +54,8 @@ describe("settingsGroups", () => {
   });
 
   it("offers only what this wallet has", () => {
+    expect(row("Change keys")).toMatchObject({ target: { href: "protect.html#keys" } });
+    expect(row("Change keys", { hasRecoveryPhrase: false })).toBeUndefined();
     expect(row("Recovery phrase", { hasRecoveryPhrase: false })).toBeUndefined();
     expect(row("Private key")).toBeDefined();
     expect(row("Private key", { hasPrivateKey: false })).toBeUndefined();

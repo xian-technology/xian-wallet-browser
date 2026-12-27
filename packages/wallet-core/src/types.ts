@@ -201,6 +201,13 @@ export type WalletUpgrade = import("@xian-tech/client").AccountUpgradeStatus & {
   error?: string;
 };
 
+/** The active account on its way to other keys than those of the recovery phrase, see `KeyChangeStatus`. */
+export type WalletKeyChange = import("@xian-tech/client").KeyChangeStatus & {
+  publicKey: string;
+  /** Why the network did not take it, once. */
+  error?: string;
+};
+
 export interface WalletConnectedDappMetadata {
   name?: string;
   iconUrl?: string;

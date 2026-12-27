@@ -35,6 +35,11 @@ function walletHandlers({ controller, getPopupRuntimeState }: RuntimeHandlerCont
     wallet_confirm_upgrade_backup: (message) =>
       controller.confirmUpgradeBackup(message.backup, message.password),
     wallet_send_upgrade: (message) => controller.sendUpgrade(message.cost),
+    wallet_get_key_change: () => controller.getKeyChange(),
+    wallet_save_key_change_backup: (message) => controller.saveKeyChangeBackup(message.password),
+    wallet_confirm_key_change: (message) => controller.confirmKeyChange(message.file, message.password),
+    wallet_send_key_change: (message) => controller.sendKeyChange(message.cost),
+    wallet_open_changed_keys: (message) => controller.openChangedKeys(message.file, message.password),
     wallet_add_account: () => controller.addAccount(),
     wallet_switch_account: (message) => controller.switchAccount(message.index, message.address),
     wallet_rename_account: (message) =>

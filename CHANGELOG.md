@@ -34,6 +34,12 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
   and requests of sites say so and lead to this step.
 - **Settings, Hybrid account keys** reads the file that was saved under "Protect your
   account", to change, recover or restore the keys of that account.
+- **Settings, Change keys** gives an account of the recovery phrase other keys, for somebody who
+  fears that another person saw the words. The address stays, no old backup file is needed, and the
+  wallet opens the new file before it sends anything. The page says first that a new wallet is
+  the safer way, because all other accounts of the same words stay open.
+- If the keys of an account were changed in another wallet, the page that says so opens the
+  backup file at once. The account keeps its name and its place.
 
 ### Changed
 

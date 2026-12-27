@@ -317,6 +317,8 @@ export async function startMockRpcServer(options?: {
   accountRegistry?: true | "strict";
   /** Addresses of the old network that may get new keys. Needs the strict registry. */
   oldAddresses?: string[];
+  /** Public keys of accounts that have sent something before. Needs the strict registry. */
+  accountRecords?: Record<string, unknown>;
   chainId?: string;
   contractIrs?: Record<string, string | null>;
   contractMethods?: Record<
@@ -422,11 +424,12 @@ export async function startMockRpcServer(options?: {
           json(response, 200, { result: { response: { code: 0, value: base64(JSON.stringify(policy)) } } });
           return;
         }
-        if (options?.oldAddresses && queryPath.startsWith("/get/_accounts.")) {
+        if ((options?.oldAddresses || options?.accountRecords) && queryPath.startsWith("/get/_accounts.")) {
           const [variable, address = ""] = queryPath.slice("/get/_accounts.".length).split(":") as [string, string?];
-          const record = broadcastTransactions.findLast(({ payload }) => payload.function === "enroll" && payload.sender === address)?.payload.kwargs.record;
+          const record = broadcastTransactions.findLast(({ payload }) => payload.contract === "_accounts" && payload.sender === address)?.payload.kwargs.record
+            ?? options.accountRecords?.[address];
           const value = variable === "legacy"
-            ? options.oldAddresses.includes(address) ? "True" : null
+            ? options.oldAddresses?.includes(address) ? "True" : null
             : variable === "records" && record ? JSON.stringify(record) : null;
           json(response, 200, { result: { response: { code: 0, value: value === null ? "AA==" : base64(value) } } });
           return;

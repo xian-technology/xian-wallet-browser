@@ -121,6 +121,9 @@ export function settingsGroups(model: SettingsModel): SettingsGroup[] {
           icon: ICONS.timer,
           target: { toggle: "autoLock", on: model.autoLock }
         },
+        ...(model.hasRecoveryPhrase
+          ? [{ title: "Change keys", note: "If somebody saw your recovery phrase", icon: ICONS.key, target: { href: "protect.html#keys" } }]
+          : []),
         pageRow("hybrid", ICONS.shieldCheck)
       ]
     },

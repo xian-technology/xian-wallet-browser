@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { ACCOUNT_TEXT, AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, XianAccount, accountWith, askNetwork, canonicalAccountJson, freePlace, missingAddressText, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, upgradeNotice, withNetworkFacts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
+import { ACCOUNT_TEXT, AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, XianAccount, accountWith, askNetwork, canonicalAccountJson, exportAccountMaster, freePlace, missingAddressText, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, upgradeNotice, withNetworkFacts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -106,6 +106,7 @@ import type {
   WalletActivityScope,
   WalletBackup,
   WalletBackupPayload,
+  WalletKeyChange,
   WalletUpgrade,
   WalletControllerStore,
   WalletCreateResult,
@@ -482,6 +483,8 @@ function numberFromUnknown(value: unknown, fallback = 0): number {
   }
   return fallback;
 }
+
+type NewKeysStep = (vault: AccountUpgradeVault, address: string) => Promise<void>;
 
 function assertNewPassword(password: string): void {
   if (password.length < MIN_WALLET_PASSWORD_LENGTH) {
@@ -1601,8 +1604,50 @@ export class WalletController {
     return this.runUpgrade((vault, address) => vault.sendUpgrade(address, this.unlockedPrivateKey!, cost));
   }
 
+  /** Whether the active account can get other keys than those of the recovery phrase, and goes on where that stopped. */
+  getKeyChange(): Promise<WalletKeyChange> {
+    return this.runKeyChange((vault, address) => vault.resendUpgrade(address), true);
+  }
+
+  /** The master backup file with the other keys. */
+  async saveKeyChangeBackup(password: string): Promise<string> {
+    assertNewPassword(password);
+    let file = "";
+    await this.runKeyChange(async (vault, address) => { file = await exportAccountMaster(await vault.prepareKeyChange(address), password); });
+    return file;
+  }
+
+  /** The file that the holder opened again. */
+  confirmKeyChange(file: string, password: string): Promise<WalletKeyChange> {
+    return this.runKeyChange((vault, address) => vault.confirmKeyChange(address, file, password));
+  }
+
+  /** Signs with the authority of the recovery phrase and sends, for the cost that the holder saw. */
+  sendKeyChange(cost: string): Promise<WalletKeyChange> {
+    return this.runKeyChange((vault, address) => vault.sendKeyChange(address, cost));
+  }
+
+  /** Takes the current keys of the active account from the file that was saved when they were changed. */
+  openChangedKeys(file: string, password: string): Promise<WalletUpgrade> {
+    return this.runUpgrade((vault, address) => vault.openFile(address, file, password, decryptWalletBackup));
+  }
+
+  private runUpgrade(step: NewKeysStep, tell = false): Promise<WalletUpgrade> {
+    return this.runNewKeys(step, tell, async (vault, address, accounts) => {
+      const status = await vault.upgradeStatus(address);
+      const others = status.state === "none" ? [] : await vault.waitingAccounts(accounts.map(({ publicKey }) => publicKey).filter((key) => key !== address));
+      return { others: accounts.filter(({ publicKey }) => others.includes(publicKey)).map(({ name }) => name), ...status };
+    });
+  }
+
+  private runKeyChange(step: NewKeysStep, tell = false): Promise<WalletKeyChange> {
+    return this.runNewKeys(step, tell, (vault, address) => vault.keyChangeStatus(address));
+  }
+
   /** `tell`: a refusal by the network is part of the answer, not an error, as long as the holder can try again. */
-  private runUpgrade(step: (vault: AccountUpgradeVault, address: string) => Promise<void>, tell = false): Promise<WalletUpgrade> {
+  private runNewKeys<S extends { state: string }>(
+    step: NewKeysStep, tell: boolean, look: (vault: AccountUpgradeVault, address: string, accounts: WalletAccount[]) => Promise<S>
+  ): Promise<S & { publicKey: string; error?: string }> {
     return this.runAutomaticSendExclusive("hybrid-vault", async () => {
       const { state } = await this.meetNetwork();
       const client = this.currentClient(state, { fresh: true }), address = this.requireAddress(state);
@@ -1612,10 +1657,8 @@ export class WalletController {
         if (tell && cause instanceof UpgradeError) return cause.message;
         throw cause;
       });
-      const status = await vault.upgradeStatus(address);
-      const accounts = this.requireAccounts(state);
-      const others = status.state === "none" ? [] : await vault.waitingAccounts(accounts.map(({ publicKey }) => publicKey).filter((key) => key !== address));
-      return { publicKey: address, others: accounts.filter(({ publicKey }) => others.includes(publicKey)).map(({ name }) => name), ...status, ...(error && status.state === "open" ? { error } : {}) };
+      const status = await look(vault, address, this.requireAccounts(state));
+      return { publicKey: address, ...status, ...(error && status.state === "open" ? { error } : {}) };
     });
   }
 

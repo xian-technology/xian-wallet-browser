@@ -299,6 +299,29 @@ export interface WalletSendUpgradeRuntimeMessage {
   cost: string;
 }
 
+/** The active account on its way to other keys, see `WalletKeyChange`. */
+export interface WalletGetKeyChangeRuntimeMessage {
+  type: "wallet_get_key_change";
+}
+
+export interface WalletSaveKeyChangeBackupRuntimeMessage {
+  type: "wallet_save_key_change_backup";
+  password: string;
+}
+
+export interface WalletSendKeyChangeRuntimeMessage {
+  type: "wallet_send_key_change";
+  /** In XIAN, as the holder saw it. */
+  cost: string;
+}
+
+/** The master backup file of the active account: opened again before its keys change, or opened to use them here. */
+export interface WalletKeyFileRuntimeMessage {
+  type: "wallet_confirm_key_change" | "wallet_open_changed_keys";
+  file: string;
+  password: string;
+}
+
 export interface WalletImportBackupRuntimeMessage {
   type: "wallet_import_backup";
   backup: WalletBackup;
@@ -406,6 +429,10 @@ export type RuntimeMessage =
   | WalletSaveUpgradeBackupRuntimeMessage
   | WalletConfirmUpgradeBackupRuntimeMessage
   | WalletSendUpgradeRuntimeMessage
+  | WalletGetKeyChangeRuntimeMessage
+  | WalletSaveKeyChangeBackupRuntimeMessage
+  | WalletSendKeyChangeRuntimeMessage
+  | WalletKeyFileRuntimeMessage
   | WalletExportRuntimeMessage
   | WalletImportBackupRuntimeMessage
   | WalletRevealMnemonicRuntimeMessage

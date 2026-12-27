@@ -34,6 +34,11 @@ const CONTROLLER_METHODS = [
   "getStakingRewards",
   "getStakeToFetch",
   "getUpgrade",
+  "getKeyChange",
+  "saveKeyChangeBackup",
+  "confirmKeyChange",
+  "sendKeyChange",
+  "openChangedKeys",
   "saveUpgradeBackup",
   "confirmUpgradeBackup",
   "sendUpgrade",
@@ -334,6 +339,11 @@ const CONTROLLER_PASSTHROUGH = {
     [{ version: 3 }, "pw"]
   ],
   wallet_send_upgrade: [{ type: "wallet_send_upgrade", cost: "8.192" }, "sendUpgrade", ["8.192"]],
+  wallet_get_key_change: [{ type: "wallet_get_key_change" }, "getKeyChange", []],
+  wallet_save_key_change_backup: [{ type: "wallet_save_key_change_backup", password: "pw" }, "saveKeyChangeBackup", ["pw"]],
+  wallet_confirm_key_change: [{ type: "wallet_confirm_key_change", file: "{}", password: "pw" }, "confirmKeyChange", ["{}", "pw"]],
+  wallet_send_key_change: [{ type: "wallet_send_key_change", cost: "8.192" }, "sendKeyChange", ["8.192"]],
+  wallet_open_changed_keys: [{ type: "wallet_open_changed_keys", file: "{}", password: "pw" }, "openChangedKeys", ["{}", "pw"]],
   wallet_add_account: [{ type: "wallet_add_account" }, "addAccount", []],
   wallet_switch_account: [{ type: "wallet_switch_account", index: 2, address: "a" }, "switchAccount", [2, "a"]],
   wallet_rename_account: [
@@ -380,7 +390,7 @@ describe("background runtime message listener", () => {
     expect(everyTypePinned).toBe(true);
     const passthrough = Object.keys(CONTROLLER_PASSTHROUGH);
     expect(passthrough.filter((type) => (DEDICATED as readonly string[]).includes(type))).toEqual([]);
-    expect(passthrough.length + DEDICATED.length).toBe(58);
+    expect(passthrough.length + DEDICATED.length).toBe(63);
   });
 
   it.each(Object.entries(CONTROLLER_PASSTHROUGH))(
