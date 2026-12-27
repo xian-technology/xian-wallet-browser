@@ -1492,7 +1492,7 @@ describe("@xian-tech/wallet-core controller", () => {
     it.each([
       ["parameters nobody reads", "id", { method: "xian_requestAccounts", params: ["\u0000".repeat(5000)] }, /connection request takes no data/],
       ["fields nobody reads", "id", { method: "xian_requestAccounts", note: "x".repeat(5000) }, /connection request takes no data/],
-      ["a huge id", "x".repeat(5000), { method: "xian_requestAccounts" }, /request id must be a text/],
+      ["a huge id", "x".repeat(257), { method: "xian_requestAccounts" }, /request id must be a text/],
       ["an id that hides its size", ["x".repeat(5000)] as unknown as string, { method: "xian_requestAccounts" }, /request id must be a text/]
     ])("keeps nothing of a stranger's connection request with %s", async (_case, id, request, message) => {
       const { store, controller } = await connected();
@@ -1502,7 +1502,7 @@ describe("@xian-tech/wallet-core controller", () => {
       });
       expect(Object.keys(store.currentRequests())).toEqual(["connect"]);
       expect(store.currentApprovals()).toEqual({});
-      await expect(controller.startProviderRequest("fine", stranger, { method: "xian_requestAccounts", params: [{}] }))
+      await expect(controller.startProviderRequest("f".repeat(256), stranger, { method: "xian_requestAccounts", params: [{}] }))
         .resolves.toMatchObject({ status: "pending" });
     });
 
