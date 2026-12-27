@@ -1487,7 +1487,7 @@ export class WalletController {
     return this.runUpgrade((vault, address) => vault.sendUpgrade(address, this.unlockedPrivateKey!, cost));
   }
 
-  /** `tell`: a refusal by the network is part of the answer, not an error. */
+  /** `tell`: a refusal by the network is part of the answer, not an error, as long as the holder can try again. */
   private runUpgrade(step: (vault: AccountUpgradeVault, address: string) => Promise<void>, tell = false): Promise<WalletUpgrade> {
     return this.runAutomaticSendExclusive("hybrid-vault", async () => {
       await this.requireUnlockedSessionKey();
@@ -1502,7 +1502,7 @@ export class WalletController {
       const status = await vault.upgradeStatus(address);
       const accounts = this.requireAccounts(state);
       const others = status.state === "none" ? [] : await vault.waitingAccounts(accounts.map(({ publicKey }) => publicKey).filter((key) => key !== address));
-      return { publicKey: address, others: accounts.filter(({ publicKey }) => others.includes(publicKey)).map(({ name }) => name), ...status, ...(error ? { error } : {}) };
+      return { publicKey: address, others: accounts.filter(({ publicKey }) => others.includes(publicKey)).map(({ name }) => name), ...status, ...(error && status.state === "open" ? { error } : {}) };
     });
   }
 

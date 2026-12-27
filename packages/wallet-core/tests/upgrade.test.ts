@@ -146,6 +146,17 @@ describe("the way of an old account to its new keys", { timeout: 60_000 }, () =>
     expect(world.sent).toHaveLength(3);
   });
 
+  it("does not ask to try again when the network refused because the time is over", async () => {
+    const world = await imported();
+    await world.saveBackup();
+    await world.wallet.sendUpgrade("8.192");
+    world.policy = { version: 2, transition_chi: 4096, enrollment_open: false };
+    world.receipts.set(prepareTransaction(world.sent[0]!).txHash, { success: false, message: "legacy enrollment is unavailable" });
+    const upgrade = await world.wallet.getUpgrade();
+    expect(upgrade).toMatchObject({ state: "closed" });
+    expect(upgrade).not.toHaveProperty("error");
+  });
+
   it("does not take a backup of another wallet or one from before the new keys", async () => {
     const world = await imported();
     const early = await world.wallet.exportWallet(FILE_PASSWORD);
