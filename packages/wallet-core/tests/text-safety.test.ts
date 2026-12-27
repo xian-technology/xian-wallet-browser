@@ -15,4 +15,19 @@ describe("hidden character reveal", () => {
       }
     }
   });
+
+  // A site could push the rest of a message out of the visible part.
+  it.each([
+    ["Sign in.\n" + "\n".repeat(40) + "Pay Mallory", "Sign in. [41 blank characters] Pay Mallory"],
+    ["Sign in." + "\u00a0".repeat(3000) + "Pay Mallory", "Sign in. [3000 blank characters] Pay Mallory"],
+    ["Sign in." + " \n\t".repeat(5) + "Pay Mallory", "Sign in. [15 blank characters] Pay Mallory"],
+    ["Sign in." + " ".repeat(40) + "Pay Mallory", "Sign in. [40 blank characters] Pay Mallory"]
+  ])("marks a blank that could hide what follows", (text, shown) => {
+    expect(revealHiddenCharacters(text)).toBe(shown);
+  });
+
+  it("keeps ordinary paragraphs and indentation", () => {
+    const text = "one\n\n\n\n  two\n" + " ".repeat(38) + "three";
+    expect(revealHiddenCharacters(text)).toBe(text);
+  });
 });

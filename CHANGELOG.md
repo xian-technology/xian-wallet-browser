@@ -24,6 +24,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- A request shows how long a blank in its text is. A site could push the rest of
+  a message out of sight with empty lines or spaces.
 - Built with the current Xian SDK.
 - A new hybrid account is no longer called "Recovered account".
 - Picking another token or contact while a send is being prepared cancels that
