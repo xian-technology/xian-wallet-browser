@@ -1489,6 +1489,23 @@ describe("@xian-tech/wallet-core controller", () => {
       expect(store.currentApprovals()).toEqual({});
     });
 
+    it.each([
+      ["parameters nobody reads", "id", { method: "xian_requestAccounts", params: ["\u0000".repeat(5000)] }, /connection request takes no data/],
+      ["fields nobody reads", "id", { method: "xian_requestAccounts", note: "x".repeat(5000) }, /connection request takes no data/],
+      ["a huge id", "x".repeat(5000), { method: "xian_requestAccounts" }, /request id must be a text/],
+      ["an id that hides its size", ["x".repeat(5000)] as unknown as string, { method: "xian_requestAccounts" }, /request id must be a text/]
+    ])("keeps nothing of a stranger's connection request with %s", async (_case, id, request, message) => {
+      const { store, controller } = await connected();
+      const stranger = "https://stranger.example";
+      await expect(controller.startProviderRequest(id, stranger, request)).resolves.toMatchObject({
+        status: "rejected", error: { message: expect.stringMatching(message) }
+      });
+      expect(Object.keys(store.currentRequests())).toEqual(["connect"]);
+      expect(store.currentApprovals()).toEqual({});
+      await expect(controller.startProviderRequest("fine", stranger, { method: "xian_requestAccounts", params: [{}] }))
+        .resolves.toMatchObject({ status: "pending" });
+    });
+
     it("drops answers no page collected once a later request is reviewed", async () => {
       const { store, controller, advance } = await connected();
       const message = { method: "xian_signMessage", params: [{ message: "hello" }] };

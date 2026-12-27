@@ -56,7 +56,7 @@ import {
 } from "@xian-tech/provider";
 
 import { approvalKindFromMethod, buildApprovalView } from "./approvals.js";
-import { UNCOLLECTED_ANSWER_TTL_MS, plainProviderRequest } from "./provider-request.js";
+import { UNCOLLECTED_ANSWER_TTL_MS, assertRequestId, plainProviderRequest } from "./provider-request.js";
 import { assertSimulationSucceeds } from "./simulation.js";
 import {
   DEFAULT_NETWORK_PRESETS,
@@ -4432,6 +4432,7 @@ export class WalletController {
     // Only a request that waits for the user is stored. An answer given here
     // goes straight back to the page, which never asks for it again.
     try {
+      assertRequestId(requestId);
       const existing = await this.store.loadRequestState(requestId);
       if (existing) {
         return await this.repeatedRequestResult(existing, origin);

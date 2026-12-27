@@ -24,6 +24,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- A site that is not connected could fill half of the wallet's storage with one
+  connection request. Such a request may now be at most 1,024 characters, and
+  the wallet has no storage limit any more.
 - A token logo on the chain comes before one on a server, whose owner would see
   who opens the wallet.
 - A balance that cannot be read shows as unknown, not as 0, and no longer says

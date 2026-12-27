@@ -33,6 +33,7 @@
     "sidePanel",
     "storage",
     "tabs",
+    "unlimitedStorage",
     "windows"
   ],
   "host_permissions": [

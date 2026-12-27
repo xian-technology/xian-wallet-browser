@@ -3,6 +3,9 @@ import type { XianProviderRequest } from "@xian-tech/provider";
 
 /** Several times the largest contract deployment the chain accepts. */
 const MAX_REQUEST_CHARACTERS = 1024 * 1024;
+/** Any site may ask to connect, and the wallet keeps the question. Nothing in it is read. */
+const MAX_CONNECT_CHARACTERS = 1024;
+const MAX_ID_CHARACTERS = 256;
 
 /** How long an answer waits for the page that asked; pages poll twice a second. */
 export const UNCOLLECTED_ANSWER_TTL_MS = 10 * 60 * 1000;
@@ -39,8 +42,18 @@ export function plainProviderRequest(request: XianProviderRequest): XianProvider
   const plain = plainValue(request) as XianProviderRequest;
   const text = JSON.stringify(plain, (_key, value: unknown) =>
     typeof value === "bigint" ? value.toString() : value);
+  if (plain.method === "xian_requestAccounts" && text.length > MAX_CONNECT_CHARACTERS) {
+    throw new RangeError("a connection request takes no data, and this one brings too much");
+  }
   if (text.length > MAX_REQUEST_CHARACTERS) {
     throw new RangeError("provider request is too large");
   }
   return plain;
+}
+
+/** Pages choose the id that their question is kept under. */
+export function assertRequestId(id: unknown): void {
+  if (typeof id !== "string" || id.length > MAX_ID_CHARACTERS) {
+    throw new RangeError(`provider request id must be a text of at most ${MAX_ID_CHARACTERS} characters`);
+  }
 }
