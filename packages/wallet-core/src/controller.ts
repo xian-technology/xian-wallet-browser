@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, canonicalAccountJson, isListedAccount, listedAccounts, upgradeNotice, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccount, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture } from "@xian-tech/client";
+import { AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, canonicalAccountJson, listedAccounts, upgradeNotice, withOldAccount, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -469,17 +469,6 @@ function assertNewPassword(password: string): void {
   if (password.length < MIN_WALLET_PASSWORD_LENGTH) {
     throw new Error(`The password needs at least ${MIN_WALLET_PASSWORD_LENGTH} characters.`);
   }
-}
-
-/** Adds an account that a network lists, if the wallet does not have it. */
-function withFoundAccount(accounts: WalletAccount[], found: OldAccount & { encryptedPrivateKey: string }): WalletAccount[] {
-  if (accounts.some(({ publicKey }) => publicKey === found.address)) return accounts;
-  const free = (index: number) => accounts.every((account) => account.index !== index);
-  // Today's derivation keeps its number, so that "Add account" never makes the same one again.
-  const index = found.current && free(found.account) ? found.account : Math.max(...accounts.map((account) => account.index)) + 1;
-  let number = accounts.length + 1;
-  while (accounts.some(({ name }) => name === `Account ${number}`)) number++;
-  return [...accounts, { index, publicKey: found.address, encryptedPrivateKey: found.encryptedPrivateKey, name: `Account ${number}` }];
 }
 
 /** The node answers a question about a contract it does not have with nothing, not with an error. */
@@ -1475,9 +1464,7 @@ export class WalletController {
 
   /** Where the active account stands on its way to new keys, and goes on where it stopped. */
   getUpgrade(): Promise<WalletUpgrade> {
-    return this.runUpgrade(async (vault, address) => {
-      if ((await vault.upgradeStatus(address)).state === "sent") await vault.resendUpgrade(address);
-    }, true);
+    return this.runUpgrade((vault, address) => vault.resendUpgrade(address), true);
   }
 
   /** A backup file of the whole wallet with the new keys of the active account. */
@@ -1512,18 +1499,10 @@ export class WalletController {
         throw cause;
       });
       const status = await vault.upgradeStatus(address);
-      const others = status.state === "none" ? [] : await this.accountsToUpgrade(state, vault, client);
-      return { publicKey: address, others, ...status, ...(error ? { error } : {}) };
+      const accounts = this.requireAccounts(state);
+      const others = status.state === "none" ? [] : await vault.waitingAccounts(accounts.map(({ publicKey }) => publicKey).filter((key) => key !== address));
+      return { publicKey: address, others: accounts.filter(({ publicKey }) => others.includes(publicKey)).map(({ name }) => name), ...status, ...(error ? { error } : {}) };
     });
-  }
-
-  /** The names of the other accounts that still need their new keys. */
-  private async accountsToUpgrade(state: StoredWalletState, vault: AccountUpgradeVault, client: WalletNetworkClient): Promise<string[]> {
-    const names: string[] = [];
-    for (const { publicKey, name } of this.requireAccounts(state)) {
-      if (publicKey !== state.publicKey && await isListedAccount(client as OldAccountClient, publicKey) && !(await vault.record(publicKey))) names.push(name);
-    }
-    return names;
   }
 
   /**
@@ -1544,7 +1523,7 @@ export class WalletController {
       ({ ...account, encryptedPrivateKey: await encryptPrivateKeyWithSessionKey(account.privateKey, sessionKey) })));
     const next = await this.updateWalletState((current) => {
       if (this.accountContext(current) !== this.accountContext(state)) throw new Error("wallet changed while looking for its accounts");
-      const accounts = found.reduce(withFoundAccount, this.requireAccounts(current));
+      const accounts = found.reduce(withOldAccount, this.requireAccounts(current));
       const wallet = { ...current, accounts, searchedChainIds: [...(current.searchedChainIds ?? []), chainId] };
       const first = shown.state === "unlisted" && accounts.find(({ publicKey }) => publicKey === listed[0]?.address);
       return first ? selectAccountInWallet(wallet, first) : wallet;
