@@ -77,13 +77,18 @@ export class StakingPage extends StepPage<StakingStep> {
   }
 
   /** The network sets a date with one of the next blocks, and a date that comes changes the page. */
-  private waitForDates({ leaving }: StakingOverview): void {
+  private waitForDates(overview: StakingOverview): void {
+    const { leaving } = overview;
     if (leaving.some(({ free }) => free === null)) {
       this.later(() => void this.load(), DATE_DELAY_MS);
       return;
     }
     const waits = leaving.map(({ free }) => free! - Date.now()).filter((wait) => wait > 0 && wait < LONGEST_WAIT_MS);
-    if (waits.length > 0) this.later(() => this.host.draw(), Math.min(...waits));
+    if (waits.length === 0) return;
+    this.later(() => {
+      this.host.draw();
+      this.waitForDates(overview);
+    }, Math.min(...waits));
   }
 
   back(): void {
@@ -168,7 +173,7 @@ export class StakingPage extends StepPage<StakingStep> {
       this.show(step);
       allowed = this.isAllowed(action.amount);
     }, step);
-    if (!allowed || this.step !== step) return;
+    if (!allowed) return;
     this.show(from);
     await this.review(action);
   }

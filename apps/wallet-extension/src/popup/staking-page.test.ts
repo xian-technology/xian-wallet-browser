@@ -199,6 +199,17 @@ describe("taking out", () => {
     expect(page.model().overview?.leaving).toEqual([]);
   });
 
+  it("redraws for every date that comes while the page is open", async () => {
+    const { chain, page, host } = network();
+    chain.overview!.leaving = [30_000, 60_000].map((wait, id) => ({ id, validator: validator(BERLIN), amount: "5", free: Date.now() + wait, days: 14, own: false }));
+    await page.open();
+    const draws = host.draw.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(host.draw.mock.calls.length).toBe(draws + 1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(host.draw.mock.calls.length).toBe(draws + 2);
+  });
+
   it("does not wait for a date that is weeks away: a timer cannot count that far", async () => {
     const { chain, page } = network();
     chain.overview!.leaving = [{ id: 7, validator: validator(BERLIN), amount: "5", free: Date.now() + 40 * DAY, days: 40, own: false }];
@@ -293,7 +304,7 @@ describe("when something goes wrong", () => {
   });
 
   it("reads again after a refusal, so the amount on the page is the current one", async () => {
-    const { page, hold, answers } = network();
+    const { page, hold, answers, said } = network();
     hold("50");
     await page.open();
     page.openValidator(BERLIN);
@@ -301,6 +312,10 @@ describe("when something goes wrong", () => {
     hold("47.5");
     await page.review({ kind: "takeOut", validator: BERLIN, amount: "50" });
     expect(page.model().overview?.positions[0]?.amount).toBe("47.5");
+    // Any other error is shown as it is.
+    answers.wallet_estimate_transaction = () => { throw new Error("The node does not answer."); };
+    await page.review({ kind: "takeOut", validator: BERLIN, amount: "1" });
+    expect(said.at(-1)).toBe("The node does not answer.");
   });
 
   it("sends nothing from a locked wallet", async () => {

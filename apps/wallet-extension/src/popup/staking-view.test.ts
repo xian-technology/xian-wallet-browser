@@ -84,7 +84,7 @@ describe("the overview", () => {
     expect(text.match(/5\.5 XIAN Free on/g)).toHaveLength(25);
     expect(text).toContain("35 more");
     expect(html).toContain("data-staking-more");
-    expect(draw({ at: "list" }, { overview: overview({ leaving: entries }), limit: 75 }).html).not.toContain("data-staking-more");
+    expect(draw({ at: "list" }, { overview: overview({ leaving: entries }), limit: 60 }).html).not.toContain("data-staking-more");
   });
 
   it("shows a validator's own stake without actions", () => {
@@ -173,6 +173,17 @@ describe("the amount", () => {
 });
 
 describe("before the wallet signs", () => {
+  it("nothing can be pressed twice", () => {
+    const action = { kind: "stake" as const, validator: BERLIN, amount: "100" };
+    const staked = overview({ positions: [position()], leaving: [leaving({ free: Date.now() - 1 })] });
+    for (const [mark, html] of [
+      ["data-stake-allow", draw({ at: "allow", action, from: { at: "list" } }, { busy: true }).html],
+      ["data-stake-send", review(action, staked, { busy: true }).html],
+      ["data-stake-fetch", draw({ at: "list" }, { overview: staked, busy: true }).html],
+      ["data-stake-out", draw({ at: "validator", account: BERLIN }, { overview: staked, busy: true }).html]
+    ] as const) expect(html).toMatch(new RegExp(`${mark}[^>]*\\bdisabled`));
+  });
+
   it("staking shows the time, the risk, the fees and what stays, in both steps", () => {
     const action = { kind: "stake" as const, validator: BERLIN, amount: "100" };
     const first = draw({ at: "allow", action, from: { at: "list" } });
