@@ -655,7 +655,7 @@ export async function reserveSendNonce(key: string, txHash: string, committedNex
   await updateEnvelope((envelope) => {
     const now = Date.now();
     const held = Object.hasOwn(envelope.sendNonces, key) ? envelope.sendNonces[key] : undefined;
-    if (held && now - held.at < PENDING_SEND_MS) return envelope;
+    if (held && Math.abs(now - held.at) < PENDING_SEND_MS) return envelope;
     const sendNonces = { ...envelope.sendNonces };
     if (committedNextNonce !== undefined) {
       const [chain, sender] = JSON.parse(key) as [string, string, string];

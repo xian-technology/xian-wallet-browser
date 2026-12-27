@@ -24,6 +24,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- A clock that was set back no longer blocks sending after a lost transaction for
+  longer than ten minutes.
 - The wallet no longer replaces data that a newer version saved. It leaves the
   data alone and asks for the update.
 - A site that is not connected could fill half of the wallet's storage with one

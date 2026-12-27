@@ -112,6 +112,8 @@ describe("wallet-extension storage", () => {
       vi.advanceTimersByTime(1);
       await expect(reserveSendNonce(key, "SECOND")).resolves.toBe(true);
       await expect(reserveSendNonce(key, "THIRD")).resolves.toBe(false);
+      vi.setSystemTime(Date.now() - 24 * 60 * 60_000); // Somebody set the clock back.
+      await expect(reserveSendNonce(key, "THIRD")).resolves.toBe(true);
     } finally {
       vi.useRealTimers();
     }
