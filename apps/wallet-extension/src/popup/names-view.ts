@@ -4,7 +4,7 @@ import { formatChiWithXianCost, type ApprovalContext, type WalletName, type Wall
 
 import { renderAccountSeal } from "../shared/account-seal";
 import { renderSeal } from "../shared/brand";
-import { escapeHtml, formatBalance } from "../shared/format";
+import { escapeHtml, formatKnownBalance } from "../shared/format";
 import { ICONS } from "../shared/icons";
 import {
   renderAttributes,
@@ -240,7 +240,7 @@ function renderOffer(model: NamesModel, change: PaidNameChange): string {
         renderSummaryRow("Price", `${offer.price} XIAN`) +
           renderSummaryRow("Period", period(offer.days)) +
           renderSummaryRow("Yours until", day((owned?.expires ?? Date.now()) + offer.days * DAY_MS)) +
-          renderSummaryRow("You have", `${formatBalance(model.balance ?? "0", undefined)} XIAN`)
+          renderSummaryRow("You have", formatKnownBalance(model.balance, undefined, "XIAN"))
       )}
       ${renderOfferStep(offer, model.busy)}
     `

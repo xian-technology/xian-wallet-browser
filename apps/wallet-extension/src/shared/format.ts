@@ -105,6 +105,11 @@ export function formatBalance(
     : `${sign}${groupedInteger}`;
 }
 
+/** A balance for a line of text. One that could not be read is unknown, never 0. */
+export function formatKnownBalance(raw: string | null | undefined, decimals: number | undefined, symbol: string): string {
+  return raw == null ? "unknown" : `${formatBalance(raw, decimals)} ${symbol}`;
+}
+
 /** What fits an amount panel; the facts below it have the rest. */
 export function formatPanelAmount(value: string): string {
   const size = Number(value);

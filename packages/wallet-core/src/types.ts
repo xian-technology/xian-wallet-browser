@@ -295,7 +295,8 @@ export interface WalletDexTokenInfo {
   logoUrl: string | null;
   logoSvg: string | null;
   precision: number | null;
-  balance: string;
+  /** Null when it could not be read. */
+  balance: string | null;
   allowance: string;
   feeOnTransfer: boolean;
 }

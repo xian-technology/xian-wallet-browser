@@ -29,6 +29,7 @@ import {
   type WaitForTxOptions,
   type XianSigner,
   Ed25519Signer,
+  TokenNotFoundError,
   XianClient
 } from "@xian-tech/client";
 import {
@@ -473,9 +474,8 @@ async function assertContractExists(client: Pick<WalletNetworkClient, "getContra
   }
 }
 
-function isMissingContractResult(value: unknown): boolean {
-  const message = messageFromUnknown(value);
-  return /Module\s.+\snot found/is.test(message);
+function isMissingContractError(error: unknown): boolean {
+  return error instanceof TokenNotFoundError || /Module\s.+\snot found/is.test(messageFromUnknown(error));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -3347,7 +3347,7 @@ export class WalletController {
         if (meta.logoSvg && !normalized.icon) normalized.icon = meta.logoSvg;
       } catch (error) {
         networkState = {
-          status: isMissingContractResult(error) ? "not_found" : "unknown",
+          status: isMissingContractError(error) ? "not_found" : "unknown",
           lastCheckedAt: new Date().toISOString(),
           error: messageFromUnknown(error)
         };
@@ -3671,7 +3671,7 @@ export class WalletController {
         client.getState
           ? client.getState(contract, "metadata", ["precision"]).catch(() => null)
           : Promise.resolve(null),
-        client.getBalance(state.publicKey, { contract }).catch(() => 0),
+        client.getBalance(state.publicKey, { contract }).catch(() => null),
         client.getState
           ? client
               .getState(contract, "approvals", [
@@ -3705,7 +3705,7 @@ export class WalletController {
       logoUrl: metadata.logoUrl,
       logoSvg: metadata.logoSvg,
       precision,
-      balance: fixedValueText(balanceRaw) ?? String(balanceRaw ?? 0),
+      balance: fixedValueText(balanceRaw) ?? (balanceRaw == null ? null : String(balanceRaw)),
       allowance: fixedValueText(allowanceRaw) ?? String(allowanceRaw ?? 0),
       feeOnTransfer: feeOnTransferRaw === true
     };
@@ -3756,31 +3756,13 @@ export class WalletController {
         const raw = await client.getBalance(state.publicKey, {
           contract: asset.contract
         });
-        if (raw == null) await assertContractExists(client, asset.contract);
         return { contract: asset.contract, raw };
       })
     );
     for (const [index, result] of results.entries()) {
       if (result.status === "fulfilled") {
         const { contract, raw } = result.value;
-        if (isMissingContractResult(raw)) {
-          balances[contract] = null;
-          const updated = updateAssetNetworkStateInWallet(
-            nextState,
-            state.activeNetworkId,
-            contract,
-            {
-              status: "not_found",
-              lastCheckedAt: checkedAt,
-              error: messageFromUnknown(raw)
-            }
-          );
-          nextState = updated.state;
-          changed = changed || updated.changed;
-          continue;
-        }
-
-        balances[contract] = fixedValueText(raw) ?? (raw != null ? String(raw) : null);
+        balances[contract] = fixedValueText(raw) ?? String(raw);
         const updated = updateAssetNetworkStateInWallet(
           nextState,
           state.activeNetworkId,
@@ -3801,7 +3783,7 @@ export class WalletController {
           state.activeNetworkId,
           contract,
           {
-            status: isMissingContractResult(reason) ? "not_found" : "unknown",
+            status: isMissingContractError(reason) ? "not_found" : "unknown",
             lastCheckedAt: checkedAt,
             error: messageFromUnknown(reason)
           }

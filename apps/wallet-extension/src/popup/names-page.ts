@@ -191,8 +191,8 @@ export class NamesPage {
   async approve(): Promise<void> {
     const { step, offer } = this;
     if (step.at !== "offer" || !offer) return;
-    const balance = this.model().balance ?? "0";
-    if (fixedUnits(balance) < fixedUnits(offer.price)) {
+    const { balance } = this.model();
+    if (balance !== null && fixedUnits(balance) < fixedUnits(offer.price)) {
       this.host.say(`The name costs ${offer.price} XIAN. This account has ${balance} XIAN.`);
       return;
     }

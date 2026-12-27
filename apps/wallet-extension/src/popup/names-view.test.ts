@@ -115,6 +115,12 @@ describe("an offer", () => {
     expect(offer("5")).not.toContain("Approve");
   });
 
+  it("says that a balance is unknown instead of 0", () => {
+    const page = html({ step: { at: "offer", change: { kind: "register", name: "carol" } }, balance: null });
+    expect(page).toMatch(/You have[\s\S]*unknown/);
+    expect(page).not.toContain("0 XIAN");
+  });
+
   it("shows price, period and balance", () => {
     for (const text of ["5 XIAN", "365 days", "42.5 XIAN"]) expect(offer("0")).toContain(text);
     // A renewal adds to the time that is left.

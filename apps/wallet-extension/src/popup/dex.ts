@@ -131,6 +131,11 @@ export function deadlineFromNow(minutesFromNow: number): XianDatetime {
   };
 }
 
+/** Whether the token's balance is known and smaller than the amount. */
+export function lacks(token: WalletDexTokenInfo, amount: string): boolean {
+  return token.balance !== null && fixedUnits(token.balance) < fixedUnits(amount);
+}
+
 export interface TradeAction {
   label: string;
   attribute: "data-approve-trade" | "data-review-trade";
@@ -149,7 +154,7 @@ export function tradeAction(
   const typed = runtimeFixedFromString(amount);
   if (!typed || typed.__fixed__ === "0") return review("Enter an amount");
   if (!snapshot || !quote || !from) return review("No route");
-  if (fixedUnits(from.balance) < fixedUnits(quote.amountIn)) return review(`Not enough ${tokenSymbol(from)}`);
+  if (lacks(from, quote.amountIn)) return review(`Not enough ${tokenSymbol(from)}`);
   if (blockedIntermediateToken(snapshot, quote)) return review("Route unavailable");
   if (fixedUnits(from.allowance) < fixedUnits(quote.amountIn)) {
     return { label: `Allow ${tokenSymbol(from)}`, attribute: "data-approve-trade", ready: true };

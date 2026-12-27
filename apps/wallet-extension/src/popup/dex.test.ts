@@ -88,6 +88,7 @@ describe("the button under a swap", () => {
     expect(action("5")).toMatchObject({ label: "Review", attribute: "data-review-trade", ready: true });
     expect(action("5", { allowance: "4" })).toMatchObject({ label: "Allow XIAN", attribute: "data-approve-trade", ready: true });
     expect(action("11")).toMatchObject({ label: "Not enough XIAN", ready: false });
+    expect(action("11", { balance: null, allowance: "20" })).toMatchObject({ label: "Review", ready: true });
   });
 
   it("asks for an amount only while there is none", () => {

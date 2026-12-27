@@ -91,6 +91,7 @@ import {
   escapeAttribute,
   escapeHtml,
   formatBalance,
+  formatKnownBalance,
   formatPanelAmount,
   isValidXianAddress,
   safeOriginLabel,
@@ -190,6 +191,7 @@ import {
   blockedIntermediateToken,
   buildDexQuote,
   deadlineFromNow,
+  lacks,
   minReceived,
   amountError,
   amountHint,
@@ -2142,6 +2144,7 @@ function renderSimpleSend(state: PopupRuntimeState): string {
   }
   const asset = state.watchedAssets.find((item) => item.contract === simpleToken) ?? { contract: simpleToken };
   const symbol = assetSymbol(asset);
+  const available = state.assetBalances[simpleToken];
 
   return `
     <div class="page">
@@ -2160,8 +2163,8 @@ function renderSimpleSend(state: PopupRuntimeState): string {
           <input type="hidden" id="simple-token" value="${escapeAttribute(simpleToken)}" />
         </div>
         <div class="amount-panel-line muted">
-          <span>Available: ${escapeHtml(formatBalance(state.assetBalances[simpleToken] ?? "0", asset.decimals))} ${escapeHtml(symbol)}</span>
-          <button type="button" class="text-button" data-max-amount title="Use the whole balance">Max</button>
+          <span>Available: ${balancesLoading ? "…" : escapeHtml(formatKnownBalance(available, asset.decimals, symbol))}</span>
+          ${available == null ? "" : `<button type="button" class="text-button" data-max-amount title="Use the whole balance">Max</button>`}
         </div>
       </div>
       ${renderGroup(
@@ -2630,8 +2633,8 @@ function renderTradePanel(
       </div>
       ${token
         ? `<div class="amount-panel-line muted">
-            <span>Balance: ${escapeHtml(formatTradeNumber(token.balance))}</span>
-            ${side === "from" ? `<button type="button" class="text-button" data-trade-max>Max</button>` : ""}
+            <span>Balance: ${escapeHtml(token.balance === null ? "unknown" : formatTradeNumber(token.balance))}</span>
+            ${side === "from" && token.balance !== null ? `<button type="button" class="text-button" data-trade-max>Max</button>` : ""}
           </div>`
         : ""}
     </div>
@@ -2861,8 +2864,8 @@ function isMax(token: string, amount: string): boolean {
 
 function tradeMax(): void {
   const token = tokenByContract(tradeSnapshot, tradeFromToken);
-  if (token) {
-    tradeAmount = String(token.balance);
+  if (token?.balance) {
+    tradeAmount = token.balance;
     filledByMax = { token: token.contract, amount: tradeAmount };
   }
 }
@@ -2889,7 +2892,7 @@ async function handleTradeReview(state: PopupRuntimeState): Promise<void> {
     return;
   }
   const fromToken = tokenByContract(tradeSnapshot, tradeFromToken);
-  if (fromToken && fixedUnits(fromToken.balance) < fixedUnits(quote.amountIn)) {
+  if (fromToken && lacks(fromToken, quote.amountIn)) {
     setFlash(`Insufficient ${tokenSymbol(fromToken)} balance.`, "warning");
     render(currentState?.unlocked ? currentState : state);
     return;
@@ -3493,9 +3496,10 @@ function bindSimpleSend(state: PopupRuntimeState): void {
   onClick("[data-pick-contact]", (row) => change(() => (simpleTo = row.dataset.pickContact!)));
   onClick("[data-max-amount]", () => {
     void (async () => {
-      if (!(await reconcileLockedState())) {
+      const balance = (await reconcileLockedState()) ? null : (currentState ?? state).assetBalances[simpleToken];
+      if (balance != null) {
         change(() => {
-          simpleAmount = (currentState ?? state).assetBalances[simpleToken] ?? "0";
+          simpleAmount = balance;
           filledByMax = { token: simpleToken, amount: simpleAmount };
         });
       }

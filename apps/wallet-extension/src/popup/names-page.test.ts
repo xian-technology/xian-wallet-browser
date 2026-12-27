@@ -160,6 +160,16 @@ describe("registering a name", () => {
     expect(said[1]).toContain("101 XIAN");
   });
 
+  it("lets the network decide while the balance is unknown", async () => {
+    const { chain, page, host, said } = network();
+    host.state = () => ({ ...state, assetBalances: { currency: null } });
+    await page.open();
+    await page.lookUp("alice");
+    await page.approve();
+    expect(said).toEqual([]);
+    expect(chain.sent).toHaveLength(1);
+  });
+
   it("approves with a balance of exactly the price, and stays at the offer when that fails", async () => {
     const { chain, page, host } = network();
     chain.offer!.price = "100";

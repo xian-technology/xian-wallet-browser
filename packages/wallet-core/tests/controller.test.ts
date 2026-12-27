@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { prepareTransaction, TransportError, TxTimeoutError, verifyXianMessage, XianClient } from "@xian-tech/client";
+import { prepareTransaction, TokenNotFoundError, TransportError, TxTimeoutError, verifyXianMessage, XianClient } from "@xian-tech/client";
 
 import type {
   TransactionSubmission,
@@ -1783,18 +1783,13 @@ describe("@xian-tech/wallet-core controller", () => {
     ]);
   });
 
-  // The text is what an older node says; the current one answers with nothing.
-  it.each([
-    ["an error text", "ImportError('Module con_missing not found')"],
-    ["nothing", null]
-  ])("marks watched assets unavailable when the network answers with %s", async (_answer, balance) => {
+  it("marks watched assets unavailable when the network does not have them", async () => {
     const store = createStore();
     const client = createClient();
-    client.getBalance = vi.fn(async (_address, options) =>
-      options?.contract === "con_missing"
-        ? balance
-        : "12"
-    );
+    client.getBalance = vi.fn(async (_address, options) => {
+      if (options?.contract === "con_missing") throw new TokenNotFoundError("'con_missing' has no balance");
+      return "12";
+    });
     client.getContractMethods = vi.fn(async () => []);
     const controller = new WalletController({
       wallet: {
@@ -1885,7 +1880,10 @@ describe("@xian-tech/wallet-core controller", () => {
   it("says when a token's contract does not exist, and keeps one that only has no name", async () => {
     const client = createClient();
     client.getTokenMetadata = vi.fn(async (contract: string) => ({ contract, name: null, symbol: null, logoUrl: null, logoSvg: null }));
-    client.getBalance = vi.fn(async () => null);
+    client.getBalance = vi.fn(async (_address, options) => {
+      if (options?.contract === "con_nope") throw new TokenNotFoundError("'con_nope' has no balance for me. Is it the name of a token?");
+      return 0;
+    });
     client.getContractMethods = vi.fn(async (contract: string) =>
       contract === "con_plain" ? [{ name: "transfer", arguments: [] }] : []
     );
@@ -2046,6 +2044,34 @@ describe("@xian-tech/wallet-core controller", () => {
         })
       ])
     );
+  });
+
+  it("does not know a balance that cannot be read, and still knows the others", async () => {
+    const client = createClient();
+    client.getContractMethods = vi.fn(async () => ["swapExactTokensForTokens", "swapExactTokensForTokensSupportingFeeOnTransferTokens"].map((name) => ({ name, arguments: [] })));
+    client.getState = vi.fn(async (contract, variable, keys = []) => {
+      if (variable === "pairs_num") return 1;
+      const pair: Record<string, unknown> = { token0: "currency", token1: "con_token", reserve0: "100", reserve1: "50", totalSupply: "25" };
+      return contract === "con_pairs" ? pair[String(keys[1])] ?? null : null;
+    });
+    client.getBalance = vi.fn(async (_address, options) => {
+      if (options?.contract === "con_token") throw new TransportError("the node is busy");
+      return "42";
+    });
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "0.1.0-test",
+      store: createStore(),
+      createClient: () => client
+    });
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+    await controller.trackAsset({ contract: "con_token" });
+
+    const { tokens } = await controller.getDexSnapshot();
+    expect(tokens.map(({ contract, balance }) => [contract, balance]).sort()).toEqual([["con_token", null], ["currency", "42"]]);
+    const { balances, assetNetworkStates } = await controller.getAssetBalanceSnapshot();
+    expect(balances).toMatchObject({ currency: "42", con_token: null });
+    expect(assetNetworkStates["local-node"]).toMatchObject({ con_token: { status: "unknown" } });
   });
 
   it("reports DEX unavailable when con_dex swap exports are missing", async () => {
