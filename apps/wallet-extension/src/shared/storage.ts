@@ -1,3 +1,4 @@
+import { parseKnownChains, parseLastChains } from "@xian-tech/client";
 import {parsePrivateProfiles} from "@xian-tech/client/matrict-product";
 import {
   DEFAULT_NETWORK_PRESETS,
@@ -411,7 +412,8 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
             dashboardUrl:
               typeof entry.dashboardUrl === "string" ? entry.dashboardUrl : undefined,
             allowInsecureHttp: entry.allowInsecureHttp === true,
-            builtin: entry.builtin === true
+            builtin: entry.builtin === true,
+            ...(entry.strictAccounts === true ? { strictAccounts: true } : {})
           }
         ];
       })
@@ -443,7 +445,9 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
     privateRevision: Number.isSafeInteger(value.privateRevision) ? Number(value.privateRevision) : 0,
     encryptedAccountVault: typeof value.encryptedAccountVault === "string" ? value.encryptedAccountVault : undefined,
     accountVaultRevision: typeof value.accountVaultRevision === "number" && Number.isSafeInteger(value.accountVaultRevision) ? value.accountVaultRevision : 0,
-    searchedChainIds: textList(value.searchedChainIds),
+    knownChains: parseKnownChains(value.knownChains),
+    lastChains: parseLastChains(value.lastChains),
+    phraseIsNew: value.phraseIsNew === true,
     seedSource: value.seedSource === "mnemonic" ? "mnemonic" : "privateKey",
     mnemonicWordCount:
       typeof value.mnemonicWordCount === "number" ? value.mnemonicWordCount : undefined,

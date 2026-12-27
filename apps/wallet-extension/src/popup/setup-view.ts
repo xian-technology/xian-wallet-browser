@@ -228,7 +228,7 @@ export function renderLockScreen(wallet: { address: string; banner: string; conf
         ${renderSeal("seal-lg")}
         <h1>Xian Wallet</h1>
         <p class="lead">${escapeHtml(wallet.banner)}</p>
-        <span class="chip">${renderAccountSeal(wallet.address)}<span class="mono">${escapeHtml(truncateAddress(wallet.address))}</span></span>
+        ${wallet.address ? `<span class="chip">${renderAccountSeal(wallet.address)}<span class="mono">${escapeHtml(truncateAddress(wallet.address))}</span></span>` : ""}
       </div>
       <form id="unlock-form" class="stack">
         <label>

@@ -257,6 +257,8 @@ export interface WalletAddAccountRuntimeMessage {
 export interface WalletSwitchAccountRuntimeMessage {
   type: "wallet_switch_account";
   index: number;
+  /** Which of its addresses, for an account that has two on this network. */
+  address?: string;
 }
 
 export interface WalletRenameAccountRuntimeMessage {

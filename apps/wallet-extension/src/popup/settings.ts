@@ -51,13 +51,14 @@ const NETWORK_ATTENTION: Record<PopupState["networkStatus"], string | undefined>
 
 export interface SettingsModel {
   accountCount: number;
-  accountsSwitchable: boolean;
   contactCount: number;
   /** The primary name of the account in use. */
   accountName: string | null;
   /** Stake that is free and not in the wallet yet, in XIAN. */
   stakeToFetch: string | null;
   hasRecoveryPhrase: boolean;
+  /** New accounts have none that another wallet could read. */
+  hasPrivateKey: boolean;
   phraseUnsaved: boolean;
   autoLock: boolean;
   networkName: string;
@@ -94,9 +95,7 @@ export function settingsGroups(model: SettingsModel): SettingsGroup[] {
     {
       title: "Wallet",
       rows: [
-        ...(model.accountsSwitchable
-          ? [pageRow("accounts", ICONS.layers, { value: String(model.accountCount) })]
-          : []),
+        pageRow("accounts", ICONS.layers, { value: String(model.accountCount) }),
         pageRow("names", ICONS.tag, { value: model.accountName ?? undefined }),
         pageRow("staking", ICONS.zap, { attention: model.stakeToFetch ? `${stakeAmountText(model.stakeToFetch)} XIAN free` : undefined }),
         pageRow("contacts", ICONS.contacts, { value: model.contactCount ? String(model.contactCount) : undefined }),
@@ -109,7 +108,7 @@ export function settingsGroups(model: SettingsModel): SettingsGroup[] {
         ...(model.hasRecoveryPhrase
           ? [pageRow("phrase", ICONS.list, { attention: model.phraseUnsaved ? "Not saved yet" : undefined })]
           : []),
-        pageRow("privateKey", ICONS.key),
+        ...(model.hasPrivateKey ? [pageRow("privateKey", ICONS.key)] : []),
         pageRow("backup", ICONS.fileLock)
       ]
     },

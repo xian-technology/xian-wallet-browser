@@ -4,7 +4,7 @@ import { renderSettingsRoot, SETTINGS_PAGES, settingsGroups, type SettingsModel 
 
 const model: SettingsModel = {
   accountCount: 2,
-  accountsSwitchable: true,
+  hasPrivateKey: true,
   contactCount: 3,
   accountName: "alice",
   stakeToFetch: null,
@@ -55,7 +55,8 @@ describe("settingsGroups", () => {
 
   it("offers only what this wallet has", () => {
     expect(row("Recovery phrase", { hasRecoveryPhrase: false })).toBeUndefined();
-    expect(row("Accounts", { accountsSwitchable: false })).toBeUndefined();
+    expect(row("Private key")).toBeDefined();
+    expect(row("Private key", { hasPrivateKey: false })).toBeUndefined();
     expect(row("Block explorer", { explorerUrl: null })).toBeUndefined();
   });
 

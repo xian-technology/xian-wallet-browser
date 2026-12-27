@@ -5,7 +5,7 @@ import { truncateAddress } from "@xian-tech/wallet-core";
 import { renderAccountSeal } from "../shared/account-seal";
 import { escapeAttribute, escapeHtml } from "../shared/format";
 import { ICONS } from "../shared/icons";
-import { renderGroup, renderIconButton, renderRow, renderSheet, rowIcon } from "../shared/ui";
+import { renderGroup, renderIconButton, renderRow, renderSheet, rowIcon, type Attributes } from "../shared/ui";
 
 /** The frame around every page of the unlocked wallet. */
 
@@ -34,14 +34,26 @@ export function enterDirection(from: View | null, to: View): "forward" | "back" 
   return to.depth > from.depth ? "forward" : "back";
 }
 
-export function activeAccount(state: PopupRuntimeState): PopupRuntimeState["accounts"][number] | undefined {
-  return state.accounts.find((account) => account.index === state.activeAccountIndex) ?? state.accounts[0];
+type ShownAccount = PopupRuntimeState["accounts"][number];
+
+/** An account may be in the list twice, with its old and its new address. */
+export const isActiveAccount = (state: PopupRuntimeState, { index, publicKey }: ShownAccount): boolean =>
+  index === state.activeAccountIndex && publicKey === state.publicKey;
+
+export function activeAccount(state: PopupRuntimeState): ShownAccount | undefined {
+  return state.accounts.find((account) => isActiveAccount(state, account)) ?? state.accounts[0];
 }
 
-/** Only a recovery phrase derives more accounts; a lone imported key has nothing to switch to. */
-export function canSwitchAccounts(state: PopupRuntimeState): boolean {
-  return state.seedSource === "mnemonic" || state.accounts.length > 1;
-}
+/** What a tap on an account in a list needs to use it. */
+export const switchAttributes = (state: PopupRuntimeState, account: ShownAccount): Attributes => ({
+  "data-switch-account": account.index,
+  "data-address": account.publicKey,
+  "aria-current": isActiveAccount(state, account) ? "true" : undefined
+});
+
+export const NO_ADDRESS = "No address on this network";
+export const renderAddAccount = (): string =>
+  renderRow({ title: "Add account", leadHtml: rowIcon(ICONS.plus), attributes: { "data-add-account-prompt": true } });
 
 const imageOf = (account: string | undefined, profile: NamedAccount | null): string | null =>
   profile?.account === account ? profile?.image ?? null : null;
@@ -52,9 +64,7 @@ export function renderHeader(state: PopupRuntimeState, profile: NamedAccount | n
   const network = state.activeNetworkName ?? "Network";
   return `
     <header class="wallet-header">
-      ${canSwitchAccounts(state)
-        ? `<button type="button" class="header-account" data-toggle-account-menu aria-haspopup="dialog" title="Switch account">${name}${ICONS.chevronDown}</button>`
-        : `<span class="header-account">${name}</span>`}
+      <button type="button" class="header-account" data-toggle-account-menu aria-haspopup="dialog" title="Switch account">${name}${ICONS.chevronDown}</button>
       <button type="button" class="chip header-network" data-open-networks data-status="${state.networkStatus}" title="${escapeAttribute(`Network: ${network}`)}">
         <span class="status-dot" aria-hidden="true"></span><span class="header-name">${escapeHtml(network)}</span>
       </button>
@@ -77,20 +87,14 @@ export function renderNav(active: string, previous: string): string {
 }
 
 export function renderAccountsSheet(state: PopupRuntimeState, profile: NamedAccount | null = null): string {
-  const accounts = state.accounts.map((account) => {
-    const active = account.index === state.activeAccountIndex;
-    return renderRow({
-      title: account.name,
-      note: truncateAddress(account.publicKey),
-      noteMono: true,
-      leadHtml: renderAccountSeal(account.publicKey, imageOf(account.publicKey, profile)),
-      endHtml: active ? `<span class="row-check">${ICONS.check}</span>` : "",
-      attributes: { "data-switch-account": account.index, "aria-current": active ? "true" : undefined }
-    });
-  });
-  const add = state.seedSource === "mnemonic"
-    ? renderRow({ title: "Add account", leadHtml: rowIcon(ICONS.plus), attributes: { "data-add-account-prompt": true } })
-    : "";
+  const accounts = state.accounts.map((account) => renderRow({
+    title: account.name,
+    note: account.publicKey ? truncateAddress(account.publicKey) : NO_ADDRESS,
+    noteMono: Boolean(account.publicKey),
+    leadHtml: renderAccountSeal(account.publicKey ?? "", imageOf(account.publicKey, profile)),
+    endHtml: isActiveAccount(state, account) ? `<span class="row-check">${ICONS.check}</span>` : "",
+    attributes: switchAttributes(state, account)
+  }));
   const manage = renderRow({
     title: "Manage accounts",
     leadHtml: rowIcon(ICONS.pencil),
@@ -99,7 +103,7 @@ export function renderAccountsSheet(state: PopupRuntimeState, profile: NamedAcco
   return renderSheet({
     id: "accounts-title",
     title: "Accounts",
-    bodyHtml: renderGroup(accounts.join("")) + renderGroup(add + manage),
+    bodyHtml: renderGroup(accounts.join("")) + renderGroup(renderAddAccount() + manage),
     close: { "data-toggle-account-menu": true }
   });
 }

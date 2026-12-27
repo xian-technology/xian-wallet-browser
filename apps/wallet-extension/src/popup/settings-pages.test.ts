@@ -18,6 +18,7 @@ const state = {
     { index: 1, name: "Savings", publicKey: "cd".repeat(32) }
   ],
   activeAccountIndex: 1,
+  publicKey: "cd".repeat(32),
   activeNetworkId: "local",
   chainId: "xian-local-1",
   networkStatus: "ready",
@@ -32,6 +33,22 @@ describe("accounts page", () => {
     const html = renderAccountsPage(state, null);
     expect(html).toContain('data-delete-account="1"');
     expect(html).not.toContain('data-delete-account="0"');
+  });
+
+  it("lists both addresses of an account, but its name and removal only once", () => {
+    const [main, savings] = state.accounts;
+    const accounts = [main!, savings!, { ...savings!, name: "Savings (new)", publicKey: "ef".repeat(32) }];
+    const html = renderAccountsPage({ ...state, accounts }, null);
+    expect(html.split('data-delete-account="1"')).toHaveLength(2);
+    expect(html).toMatch(/data-address="(cd){32}"[^>]*aria-current="true"/);
+    expect(html).not.toMatch(/data-address="(ef){32}"[^>]*aria-current/);
+    expect(renderAccountsPage({ ...state, accounts }, 1).split("data-rename-input")).toHaveLength(2);
+  });
+
+  it("says when an account has no address here, and always offers a new one", () => {
+    const html = renderAccountsPage({ ...state, publicKey: undefined, accounts: [{ index: 0, name: "Main" }] }, null);
+    expect(html).toContain("No address on this network");
+    expect(html).toContain("data-add-account-prompt");
   });
 
   it("edits a name in place", () => {
@@ -94,11 +111,12 @@ describe("the other pages", () => {
     expect(renderRemovePage(false, false)).not.toContain("recovery phrase");
     expect(renderRemovePage(true, true)).toContain("not saved");
     // The phrase knows neither: importing it alone left both behind.
-    for (const phrase of [true, false]) expect(renderRemovePage(phrase, false)).toContain("except for hybrid accounts and private XIAN");
+    for (const phrase of [true, false]) expect(renderRemovePage(phrase, false)).toContain("except for accounts whose keys you changed and private XIAN");
   });
 
   it("the hybrid page asks for the current credential only when the operation needs it", () => {
     const html = renderHybridPage("ab".repeat(32));
+    expect(html).not.toContain('value="create"');
     expect(html).toMatch(/data-account-action="submit"[^>]*disabled/);
     for (const action of ["begin", "export", "verify", "submit", "status", "retry", "archive", "activate", "restore"]) {
       expect(html).toContain(`data-account-action="${action}"`);

@@ -9,6 +9,7 @@ const accounts = [
 ];
 const state = {
   accounts,
+  publicKey: accounts[0]!.publicKey,
   activeAccountIndex: 0,
   seedSource: "mnemonic",
   networkStatus: "ready",
@@ -43,12 +44,6 @@ describe("renderHeader", () => {
     expect(renderHeader(state)).toContain('data-status="ready"');
     expect(renderHeader({ ...state, networkStatus: "mismatch" })).toContain('data-status="mismatch"');
   });
-
-  it("offers no switcher to a wallet that only ever has one account", () => {
-    const single = { ...state, seedSource: "privateKey", accounts: [accounts[0]!] } as PopupRuntimeState;
-    expect(renderHeader(single)).not.toContain("data-toggle-account-menu");
-    expect(renderHeader(single)).toContain("Main");
-  });
 });
 
 describe("the picture of the account in use", () => {
@@ -60,7 +55,7 @@ describe("the picture of the account in use", () => {
   });
 
   it("never shows for another account", () => {
-    expect(renderHeader({ ...state, activeAccountIndex: 1 }, profile)).not.toContain(profile.image);
+    expect(renderHeader({ ...state, activeAccountIndex: 1, publicKey: accounts[1]!.publicKey }, profile)).not.toContain(profile.image);
   });
 });
 
@@ -72,11 +67,17 @@ describe("renderAccountsSheet", () => {
     expect(html).not.toContain("<b>Savings</b>");
   });
 
-  it("adds accounts only to a wallet that can derive them", () => {
-    expect(renderAccountsSheet(state)).toContain("data-add-account-prompt");
-    expect(renderAccountsSheet({ ...state, seedSource: "privateKey" } as PopupRuntimeState)).not.toContain(
-      "data-add-account-prompt"
-    );
+  it("adds accounts to every wallet, also to one that came from a private key", () => {
+    expect(renderAccountsSheet({ ...state, seedSource: "privateKey" } as PopupRuntimeState)).toContain("data-add-account-prompt");
+  });
+
+  it("marks the address in use of an account that has two, and says when one has none", () => {
+    const [main] = accounts, second = { ...main!, name: "Main (new)", publicKey: "ef".repeat(32) };
+    const html = renderAccountsSheet({ ...state, publicKey: second.publicKey, accounts: [main!, second, { index: 1, name: "Key" }] });
+    expect(html.match(/aria-current/g)).toHaveLength(1);
+    expect(html).toMatch(/data-address="(ef){32}"[^>]*aria-current="true"/);
+    expect(html).toContain("No address on this network");
+    expect(renderHeader({ ...state, publicKey: second.publicKey, accounts: [main!, second] })).toContain("Main (new)");
   });
 });
 

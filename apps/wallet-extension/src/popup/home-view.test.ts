@@ -1,8 +1,9 @@
 import type { ApprovalView, WalletUpgrade } from "@xian-tech/wallet-core";
+import { ACCOUNT_TEXT } from "@xian-tech/client";
 import { describe, expect, it } from "vitest";
 
 import type { PopupRuntimeState } from "../shared/messages";
-import { renderHome, renderManageAssets, renderNeedsUpgrade, renderReceive, type HomeModel } from "./home-view";
+import { renderHome, renderManageAssets, renderNotReady, renderReceive, type HomeModel } from "./home-view";
 
 const state = {
   publicKey: "ab".repeat(32),
@@ -46,21 +47,49 @@ describe("an account from the old network", () => {
   });
 
   it("changes nothing for accounts that need no new keys", () => {
-    for (const state of ["none", "done"] as const) {
-      expect(html({ upgrade: { ...account, state } })).toBe(html());
-      expect(renderNeedsUpgrade("Send", { "data-back-home": true }, { ...account, state })).toBeNull();
+    for (const standing of ["none", "done"] as const) {
+      expect(html({ upgrade: { ...account, state: standing } })).toBe(html());
+      expect(renderNotReady("Send", { "data-back-home": true }, state, { ...account, state: standing })).toBeNull();
     }
-    expect(renderNeedsUpgrade("Send", { "data-back-home": true }, null)).toBeNull();
+    expect(renderNotReady("Send", { "data-back-home": true }, state, null)).toBeNull();
   });
 
   it("says in place of sending why it is not possible yet, and offers the step only while it can be done", () => {
-    const send = (upgrade: WalletUpgrade) => renderNeedsUpgrade("Send", { "data-back-home": true }, upgrade)!;
+    const send = (upgrade: WalletUpgrade) => renderNotReady("Send", { "data-back-home": true }, model.state, upgrade)!;
     expect(send(open)).toContain('href="protect.html"');
     expect(send(open)).toContain("data-back-home");
     for (const state of ["closed", "unlisted", "elsewhere", "sent"] as const) {
       expect(send({ ...account, state })).toContain('class="empty"');
       expect(send({ ...account, state })).not.toContain("protect.html");
     }
+  });
+});
+
+describe("an account without an address on this network", () => {
+  const without = (missingAddress: string) => ({ ...state, publicKey: undefined, missingAddress }) as PopupRuntimeState;
+
+  it("shows no address, says why, and offers the one way on", () => {
+    const waiting = html({ state: without(ACCOUNT_TEXT.waiting) });
+    expect(waiting).not.toContain("data-copy-address");
+    expect(waiting).toContain("Waiting for the network");
+    expect(waiting).toContain("data-refresh");
+    const none = html({ state: without(ACCOUNT_TEXT.none) });
+    expect(none).toContain("No address on this network");
+    expect(none).toContain("data-add-account-prompt");
+    expect(html()).not.toContain("data-add-account-prompt");
+  });
+
+  it("can't send or receive", () => {
+    const page = renderNotReady("Receive", { "data-close-receive": true }, without(ACCOUNT_TEXT.waiting), null)!;
+    expect(page).toContain(ACCOUNT_TEXT.waiting);
+    expect(page).toContain("data-close-receive");
+  });
+
+  it("names a node with odd answers, and leads to the networks", () => {
+    const odd = html({ state: { ...state, nodeWarning: ACCOUNT_TEXT.contradiction } });
+    expect(odd).toContain("This node gives odd answers");
+    expect(odd).toContain("data-open-networks");
+    expect(odd).toContain("data-copy-address");
   });
 });
 

@@ -239,7 +239,7 @@ describe("@xian-tech/wallet-core controller", () => {
       version: "test", store, createClient: () => client, recordTransactionActivity
     });
     await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
-    const secondary = await controller.addAccount();
+    const secondary = (await controller.addAccount()).popupState;
     await controller.switchAccount(0);
     await controller.saveNetworkPreset({ id: "other", name: "Other", rpcUrl: "http://127.0.0.1:26659" });
     const original = store.current()!;
@@ -291,7 +291,7 @@ describe("@xian-tech/wallet-core controller", () => {
       version: "0.1.0-test", store, createClient: () => client
     });
     await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
-    const second = await controller.addAccount();
+    const second = (await controller.addAccount()).popupState;
     const first = await controller.switchAccount(0);
     let finish!: (chain: string) => void;
     let entered!: () => void;
@@ -666,6 +666,7 @@ describe("@xian-tech/wallet-core controller", () => {
       sendRequest("bob")
     );
 
+    const clientsBefore = createClientFactory.mock.calls.length;
     await Promise.all([
       controller.resolveApproval("approval-send-1", true),
       controller.resolveApproval("approval-send-2", true)
@@ -673,7 +674,7 @@ describe("@xian-tech/wallet-core controller", () => {
 
     expect(client.sendTx).toHaveBeenCalledTimes(2);
     expect(client.buildTx).not.toHaveBeenCalled();
-    expect(createClientFactory).toHaveBeenCalledTimes(1);
+    expect(createClientFactory).toHaveBeenCalledTimes(clientsBefore);
     const [first, second] = await Promise.all([
       controller.getProviderRequestStatus("request-send-1"),
       controller.getProviderRequestStatus("request-send-2")
@@ -1944,7 +1945,7 @@ describe("@xian-tech/wallet-core controller", () => {
     const client = Object.assign(createClient(), {
       call: vi.fn(async ({ function: name }: { function: string }) => (name === "resolve" ? owner : answers[name])),
       getState: vi.fn(async (contract: string, variable: string): Promise<unknown> =>
-        contract === "currency" ? null : ({ enabled: true, mint_price: 5, registration_period: 365 } as Record<string, unknown>)[variable]),
+        contract === "currency" ? null : ({ enabled: true, mint_price: 5, registration_period: 365 } as Record<string, unknown>)[variable] ?? null),
       getEventPage: vi.fn(async (_contract: string, event: string) => ({ items: pages[event] ?? [], scannedId: 1, full: false })),
       getRecentEvents: vi.fn(async () => ({ items: [] })),
       listTxsBySender: vi.fn(async () => [])
@@ -2423,6 +2424,7 @@ def private_helper():
         getChainId: vi.fn(async () =>
           state.activeNetworkId === "mainnet-preset" ? "xian-local-1" : "xian-local"
         ),
+        getState: vi.fn(async () => null),
         getBalance: vi.fn(async () => "12"),
         getTokenBalances: vi.fn(async () => ({
           available: true,
@@ -3222,7 +3224,7 @@ def private_helper():
       method: "xian_requestAccounts"
     });
     await controller.resolveApproval("approval-connect", true);
-    const addedAccountState = await controller.addAccount();
+    const addedAccountState = (await controller.addAccount()).popupState;
     expect(addedAccountState.publicKey).not.toBe(primaryPublicKey);
 
     onProviderEvent.mockClear();
@@ -3271,11 +3273,11 @@ def private_helper():
       password: "secret password",
       createWithMnemonic: true
     });
-    const accountTwo = await controller.addAccount();
+    const accountTwo = (await controller.addAccount()).popupState;
 
     await controller.saveNetworkPreset({
       name: "Mainnet",
-      chainId: "xian-local-1",
+      chainId: "xian-local",
       rpcUrl: "https://rpc.mainnet.example",
       dashboardUrl: "https://dashboard.mainnet.example",
       makeActive: true
@@ -3299,7 +3301,7 @@ def private_helper():
     expect(store.currentSession()).toHaveProperty("sessionKey", expect.any(String));
 
     await expect(controller.addAccount()).resolves.toMatchObject({
-      activeAccountIndex: 2
+      popupState: { activeAccountIndex: 2 }
     });
   });
 
@@ -3337,14 +3339,14 @@ def private_helper():
       expect([store.current(), store.currentSession()]).toEqual(before);
 
       // An account made now has to belong to the wallet it is shown in.
-      const { publicKey } = await controller.addAccount();
+      const { popupState: { publicKey } } = await controller.addAccount();
       await controller.lockWallet();
       await expect(restart().unlockWallet(PASSWORD)).resolves.toMatchObject({ publicKey, unlocked: true });
     });
 
     it.each(["saveState", "saveUnlockedSession"] as const)("is whole or not there when the worker stops at %s", async (step) => {
       const { store, controller, backup, restart } = await walletAndBackup();
-      const old = store.current()!.publicKey;
+      const address = () => store.current()!.accounts![0]!.publicKey, old = address();
       const encrypted = await encryptWalletBackupPayload(backup, "another password");
       const write = store[step].bind(store);
       store[step] = vi.fn(async () => { throw new Error("stopped"); });
@@ -3352,7 +3354,7 @@ def private_helper():
       store[step] = write as never;
 
       const next = restart();
-      const { publicKey } = store.current()!;
+      const publicKey = address();
       expect((await next.getPopupState()).unlocked).toBe(false);
       await expect(next.unlockWallet(publicKey === old ? PASSWORD : "another password")).resolves.toMatchObject({ publicKey, unlocked: true });
     });
@@ -3778,7 +3780,7 @@ describe("wallet session cancellation", () => {
     const refreshing = controller.getPopupState();
     await waiting;
     // ...while the user adds (and switches to) a second account.
-    const added = await controller.addAccount();
+    const added = (await controller.addAccount()).popupState;
     release();
     expect((await refreshing).unlocked).toBe(true);
     const after = await controller.getPopupState();
@@ -3798,9 +3800,9 @@ describe("wallet session cancellation", () => {
     };
     const loadState = store.loadState.bind(store), loadSession = store.loadUnlockedSession.bind(store);
     const saveState = store.saveState.bind(store);
-    // The user adds an account: it is past its own session check and deriving the key...
+    // The user adds an account: it is past its own session check and about to save it...
     const deriving = hold();
-    vi.spyOn(store, "loadState").mockImplementationOnce(async () => { await deriving.pass(); return loadState(); });
+    vi.spyOn(store, "loadState").mockImplementationOnce(loadState).mockImplementationOnce(async () => { await deriving.pass(); return loadState(); });
     const adding = controller.addAccount();
     await deriving.reached;
     // ...when another user message extends the session for the current account.
@@ -3821,11 +3823,11 @@ describe("wallet session cancellation", () => {
     vi.spyOn(store, "saveState").mockImplementationOnce(async next => { await saveState(next); stateSaved(); });
     deriving.release();
     await switching;
-    // addAccount sets its signer right after saving the state; let that turn run.
-    await new Promise<void>(resolve => setImmediate(resolve));
+    // addAccount sets its signer soon after saving the state.
+    await vi.waitFor(() => expect((controller as unknown as { unlockedSigner: { address: string } }).unlockedSigner.address).not.toBe(before));
     extending.release();
     await expect(touching).resolves.toBe(true);
-    const added = await adding;
+    const added = (await adding).popupState;
     expect(await controller.getPopupState()).toMatchObject({ unlocked: true, publicKey: added.publicKey });
     expect(store.currentSession()?.publicKey).toBe(added.publicKey);
     // The replaced account's session is never written back, even briefly.
@@ -4485,6 +4487,7 @@ describe("signing on the configured chain only", () => {
   async function mismatchedController(rpcUrl = "http://127.0.0.1:36657") {
     const store = createStore();
     const client = createClient();
+    vi.mocked(client.getChainId).mockResolvedValue("xian-expected");
     let next = 0;
     const controller = new WalletController({
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
@@ -4501,14 +4504,16 @@ describe("signing on the configured chain only", () => {
       expectedChainId: "xian-expected",
       rpcUrl
     });
+    // The wallet knew the right network first.
+    vi.mocked(client.getChainId).mockResolvedValue("xian-local");
     return { controller, client };
   }
 
   it.each(["http://127.0.0.1:26657", "http://127.0.0.1:36657"])(
-    "refuses receive and account creation when %s serves another chain", async rpcUrl => {
+    "refuses receive and new keys when %s serves another chain", async rpcUrl => {
       const { controller, client } = await mismatchedController(rpcUrl);
       await expect(controller.accountSecurity({ action: "receive" })).rejects.toThrow(MISMATCH);
-      await expect(controller.accountSecurity({ action: "begin", operation: "create" })).rejects.toThrow(MISMATCH);
+      await expect(controller.accountSecurity({ action: "begin", operation: "enroll" })).rejects.toThrow(MISMATCH);
       expect(client.broadcastTx).not.toHaveBeenCalled();
     }
   );
@@ -4710,37 +4715,6 @@ describe("hybrid wallet migration and recovery", { timeout: 60000 }, () => {
   });
 
 });
-
-it("creates a strict native account with a verified backup and activates its address", async () => {
-  const store = createStore(), client = createClient();
-  let record: unknown = null;
-  client.getState = vi.fn(async (_contract, variable) =>
-    variable === "policy" ? { version: 2, transition_chi: 1000 } : record);
-  client.broadcastTx = vi.fn(async tx => {
-    expect(tx.payload.function).toBe("create");
-    expect(store.current()!.encryptedAccountVault).toBeTruthy();
-    record = tx.payload.kwargs.record;
-    return { submitted: true, admission: "accepted", finalized: false, mode: "checktx",
-      nonce: tx.payload.nonce, chiSupplied: tx.payload.chi_supplied, response: {} };
-  });
-  const controller = new WalletController({
-    wallet: { id: "xian-wallet", name: "Xian", rdns: "org.xian.wallet" },
-    version: "test", store, createClient: () => client
-  });
-  await controller.createOrImportWallet({ password: "wallet-password", privateKey: PRIVATE_KEY });
-  const legacy = store.current()!.publicKey;
-  await expect(controller.accountSecurity({ action: "receive" })).rejects.toThrow(/registered hybrid account/);
-  const { sender } = await controller.accountSecurity({ action: "begin", operation: "create" }) as { sender: string };
-  expect(sender).toMatch(/^[0-9a-f]{64}$/);
-  expect(sender).not.toBe(legacy);
-  const file = await controller.accountSecurity({ action: "export", password: "master-test-password" }) as string;
-  await controller.accountSecurity({ action: "verify", file, password: "master-test-password" });
-  await controller.accountSecurity({ action: "submit" });
-  await controller.accountSecurity({ action: "activate", sender });
-  expect(store.current()!.publicKey).toBe(sender);
-  expect(store.current()!.accounts!.map(({ name }) => name)).toEqual(["Account 1", "Hybrid account"]);
-  await expect(controller.accountSecurity({ action: "receive" })).resolves.toBe(sender);
-}, 60_000);
 
 it("keeps private payments disabled until an operator profile is explicitly bound and rechecks lock",async()=>{
   const controller=new WalletController({wallet:{id:"xian-wallet",name:"Xian Wallet",rdns:"org.xian.wallet"},version:"test",store:createStore(),createClient:()=>createClient()});

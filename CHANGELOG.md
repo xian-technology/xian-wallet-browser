@@ -10,6 +10,13 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Added
 
+- **A new account is ready at once, also on a strict network.** There is nothing to register
+  and nothing to pay: you see the address, receive XIAN and send like with every other wallet.
+  The twelve words bring all accounts back, in every Xian wallet.
+- The wallet shows the address that works on the network in use, and tells connected sites
+  when it changes. It never shows an address that can't be used there. If a node suddenly
+  says something else about a network than before, the address stays and the wallet warns.
+- A wallet made from a private key can add accounts. It gets a recovery phrase for them.
 - Private XIAN turns on with one tap. The profile of the node operator is only
   needed to restore while the node is offline.
 - **Prepare for spending** helps when private XIAN is one single piece, which
@@ -21,8 +28,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - **Protect your account**: an account from the old network gets new keys in three
   steps. The wallet saves a backup file, checks that it opens and then sends the
   change for the cost it shows. You can stop at any point and go on later.
-- The wallet finds the accounts of a recovery phrase that older wallets made in
-  another way.
+- The wallet finds the accounts of a recovery phrase that you used before, also those that
+  older wallets made in another way.
 - Before an old account has its new keys, sending, swapping, names, private XIAN
   and requests of sites say so and lead to this step.
 - **Settings, Hybrid account keys** reads the file that was saved under "Protect your
@@ -30,6 +37,7 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Changed
 
+- **Create a new hybrid account** is gone from the settings: every new account has these keys.
 - Adding private XIAN is two guided steps, with the fee limit filled in and
   shown in XIAN. The wallet says before a payment when the public account cannot
   pay for it.
@@ -59,7 +67,6 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - A request shows how long a blank in its text is. A site could push the rest of
   a message out of sight with empty lines or spaces.
 - Built with the current Xian SDK.
-- A new hybrid account is no longer called "Recovered account".
 - Picking another token or contact while a send is being prepared cancels that
   review. Before, it still opened for the token picked first.
 - **Contract call** reads arguments the contract calls `list[str]` or

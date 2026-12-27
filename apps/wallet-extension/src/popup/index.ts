@@ -1,5 +1,5 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { fixed, normalizeXianRecipient, typeCommasAsPoints, upgradeNotice, xianName, XianClient, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
+import { ACCOUNT_TEXT, fixed, normalizeXianRecipient, typeCommasAsPoints, upgradeNotice, xianName, XianClient, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
 import {
   assertRpcTransportAllowed,
   formatChiWithXianCost,
@@ -129,7 +129,7 @@ import {
   visibleDetectedAssets,
   visibleWatchedAssets
 } from "./assets";
-import { renderAddress, renderHome, renderManageAssets, renderNeedsUpgrade, renderReceive } from "./home-view";
+import { renderAddress, renderHome, renderManageAssets, renderNotReady, renderReceive } from "./home-view";
 import { NamesPage } from "./names-page";
 import { renderNames, type NamesStep } from "./names-view";
 import { StakingPage } from "./staking-page";
@@ -165,7 +165,6 @@ import {
   type SetupMode
 } from "./setup-view";
 import {
-  canSwitchAccounts,
   enterDirection,
   renderAccountsSheet,
   renderHeader,
@@ -1277,7 +1276,12 @@ const UPGRADE_REFRESH_MS = 5_000;
 
 async function refreshUpgrade(): Promise<void> {
   const key = openAccountKey();
-  if (!key) return;
+  clearTimeout(upgradeTimer);
+  if (!key) {
+    // The address appears by itself as soon as the network can be reached.
+    if (currentState?.missingAddress === ACCOUNT_TEXT.waiting) upgradeTimer = setTimeout(() => void refresh(null), UPGRADE_REFRESH_MS);
+    return;
+  }
   const next = await sendRuntimeMessage<WalletUpgrade>({ type: "wallet_get_upgrade" }).catch(() => upgrade);
   if (openAccountKey() !== key) return;
   if (JSON.stringify(next) !== JSON.stringify(upgrade)) {
@@ -1809,9 +1813,9 @@ function renderTabPanel(state: PopupRuntimeState): string {
     case "home":
       return renderHomeTab(state);
     case "send":
-      return renderNeedsUpgrade("Send", { "data-back-home": true }, upgrade) ?? renderSendTab(state);
+      return renderNotReady("Send", { "data-back-home": true }, state, upgrade) ?? renderSendTab(state);
     case "trade":
-      return renderNeedsUpgrade("Swap", { "data-back-home": true }, upgrade) ?? renderTradeTab(state);
+      return renderNotReady("Swap", { "data-back-home": true }, state, upgrade) ?? renderTradeTab(state);
     case "activity":
       return renderActivityTab(state);
     case "apps":
@@ -1834,7 +1838,7 @@ function renderHomeTab(state: PopupRuntimeState): string {
   }
   selectedAsset = null;
   if (showReceive) {
-    return renderReceive(state.publicKey ?? "", accountProfile);
+    return renderNotReady("Receive", { "data-close-receive": true }, state, null) ?? renderReceive(state.publicKey ?? "", accountProfile);
   }
   if (managingAssets) {
     return renderManageAssets(state);
@@ -3074,12 +3078,12 @@ function renderSettings(state: PopupRuntimeState): string {
   switch (settingsPage) {
     case null:
       return renderSettingsRoot({
-        accountCount: state.accounts.length,
-        accountsSwitchable: canSwitchAccounts(state),
+        accountCount: new Set(state.accounts.map(({ index }) => index)).size,
         contactCount: contacts.length,
         accountName: accountProfile?.name ?? null,
         stakeToFetch,
         hasRecoveryPhrase: state.hasRecoveryPhrase,
+        hasPrivateKey: state.hasPrivateKey,
         phraseUnsaved: isPhraseUnsaved(),
         autoLock: autoLockEnabled,
         networkName: state.activeNetworkName ?? "Unknown",
@@ -3092,9 +3096,9 @@ function renderSettings(state: PopupRuntimeState): string {
     case "accounts":
       return renderAccountsPage(state, renamingAccountIndex);
     case "names":
-      return renderNeedsUpgrade("Names", { "data-settings-back": true }, upgrade) ?? renderNames(names.model());
+      return renderNotReady("Names", { "data-settings-back": true }, state, upgrade) ?? renderNames(names.model());
     case "staking":
-      return renderNeedsUpgrade("Staking", { "data-settings-back": true }, upgrade) ?? renderStaking(staking.model());
+      return renderNotReady("Staking", { "data-settings-back": true }, state, upgrade) ?? renderStaking(staking.model());
     case "contacts":
       return renderContactsPage(contacts);
     case "phrase":
@@ -3325,7 +3329,7 @@ function bindHome(state: PopupRuntimeState): void {
   });
   onClick("[data-show-receive]", () => {
     void withErrorFlash(async () => {
-      await checkedReceiveAddress();
+      if (state.publicKey) await checkedReceiveAddress();
       clearFlash();
       showReceive = true;
       render(state);
@@ -3806,7 +3810,7 @@ function bindAccounts(): void {
   onClick("[data-switch-account]", (row) => {
     overlay = null;
     void withErrorFlash(async () => {
-      await sendRuntimeMessage<PopupState>({ type: "wallet_switch_account", index: Number(row.dataset.switchAccount) });
+      await sendRuntimeMessage<PopupState>({ type: "wallet_switch_account", index: Number(row.dataset.switchAccount), address: row.dataset.address });
       resetSendState();
       await refresh(null);
     });
@@ -3814,7 +3818,13 @@ function bindAccounts(): void {
   onClick("[data-add-account-prompt]", () => {
     overlay = null;
     void withErrorFlash(async () => {
-      await sendRuntimeMessage<PopupState>({ type: "wallet_add_account" });
+      const added = await sendRuntimeMessage<WalletCreateRuntimeResult>({ type: "wallet_add_account" });
+      if (added.generatedMnemonic) {
+        // The wallet came from a private key, so these words are new and nobody has seen them.
+        generatedMnemonic = added.generatedMnemonic;
+        phraseUncovered = false;
+        setPhraseUnsaved(true);
+      }
       await refresh({ tone: "success", message: "Account added." });
     });
   });
@@ -4102,7 +4112,7 @@ async function runHybridAction(button: HTMLButtonElement): Promise<void> {
   const submit = root.querySelector<HTMLButtonElement>('[data-account-action="submit"]')!;
   const sender = root.querySelector<HTMLInputElement>("#account-sender")!;
   const action = button.dataset.accountAction as HybridAction;
-  const operation = value("#account-operation") as "create" | "enroll" | "rotate" | "recover";
+  const operation = value("#account-operation") as "enroll" | "rotate" | "recover";
   button.disabled = true;
   result.textContent = "Working…";
   result.scrollIntoView({ block: "nearest" });

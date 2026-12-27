@@ -195,7 +195,8 @@ export async function closeApprovalPages(
   }
 }
 
-export async function createWalletInPopup(popup: Page, password: string): Promise<void> {
+/** `node`: the network in use. Without one, the wallet can't know its address yet. */
+export async function createWalletInPopup(popup: Page, password: string, node?: { url: string; chainId: string }): Promise<void> {
   await expect(popup.getByRole("heading", { name: "Xian Wallet" })).toBeVisible();
   await popup.getByRole("button", { name: "Create wallet" }).click();
   await popup.locator("#setup-password").fill(password);
@@ -214,6 +215,11 @@ export async function createWalletInPopup(popup: Page, password: string): Promis
       hasWallet: true,
       unlocked: true
     });
+  if (!node) return;
+  await sendRuntimeMessage(popup, {
+    type: "wallet_update_settings", networkName: "Test network", expectedChainId: node.chainId, rpcUrl: node.url, dashboardUrl: node.url
+  });
+  await popup.reload();
 }
 
 /** Opens a page of the settings by its name in the list. */
@@ -451,7 +457,8 @@ export async function startMockRpcServer(options?: {
           return;
         }
         if (queryPath.startsWith("/get/currency.balances:")) {
-          const balance = options?.balances?.currency;
+          const old = options?.oldAddresses, holds = !old || old.includes(queryPath.slice("/get/currency.balances:".length));
+          const balance = holds ? options?.balances?.currency : undefined;
           const value = balance === undefined ? "AA==" : base64(balance);
           json(response, 200, { result: { response: { code: 0, info: "decimal", value } } });
           return;

@@ -14,6 +14,7 @@ import {
   renderSummaryRow,
   rowIcon
 } from "../shared/ui";
+import { NO_ADDRESS, isActiveAccount, renderAddAccount, switchAttributes } from "./shell-view";
 import { SETTINGS_TITLES, type SettingsPage } from "./settings";
 import { renderPhraseWords } from "./setup-view";
 
@@ -45,7 +46,7 @@ export function renderSettingsPage(page: SettingsPage, bodyHtml: string, headerE
 function renderRenameForm(account: PopupState["accounts"][number]): string {
   return `
     <form class="row row-edit" data-rename-form="${account.index}">
-      ${renderAccountSeal(account.publicKey)}
+      ${renderAccountSeal(account.publicKey ?? "")}
       <input data-rename-input="${account.index}" value="${escapeAttribute(account.name)}" aria-label="Account name" maxlength="40" required />
       <button type="submit" class="button small">Save</button>
       <button type="button" class="button small quiet" data-cancel-rename>Cancel</button>
@@ -54,31 +55,29 @@ function renderRenameForm(account: PopupState["accounts"][number]): string {
 }
 
 export function renderAccountsPage(state: PopupRuntimeState, renaming: number | null): string {
-  const rows = state.accounts.map((account) => {
-    if (account.index === renaming) {
+  const rows = state.accounts.map((account, place) => {
+    // The new address of an account comes right after its old one. Name and removal belong to both.
+    const second = state.accounts[place - 1]?.index === account.index;
+    if (account.index === renaming && !second) {
       return renderRenameForm(account);
     }
-    const active = account.index === state.activeAccountIndex;
     return renderRow({
       title: account.name,
-      note: account.publicKey,
-      noteMono: true,
-      leadHtml: renderAccountSeal(account.publicKey),
-      endHtml: active ? `<span class="row-check">${ICONS.check}</span>` : "",
-      attributes: { "data-switch-account": account.index, "aria-current": active ? "true" : undefined },
-      actionsHtml:
+      note: account.publicKey ?? NO_ADDRESS,
+      noteMono: Boolean(account.publicKey),
+      leadHtml: renderAccountSeal(account.publicKey ?? ""),
+      endHtml: isActiveAccount(state, account) ? `<span class="row-check">${ICONS.check}</span>` : "",
+      attributes: switchAttributes(state, account),
+      actionsHtml: second ? "" :
         renderIconButton(`Rename ${account.name}`, ICONS.pencil, { "data-start-rename": account.index }) +
         (account.index === 0
           ? ""
           : renderIconButton(`Remove ${account.name}`, ICONS.trash, { "data-delete-account": account.index }))
     });
   });
-  const add = state.seedSource === "mnemonic"
-    ? renderGroup(renderRow({ title: "Add account", leadHtml: rowIcon(ICONS.plus), attributes: { "data-add-account-prompt": true } }))
-    : "";
   return renderSettingsPage(
     "accounts",
-    `${renderGroup(rows.join(""))}${add}<p class="hint">Every account comes from your recovery phrase and has its own address.</p>`
+    `${renderGroup(rows.join(""))}${renderGroup(renderAddAccount())}<p class="hint">An account that you add is free and ready at once. Your recovery phrase brings it back.</p>`
   );
 }
 
@@ -278,7 +277,7 @@ export function renderRemovePage(hasRecoveryPhrase: boolean, phraseUnsaved: bool
     "remove",
     `
       <div class="banner banner-danger">
-        <p>This deletes the wallet and all its accounts from this browser. A backup file brings them back. Your ${way} does too, except for hybrid accounts and private XIAN.</p>
+        <p>This deletes the wallet and all its accounts from this browser. A backup file brings them back. Your ${way} does too, except for accounts whose keys you changed and private XIAN.</p>
         ${phraseUnsaved ? "<p><strong>You have not saved your recovery phrase yet.</strong></p>" : ""}
       </div>
       <footer class="page-actions">
@@ -315,8 +314,7 @@ export function renderHybridPage(address: string): string {
         ${renderStep(1, "Prepare new keys", `
           <label>What do you want to do?
             <select id="account-operation">
-              <option value="create">Create a new hybrid account</option>
-              <option value="enroll">Upgrade this account (migration networks)</option>
+              <option value="enroll">Give this account new keys</option>
               <option value="rotate">Replace active and recovery keys</option>
               <option value="recover">Recover with a master backup</option>
             </select>
@@ -340,7 +338,7 @@ export function renderHybridPage(address: string): string {
         `)}
         ${renderStep(4, "Submit to the network", `
           <button type="button" class="button sign" data-account-action="submit" disabled>Submit</button>
-          <p class="hint">On networks with fees the new address needs XIAN first. Keep old and new backups until the change is confirmed.</p>
+          <p class="hint">Keep old and new backups until the change is confirmed.</p>
         `)}
       </ol>
       <p id="account-result" class="banner" role="status"></p>

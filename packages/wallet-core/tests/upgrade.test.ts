@@ -1,96 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
-import { canonicalAccountJson, createAccountMaster, oldPhraseKeys, prepareTransaction, publicKeyFromPrivateKey, type XianSignedTransaction } from "@xian-tech/client";
+import { describe, expect, it } from "vitest";
+import { XianAccount, canonicalAccountJson, createAccountMaster, oldPhraseKeys, prepareTransaction, publicKeyFromPrivateKey } from "@xian-tech/client";
 import { mnemonicToSeedSync } from "@scure/bip39";
-import {
-  WalletController, signingContextForPopup,
-  type StoredUnlockedSession, type StoredWalletState, type WalletBackup, type WalletControllerStore, type WalletNetworkClient
-} from "../src/index";
+import { signingContextForPopup, type WalletController } from "../src/index";
+import { ADDRESS, FILE_PASSWORD, KEY, PASSWORD, PHRASE, World } from "./world";
 
-const KEY = "11".repeat(32), ADDRESS = publicKeyFromPrivateKey(KEY);
-const PHRASE = "legal winner thank year wave sausage worth useful legal winner thank yellow";
-const PASSWORD = "wallet-password", FILE_PASSWORD = "password of the file";
 const SITE = "https://app.example";
 const OTHER_RECORD = createAccountMaster("strict-test", ADDRESS, 0, "77".repeat(32), 2).record;
 const phraseKey = (account: number, scheme: number) => oldPhraseKeys(mnemonicToSeedSync(PHRASE), account)[scheme]!;
 
-/** A strict network with a list of old addresses, and the browser storage of one wallet. */
-class World {
-  policy: unknown = { version: 2, transition_chi: 4096, enrollment_open: true };
-  listed = new Set([ADDRESS]);
-  records = new Map<string, unknown>();
-  balances = new Map([[ADDRESS, "100"]]);
-  receipts = new Map<string, { success: boolean; message?: unknown }>();
-  sent: XianSignedTransaction[] = [];
-  answer: () => object = () => ({ submitted: true, admission: "accepted", finalized: false });
-  asked: string[] = [];
-  state: StoredWalletState | null = null;
-  session: StoredUnlockedSession | null = null;
-  requests = new Map<string, unknown>();
-  approvals = new Map<string, unknown>();
-  upgradeNeeded = vi.fn();
-
-  get client(): WalletNetworkClient {
-    return {
-      getChainId: async () => "strict-test",
-      getState: async (contract, variable, [key = ""] = []) => {
-        this.asked.push(`${contract}.${variable}`);
-        switch (`${contract}.${variable}`) {
-          case "_accounts.policy": return this.policy;
-          case "_accounts.legacy": return this.listed.has(key) ? true : null;
-          case "_accounts.records": return this.records.get(key) ?? null;
-          case "currency.balances": return this.balances.has(key) ? { __fixed__: this.balances.get(key) } : null;
-          case "chi_cost.S": return 500;
-          default: return null;
-        }
-      },
-      getTx: async (hash) => {
-        const receipt = this.receipts.get(hash);
-        if (!receipt) throw new Error("not found");
-        return receipt as never;
-      },
-      buildTx: async (request) => ({ payload: { chain_id: "strict-test", contract: request.contract, function: request.function, kwargs: request.kwargs, nonce: 0, sender: request.sender, chi_supplied: 100 } }),
-      estimateChi: async () => ({ estimated: 50 }),
-      broadcastTx: async (tx) => { this.sent.push(tx); return this.answer() as never; },
-      getBalance: async () => "100",
-      getTokenBalances: async () => ({ available: true, address: "", items: [], total: 0, limit: 0, offset: 0 }),
-      getContractMethods: async () => []
-    } as unknown as WalletNetworkClient;
-  }
-
-  /** The wallet as after a restart of its background worker. */
-  get wallet(): WalletController {
-    const store = {
-      loadState: async () => structuredClone(this.state),
-      saveState: async (next: StoredWalletState) => { this.state = structuredClone(next); },
-      clearState: async () => { this.state = null; },
-      loadUnlockedSession: async () => this.session,
-      saveUnlockedSession: async (next: StoredUnlockedSession) => { this.session = next; },
-      clearUnlockedSession: async () => { this.session = null; },
-      reserveSendNonce: async () => true, releaseSendNonce: async () => {},
-      loadRequestState: async (id: string) => this.requests.get(id) ?? null,
-      saveRequestState: async (next: { requestId: string }) => { this.requests.set(next.requestId, next); },
-      deleteRequestState: async (id: string) => { this.requests.delete(id); },
-      listRequestStates: async () => [...this.requests.values()],
-      loadApprovalState: async (id: string) => this.approvals.get(id) ?? null,
-      saveApprovalState: async (next: { id: string }) => { this.approvals.set(next.id, next); },
-      deleteApprovalState: async (id: string) => { this.approvals.delete(id); },
-      listApprovalStates: async () => [...this.approvals.values()]
-    } as unknown as WalletControllerStore;
-    return new WalletController({
-      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" }, version: "test",
-      store, createClient: () => this.client, onUpgradeNeeded: this.upgradeNeeded
-    });
-  }
-  commit(tx = this.sent.at(-1)!): void { this.records.set(tx.payload.sender, structuredClone(tx.payload.kwargs.record)); }
-  /** Up to the opened backup file. */
-  async saveBackup(): Promise<WalletBackup> {
-    const file = await this.wallet.saveUpgradeBackup(FILE_PASSWORD);
-    expect(await this.wallet.confirmUpgradeBackup(file, FILE_PASSWORD)).toMatchObject({ state: "open", keys: "saved" });
-    return file;
-  }
-}
-async function imported(input: { privateKey?: string; mnemonic?: string } = { privateKey: KEY }): Promise<World> {
-  const world = new World();
+async function imported(input: { privateKey?: string; mnemonic?: string } = { privateKey: KEY }, world = new World()): Promise<World> {
   await world.wallet.createOrImportWallet({ password: PASSWORD, ...input });
   return world;
 }
@@ -229,8 +147,9 @@ describe("the way of an old account to its new keys", { timeout: 60_000 }, () =>
     expect(upgrade).toMatchObject({ publicKey: publicKeyFromPrivateKey(today), state: "open", others: ["Account 3", "Account 4"] });
     const { accounts, activeAccountIndex } = await world.wallet.getPopupState();
     expect(activeAccountIndex).toBe(2);
+    // The first account of the phrase isn't listed, so it has its new address. The third one has both.
     expect(accounts.map(({ index, publicKey }) => [index, publicKey])).toEqual([
-      [0, publicKeyFromPrivateKey(phraseKey(0, 0))], [2, publicKeyFromPrivateKey(today)],
+      [0, XianAccount.fromPhrase(PHRASE).address], [2, publicKeyFromPrivateKey(today)], [2, XianAccount.fromPhrase(PHRASE, 2).address],
       [3, publicKeyFromPrivateKey(june)], [4, publicKeyFromPrivateKey(python)]
     ]);
     // Each goes its own way, with its own key.
@@ -266,7 +185,7 @@ describe("the way of an old account to its new keys", { timeout: 60_000 }, () =>
     const world = new World();
     world.listed = new Set([phraseKey(0, 0), phraseKey(1, 0)].map(publicKeyFromPrivateKey));
     await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE });
-    await world.wallet.addAccount();
+    await world.wallet.switchAccount(1);
     expect(await world.wallet.getUpgrade()).toMatchObject({ publicKey: publicKeyFromPrivateKey(phraseKey(1, 0)), others: ["Account 1"] });
   });
 
@@ -338,8 +257,9 @@ describe("the way of an old account to its new keys", { timeout: 60_000 }, () =>
   });
 
   it("asks a network without the list only once and changes nothing there", async () => {
-    const world = await imported();
+    const world = new World();
     world.policy = null;
+    await imported(undefined, world);
     expect(await world.wallet.getUpgrade()).toEqual({ publicKey: ADDRESS, others: [], state: "none" });
     const wallet = world.wallet, send = async () => wallet.sendDirectTransaction({
       contract: "currency", function: "transfer", kwargs: {}, chi: 100, reviewedContext: signingContextForPopup(await wallet.getPopupState())
@@ -359,7 +279,6 @@ describe("the way of an old account to its new keys", { timeout: 60_000 }, () =>
   it("does not make a second set of keys on the page for account keys", async () => {
     const world = await imported();
     await expect(world.wallet.accountSecurity({ action: "begin", operation: "enroll" })).rejects.toThrow(/Protect your account/);
-    expect(await world.wallet.accountSecurity({ action: "begin", operation: "create" })).toMatchObject({ ready: false });
   });
 
   it("does nothing for a locked wallet", async () => {

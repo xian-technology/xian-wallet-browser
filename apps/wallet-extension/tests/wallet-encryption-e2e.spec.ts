@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 import type { StoredWalletState } from "@xian-tech/wallet-core";
-import { cleanupExtension, createWalletInPopup, launchExtension, openExtensionPage, sendRuntimeMessage } from "./helpers";
+import { cleanupExtension, createWalletInPopup, launchExtension, openExtensionPage, sendRuntimeMessage, startMockRpcServer } from "./helpers";
 
 test("unlocks a current vault without replacing its encrypted record", async () => {
   const { context, extensionId, userDataDir } = await launchExtension();
-  const password = "correct horse battery";
+  const password = "correct horse battery", node = await startMockRpcServer();
   try {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
-    await createWalletInPopup(popup, password);
+    await createWalletInPopup(popup, password, node);
     await sendRuntimeMessage(popup, { type: "wallet_lock" });
     const envelope = await popup.evaluate(async () =>
       (await chrome.storage.local.get("xianWalletShellState")).xianWalletShellState
@@ -27,5 +27,6 @@ test("unlocks a current vault without replacing its encrypted record", async () 
     });
   } finally {
     await cleanupExtension(context, userDataDir);
+    await node.close();
   }
 });

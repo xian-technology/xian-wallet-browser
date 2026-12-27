@@ -1,4 +1,4 @@
-import type { OwnedName } from "@xian-tech/client";
+import type { KnownChain, OwnedName, ShownWalletAccount, StoredWalletAccount, WalletAccounts } from "@xian-tech/client";
 import type {StoredPrivateProfile} from "@xian-tech/client/matrict-product";
 import type {
   XianDappPolicy,
@@ -18,14 +18,11 @@ export interface WalletNetworkPreset {
   dashboardUrl?: string;
   allowInsecureHttp?: boolean;
   builtin?: boolean;
+  /** Stated by whoever adds the network: only new accounts work there, whatever a node says. */
+  strictAccounts?: boolean;
 }
 
-export interface WalletAccount {
-  index: number;
-  publicKey: string;
-  encryptedPrivateKey: string;
-  name: string;
-}
+export type WalletAccount = StoredWalletAccount;
 
 export interface StoredWalletState {
   privateProfiles?: StoredPrivateProfile[];
@@ -33,9 +30,13 @@ export interface StoredWalletState {
   privateContextRevision?: number;
   encryptedAccountVault?: string;
   accountVaultRevision?: number;
-  /** Networks whose list of old addresses was compared with the recovery phrase. */
-  searchedChainIds?: string[];
+  /** What the wallet learned about chains and their addresses, see `WalletAccounts`. */
+  knownChains?: Record<string, KnownChain>;
+  lastChains?: WalletAccounts["lastChains"];
+  phraseIsNew?: boolean;
+  /** The address in use on the active network, or "" while the account has none there. */
   publicKey: string;
+  /** The secret of that address. The password is checked with the keys in `accounts`. */
   encryptedPrivateKey: string;
   encryptedMnemonic?: string;
   walletEncryptionSalt: string;
@@ -179,8 +180,15 @@ export interface PopupState {
   hasRecoveryPhrase: boolean;
   seedSource?: WalletSeedSource;
   mnemonicWordCount?: number;
-  accounts: Array<{ index: number; publicKey: string; name: string }>;
+  /** An account with an old and a new address on the active network is there twice. */
+  accounts: ShownWalletAccount[];
   activeAccountIndex: number;
+  /** Why the account in use has no address on the active network. */
+  missingAddress?: string;
+  /** What is odd about the answers of the node, if anything. */
+  nodeWarning?: string;
+  /** Whether there is a private key to show. New accounts come back with the recovery phrase. */
+  hasPrivateKey: boolean;
   version: string;
 }
 
@@ -362,7 +370,8 @@ export interface WalletBackupPayload {
   type: WalletSeedSource;
   mnemonic?: string;
   privateKey?: string;
-  accounts?: Array<{ index: number; name: string; publicKey?: string; privateKey?: string }>;
+  accounts?: Array<{ index: number; name: string; publicKey?: string; privateKey?: string; newAccountNumber?: number }>;
+  knownChains?: Record<string, KnownChain>;
   activeAccountIndex?: number;
   activeNetworkId?: string;
   networkPresets?: WalletNetworkPreset[];

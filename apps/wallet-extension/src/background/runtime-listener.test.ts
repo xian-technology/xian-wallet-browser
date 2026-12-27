@@ -335,7 +335,7 @@ const CONTROLLER_PASSTHROUGH = {
   ],
   wallet_send_upgrade: [{ type: "wallet_send_upgrade", cost: "8.192" }, "sendUpgrade", ["8.192"]],
   wallet_add_account: [{ type: "wallet_add_account" }, "addAccount", []],
-  wallet_switch_account: [{ type: "wallet_switch_account", index: 2 }, "switchAccount", [2]],
+  wallet_switch_account: [{ type: "wallet_switch_account", index: 2, address: "a" }, "switchAccount", [2, "a"]],
   wallet_rename_account: [
     { type: "wallet_rename_account", index: 1, name: "Savings" },
     "renameAccount",

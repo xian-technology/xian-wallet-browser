@@ -127,20 +127,23 @@ are public, and the public account pays the fees. The
 [private wallet guide](https://docs.xian.technology/tools/xian-wallet-browser#private-xian)
 covers fees, funding and recovery.
 
-### Hybrid accounts
+### Accounts
 
-**Settings → Hybrid account keys** creates an account that signs with Ed25519 and
-ML-DSA-65, or enrolls an eligible existing address.
+A new account is ready at once, on every network: its address is shown as soon as the
+wallet has reached the network once, and there is nothing to register or to pay. The
+twelve words bring all accounts back, here and in the other Xian wallets.
 
-1. Save the encrypted master backup with a password of at least 12 characters, and
-   reopen it, before you submit.
-2. On a metered network, fund the displayed address with the registration fee only.
-3. Check the status and activate the confirmed account. Keep the master offline.
+- An account of a phrase has two addresses: one for strict networks and one for all others.
+  The wallet shows the one that works on the network in use, and connected sites get it.
+- An address that can't be used on a network is never shown. If a node suddenly says something
+  else about a network than the wallet learned before, the wallet keeps the address and warns.
+- On a strict network, a new account can't sign messages for sites. Sending works.
 
-Rotation and recovery both need the current recovery credential from the master or
-recovery backup. On a strict network, activate a hybrid account before you accept
-payments: Receive checks the address against the account policy before it shows a
-QR code.
+**Settings → Hybrid account keys** is for accounts whose keys were changed: it replaces the
+keys of an account, brings them back from a backup file, and enrolls an existing address on
+networks that allow it. Save the encrypted backup file and open it again before you submit.
+Rotation and recovery need the current file. Receive checks the address against the network before it
+shows a QR code.
 
 ## Principles
 

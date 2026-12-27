@@ -170,13 +170,18 @@ describe("wallet-extension storage", () => {
     expect(await claimApprovalExecution("approval", 4)).toBeNull();
   });
 
-  it("remembers on which networks the old accounts of a phrase were looked for", async () => {
-    const wallet = { publicKey: "a".repeat(64), encryptedPrivateKey: "ciphertext", walletEncryptionSalt: "salt", walletEncryptionIterations: 600000, seedSource: "mnemonic", rpcUrl: "http://127.0.0.1:26657", activeNetworkId: "xian-local", networkPresets: [], watchedAssets: [], connectedOrigins: [], createdAt: "now" };
+  it("keeps what the wallet learned about networks, and states nothing in its place", async () => {
+    const wallet = { publicKey: "", encryptedPrivateKey: "", walletEncryptionSalt: "salt", walletEncryptionIterations: 600000, seedSource: "mnemonic", rpcUrl: "http://127.0.0.1:26657", activeNetworkId: "stated", networkPresets: [{ id: "stated", name: "Stated", rpcUrl: "http://127.0.0.1:26657", chainId: "xian-1", strictAccounts: true }], watchedAssets: [], connectedOrigins: [], createdAt: "now" };
     storage[STORAGE_KEY] = { version: STORAGE_SCHEMA_VERSION, wallet };
     const state = (await loadWalletState())!;
-    expect(state.searchedChainIds).toEqual([]);
-    await saveWalletState({ ...state, searchedChainIds: ["xian-1"] });
-    expect((await loadWalletState())!.searchedChainIds).toEqual(["xian-1"]);
+    expect(state).toMatchObject({ publicKey: "", knownChains: {}, lastChains: {}, phraseIsNew: false });
+    expect(state.networkPresets[0]!.strictAccounts).toBe(true);
+    const learned = {
+      phraseIsNew: true, lastChains: { stated: { rpcUrl: "http://127.0.0.1:26657", chainId: "xian-1" } },
+      knownChains: { "xian-1": { strict: true, old: ["a"], shown: { 0: "a" }, searched: true } }
+    };
+    await saveWalletState({ ...state, ...learned });
+    expect(await loadWalletState()).toMatchObject(learned);
   });
 
   it("preserves newer account keys when a stale settings write finishes later", async () => {

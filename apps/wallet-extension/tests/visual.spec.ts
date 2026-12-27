@@ -7,6 +7,7 @@ import {
   launchExtension,
   openExtensionPage,
   sendRuntimeMessage,
+  startMockRpcServer,
   waitForApprovalPage
 } from "./helpers";
 
@@ -45,6 +46,7 @@ async function startApprovedRequest(
 }
 
 test("captures popup and approval visuals for the wallet extension", async ({}, testInfo) => {
+  const node = await startMockRpcServer();
   const { context, extensionId, userDataDir } = await launchExtension();
 
   try {
@@ -61,7 +63,7 @@ test("captures popup and approval visuals for the wallet extension", async ({}, 
       fullPage: true
     });
 
-    await createWalletInPopup(popup, "correct horse battery");
+    await createWalletInPopup(popup, "correct horse battery", node);
     await popup.screenshot({
       path: testInfo.outputPath("popup-security-created.png"),
       fullPage: true
@@ -150,5 +152,6 @@ test("captures popup and approval visuals for the wallet extension", async ({}, 
     await closeApprovalPages(context, approvalPage);
   } finally {
     await cleanupExtension(context, userDataDir);
+    await node.close();
   }
 });

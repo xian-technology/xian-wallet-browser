@@ -569,7 +569,6 @@ test("reconciles a stale open popup to the locked screen when the session change
 
 test("keeps home and receive views inside the compact wallet width", async () => {
   const rpc = await startMockRpcServer();
-  const strict = await startMockRpcServer({ accountRegistry: "strict" });
   const { context, extensionId, userDataDir } = await launchExtension();
 
   try {
@@ -590,18 +589,9 @@ test("keeps home and receive views inside the compact wallet width", async () =>
     await expect(popup.getByText("Your Xian address")).toBeVisible();
     await expectNoHorizontalOverflow(popup);
 
-    await sendRuntimeMessage(popup, {
-      type: "wallet_update_settings", networkName: "Strict network",
-      expectedChainId: strict.chainId, rpcUrl: strict.url, dashboardUrl: strict.url
-    });
-    await popup.reload();
-    await popup.locator("[data-show-receive]").click();
-    await expect(popup.getByText(/activate a registered hybrid account/i)).toBeVisible();
-    await expect(popup.getByText("Your Xian address")).toHaveCount(0);
   } finally {
     await cleanupExtension(context, userDataDir);
     await rpc.close();
-    await strict.close();
   }
 });
 
@@ -1459,12 +1449,12 @@ def private_helper():
 });
 
 test("rejects or dismisses pending approvals and returns provider errors to the page", async () => {
-  const dapp = await startDappServer();
+  const dapp = await startDappServer(), node = await startMockRpcServer();
   const { context, extensionId, userDataDir } = await launchExtension();
 
   try {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
-    await createWalletInPopup(popup, "correct horse battery");
+    await createWalletInPopup(popup, "correct horse battery", node);
 
     const dappPage = await context.newPage();
     await dappPage.goto(dapp.url);
@@ -1524,6 +1514,7 @@ test("rejects or dismisses pending approvals and returns provider errors to the 
   } finally {
     await cleanupExtension(context, userDataDir);
     await dapp.close();
+    await node.close();
   }
 });
 

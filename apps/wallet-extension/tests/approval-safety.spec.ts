@@ -7,6 +7,7 @@ import {
   openExtensionPage,
   sendRuntimeMessage,
   startDappServer,
+  startMockRpcServer,
   waitForInjectedProvider
 } from "./helpers";
 
@@ -36,12 +37,12 @@ async function approveDelay(page: Page): Promise<number> {
 
 for (const shellMode of ["popup", "sidePanel"] as const) {
   test(`an approval in ${shellMode} mode cannot be approved right after it appears`, async () => {
-    const dapp = await startDappServer();
+    const dapp = await startDappServer(), node = await startMockRpcServer();
     const { context, extensionId, userDataDir } = await launchExtension();
     try {
       await context.addInitScript(recordApproveButton);
       const popup = await openExtensionPage(context, extensionId, "popup.html");
-      await createWalletInPopup(popup, "correct horse battery");
+      await createWalletInPopup(popup, "correct horse battery", node);
       await sendRuntimeMessage(popup, { type: "wallet_set_shell_mode", shellMode });
       const page = await context.newPage();
       await page.goto(dapp.url);
@@ -60,6 +61,7 @@ for (const shellMode of ["popup", "sidePanel"] as const) {
     } finally {
       await cleanupExtension(context, userDataDir);
       await dapp.close();
+      await node.close();
     }
   });
 }

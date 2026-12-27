@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, canonicalAccountJson, listedAccounts, upgradeNotice, withOldAccount, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
+import { ACCOUNT_TEXT, AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, XianAccount, accountWith, askNetwork, canonicalAccountJson, freePlace, missingAddressText, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, upgradeNotice, withNetworkFacts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -30,6 +30,7 @@ import {
   type XianSigner,
   Ed25519Signer,
   TokenNotFoundError,
+  TransportError,
   XianClient
 } from "@xian-tech/client";
 import {
@@ -84,6 +85,7 @@ import {
   encryptMnemonicWithSessionKey,
   encryptPrivateKeyWithSessionKey,
   encryptWalletBackupPayload,
+  generateMnemonicPhrase,
   isUnsafeMessageToSign,
   mnemonicSeed
 } from "./crypto.js";
@@ -135,12 +137,27 @@ class WalletIdentitySigner extends Ed25519Signer {
   }
 }
 
+/** Signs for the account in use. `address` is its address on the active network. */
+type WalletSigner = XianSigner & { readonly address: string; signMessage(message: string): string };
+
+/** Stands in while the account has no address on the active network. Nothing can be signed then. */
+const NO_ACCOUNT: WalletSigner = {
+  address: "",
+  getAddress: () => "",
+  signMessage: () => { throw new ProviderUnauthorizedError(ACCOUNT_TEXT.waiting); }
+};
+
 interface RequestWaiter {
   resolve(value: unknown): void;
   reject(error: unknown): void;
 }
 
 const SAFE_CHAIN_ID_LOOKUP_TIMEOUT_MS = 2_000;
+/** How long the wallet waits for what a network says about its accounts, before the first answer and after it. */
+const FIRST_CONTACT_TIMEOUT_MS = 20_000;
+const NEXT_CONTACT_TIMEOUT_MS = 2_000;
+/** Pages ask for the state after every step; the answers about accounts are good for a moment. */
+const CONTACT_FRESH_MS = 10_000;
 const TRUSTED_DAPP_POLICY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 // A site may have one connect prompt and a few other prompts open at a time.
 const MAX_PENDING_APPROVALS_PER_ORIGIN = 3;
@@ -727,15 +744,6 @@ function normalizeConnectedDappMetadata(
   return metadata;
 }
 
-function selectAccountInWallet(state: StoredWalletState, account: WalletAccount): StoredWalletState {
-  return {
-    ...state,
-    publicKey: account.publicKey,
-    encryptedPrivateKey: account.encryptedPrivateKey,
-    activeAccountIndex: account.index
-  };
-}
-
 function connectOriginInWallet(
   state: StoredWalletState,
   origin: string,
@@ -906,7 +914,8 @@ function normalizePresetInputValue(
       trimOptionalString(preset.dashboardUrl) ??
       trimOptionalString(fallback.dashboardUrl),
     allowInsecureHttp,
-    builtin: preset.builtin ?? fallback.builtin
+    builtin: preset.builtin ?? fallback.builtin,
+    ...(preset.strictAccounts === true ? { strictAccounts: true } : {})
   };
 }
 
@@ -1117,7 +1126,7 @@ export class WalletController {
   private readonly clients = new Map<string, WalletNetworkClient>();
   private readonly automaticSendTails = new Map<string, Promise<void>>();
   private unlockedPrivateKey: string | null = null;
-  private unlockedSigner: Ed25519Signer | null = null;
+  private unlockedSigner: WalletSigner | null = null;
   private unlockedSessionKey: string | null = null;
   private unlockedMnemonic: string | null = null;
   private unlockedSessionExpiresAt: number | null = null;
@@ -1172,6 +1181,7 @@ export class WalletController {
         identity: async () => {
           const state = await current(),
             preset = this.activeNetworkPreset(state);
+          this.requireAddress(state);
           return {
             network: preset.id,
             rpcUrl: state.rpcUrl,
@@ -1312,11 +1322,16 @@ export class WalletController {
   private sessionGeneration = 0;
   private accountDraft: { context: string; draft: MasterAccountTransitionDraft; operation: AccountOperation; authority?: string | AccountBackup } | null = null;
 
-  private async identitySigner(state: StoredWalletState, key: string, sessionKey: string): Promise<Ed25519Signer> {
+  private async identitySigner(state: Pick<StoredWalletState, "publicKey" | "accounts" | "encryptedAccountVault">, key: string, sessionKey: string): Promise<WalletSigner> {
+    if (!state.publicKey) return NO_ACCOUNT;
+    if (accountWith(state.accounts ?? [], state.publicKey)?.newAccount?.address === state.publicKey) {
+      const account = new XianAccount(key);
+      if (account.address === state.publicKey) return account;
+    }
     const signer = new Ed25519Signer(key);
     if (signer.address === state.publicKey) return signer;
-    if (state.encryptedAccountVault) {
-      const vault = parseAccountVault(decodeRuntime(await decryptSecretTextWithSessionKey(state.encryptedAccountVault, sessionKey), "xian_vm_v1"));
+    const vault = await this.storedVault(state, sessionKey);
+    if (vault) {
       if ([...vault.active, ...(vault.retained ?? []), ...vault.pending.map(p => p.candidate)].some(b => b.sender === state.publicKey && b.secret.ed25519_seed === key)) return new WalletIdentitySigner(key, state.publicKey);
     }
     throw new Error("decrypted private key does not match stored account");
@@ -1346,7 +1361,7 @@ export class WalletController {
     return new AccountUpgradeVault({
       load: async () => {
         const latest = await assertContext();
-        return latest.encryptedAccountVault ? parseAccountVault(decodeRuntime(await decryptSecretTextWithSessionKey(latest.encryptedAccountVault, sessionKey), "xian_vm_v1")) : null;
+        return this.storedVault(latest, sessionKey);
       },
       save: async vault => {
         const encryptedAccountVault = await encryptSecretTextWithSessionKey(canonicalAccountJson(vault), sessionKey);
@@ -1358,7 +1373,98 @@ export class WalletController {
       getTx: async hash => { if (!client.getTx) throw new Error("receipts unavailable"); return client.getTx(hash); },
       getNonce: async sender => (await client.buildTx({ sender, contract: "_accounts", function: "enroll", kwargs: {}, chiSupplied: 1 })).payload.nonce,
       broadcastTx: async tx => { await assertContext(); return client.broadcastTx(tx, { mode: "checktx" }); }
+    }, this.unlockedSigner instanceof XianAccount ? this.unlockedSigner : undefined);
+  }
+
+  /** The secret of the address in use, and its signer. */
+  private async openAccount(state: StoredWalletState, sessionKey: string): Promise<{ privateKey: string; signer: WalletSigner }> {
+    const privateKey = state.encryptedPrivateKey ? await decryptPrivateKeyWithSessionKey(state.encryptedPrivateKey, sessionKey) : "";
+    return { privateKey, signer: await this.identitySigner(state, privateKey, sessionKey) };
+  }
+
+  /** Changes what decides about the address in use, and signs with the keys of the new one from then on. */
+  private async updateAccounts(update: (state: StoredWalletState) => StoredWalletState): Promise<StoredWalletState> {
+    const unlocked = await this.restoreUnlockedSession();
+    const generation = this.sessionGeneration;
+    const next = await this.updateWalletState((current) => withShownAddress(update(current)));
+    if (unlocked && this.unlockedSigner?.address !== next.publicKey) {
+      const { privateKey, signer } = await this.openAccount(next, this.unlockedSessionKey!);
+      if (generation !== this.sessionGeneration) throw new ProviderUnauthorizedError("wallet locked or changed during account operation");
+      this.unlockedPrivateKey = privateKey;
+      this.unlockedSigner = signer;
+      // Learning about a network is no activity of the holder: the wallet still locks at the same time.
+      await this.persistUnlockedSession(this.unlockedSessionExpiresAt ?? undefined);
+    }
+    return next;
+  }
+
+  /** The last look at the network, and whether its answers contradicted what the wallet knows. */
+  private contact: { key: string; at: number; chainId: string; contradiction: boolean } | null = null;
+  private contactKey(state: StoredWalletState): string {
+    const preset = this.activeNetworkPreset(state);
+    return JSON.stringify([this.sessionGeneration, preset.id, state.rpcUrl, preset.chainId, state.accounts?.length]);
+  }
+  private nodeContradicts(state: StoredWalletState): boolean {
+    return this.contact?.contradiction === true && this.contact.key === this.contactKey(state);
+  }
+
+  /**
+   * Asks the network which addresses are of use there, and puts the one of the account in use
+   * in place. Without an answer, everything stays as it was learned before. Gives back the
+   * chain ID of a node that answered.
+   */
+  private async meetNetwork(): Promise<{ state: StoredWalletState; chainId?: string }> {
+    const sessionKey = await this.requireUnlockedSessionKey();
+    return this.runAutomaticSendExclusive("network", async () => {
+      const state = this.requireStoredWallet(await this.loadWalletState()), key = this.contactKey(state);
+      const client = this.currentClient(state, { fresh: true });
+      const chainId = await this.withTimeout(client.getChainId(), SAFE_CHAIN_ID_LOOKUP_TIMEOUT_MS).catch(() => undefined);
+      const configured = this.activeNetworkPreset(state).chainId;
+      const asked = this.contact?.key === key && this.contact.chainId === chainId && this.now() - this.contact.at < CONTACT_FRESH_MS;
+      if (asked || !chainId || (configured && configured !== chainId) || !client.getState) return { state, chainId };
+      const facts = await this.withTimeout(askNetwork({
+        client: client as OldAccountClient, chainId, wallet: state,
+        phraseSeed: async () => {
+          if (!state.encryptedMnemonic) return null;
+          return mnemonicSeed(await decryptMnemonicWithSessionKey(state.encryptedMnemonic, sessionKey));
+        },
+        encrypt: (secret) => encryptPrivateKeyWithSessionKey(secret, sessionKey),
+        vault: await this.storedVault(state, sessionKey)
+      }), state.publicKey ? NEXT_CONTACT_TIMEOUT_MS : FIRST_CONTACT_TIMEOUT_MS).catch(() => null);
+      if (!facts) return { state, chainId };
+      const next = await this.updateAccounts((current) => {
+        if (this.contactKey(current) !== key) throw new Error("wallet changed while looking for its accounts");
+        return withNetworkFacts(current, facts);
+      }).catch(() => null);
+      if (!next) return { state: this.requireStoredWallet(await this.loadWalletState()), chainId };
+      // A node that serves another chain now: clients remember the chain ID of their first answer.
+      if (this.contact && this.contact.chainId !== chainId) this.clients.clear();
+      this.contact = { key: this.contactKey(next), at: this.now(), chainId, contradiction: facts.contradiction };
+      return { state: next, chainId };
     });
+  }
+
+  /** The wallet for a request that needs the address in use. The first contact may still be ahead. */
+  private async walletWithAddress(state: StoredWalletState | null): Promise<StoredWalletState> {
+    const wallet = this.requireStoredWallet(state);
+    if (wallet.publicKey || !(await this.restoreUnlockedSession())) return wallet;
+    const { state: next, chainId } = await this.meetNetwork();
+    // Says so if the node belongs to another network.
+    if (chainId && !next.publicKey) await this.signingChainId(next, this.currentClient(next, { fresh: true }));
+    await this.emitAccountChange(wallet, next);
+    return next;
+  }
+
+  private requireAddress(state: StoredWalletState): string {
+    const missing = missingAddressText(state);
+    if (missing) throw new ProviderUnauthorizedError(missing);
+    return state.publicKey;
+  }
+
+  private async storedVault(state: Pick<StoredWalletState, "encryptedAccountVault">, sessionKey: string) {
+    return state.encryptedAccountVault
+      ? parseAccountVault(decodeRuntime(await decryptSecretTextWithSessionKey(state.encryptedAccountVault, sessionKey), "xian_vm_v1"))
+      : null;
   }
 
   /** Extension-private workflow; never exposed to connected dapps. */
@@ -1368,6 +1474,7 @@ export class WalletController {
 
   private async runAccountSecurity(input: { action: "begin" | "export" | "verify" | "submit" | "status" | "retry" | "restore" | "activate" | "archive" | "receive"; operation?: AccountOperation; role?: AccountKeyRole; file?: string; password?: string; sender?: string }): Promise<unknown> {
     const generation = this.sessionGeneration;
+    if (input.action === "receive") return this.receiveAddress();
     const state = this.requireStoredWallet(await this.loadWalletState());
     // The SDK caches the first chain ID. Check the live endpoint on each
     // account operation without replacing the nonce owner for regular sends.
@@ -1390,26 +1497,12 @@ export class WalletController {
         if (authority.chain_id !== chainId) throw new Error("backup belongs to another chain");
         if (canonicalAccountJson(authority.record) !== canonicalAccountJson(await vault.record(target))) throw new Error("backup is not the current recovery authority for this account");
       }
-      const draft = operation === "create" ? await vault.beginCreate() : await vault.begin(target, operation);
+      const draft = await vault.begin(target, operation);
       // A lock can occur while RPC/backup decryption is in flight.
       await this.requireUnlockedSessionKey();
       if (generation !== this.sessionGeneration || this.accountContext(this.requireStoredWallet(await this.loadWalletState())) !== this.accountContext(state)) throw new Error("wallet changed during account operation");
-      this.accountDraft = { context: this.accountContext(state), draft, operation, authority: operation === "create" ? undefined : authority };
+      this.accountDraft = { context: this.accountContext(state), draft, operation, authority };
       return { sender: draft.active.sender, ready: false };
-    }
-    if (input.action === "receive") {
-      const upgrade = await vault.upgradeStatus(state.publicKey);
-      const lost = upgrade.state !== "open" && upgrade.state !== "sent" ? upgradeNotice(upgrade) : null;
-      if (lost) throw new Error(lost.text);
-      const status = await vault.reconcile(state.publicKey);
-      if (status === "legacy") await vault.assertLegacyMessageSigning(state.publicKey);
-      const key = this.unlockedPrivateKey;
-      if (upgrade.state === "none" && status !== "active" && (status !== "legacy" || !key || new Ed25519Signer(key).address !== state.publicKey))
-        throw new Error("Activate a registered hybrid account in Settings → Hybrid account keys before receiving funds.");
-      await this.requireUnlockedSessionKey();
-      if (generation !== this.sessionGeneration || this.accountContext(this.requireStoredWallet(await this.loadWalletState())) !== this.accountContext(state))
-        throw new Error("wallet changed while checking the receive address");
-      return state.publicKey;
     }
     if (input.action === "status") return { sender, status: await vault.reconcile(sender) };
     if (input.action === "retry") return vault.retry(sender);
@@ -1419,19 +1512,16 @@ export class WalletController {
       if (input.action === "restore") await vault.importActive(backup);
       const sessionKey = await this.requireUnlockedSessionKey();
       const encryptedPrivateKey = await encryptPrivateKeyWithSessionKey(backup.secret.ed25519_seed, sessionKey);
-      const latest = await this.updateWalletState(current => {
+      const latest = await this.updateAccounts(current => {
         if (generation !== this.sessionGeneration || this.accountContext(current) !== this.accountContext(state)) throw new Error("wallet locked or changed during account activation");
         const accounts = this.requireAccounts(current);
-        const known = accounts.find(a => a.publicKey === backup.sender);
-        const account = known ?? { index: Math.max(...accounts.map(a => a.index)) + 1, name: input.action === "activate" ? "Hybrid account" : "Recovered account", publicKey: backup.sender, encryptedPrivateKey };
-        return selectAccountInWallet({ ...current, accounts: known ? accounts : [...accounts, account] }, account);
+        const known = accountWith(accounts, backup.sender);
+        const account = known ?? { index: freePlace(accounts).index, name: input.action === "activate" ? "Hybrid account" : "Recovered account", publicKey: backup.sender, encryptedPrivateKey, newAccount: null };
+        const next = withUsableAddress({ ...current, accounts: known ? accounts : [...accounts, account] }, chainId, account.publicKey);
+        return withShownAddress(next, { index: account.index, address: backup.sender });
       });
-      const privateKey = await decryptPrivateKeyWithSessionKey(latest.encryptedPrivateKey, sessionKey);
-      const signer = await this.identitySigner(latest, privateKey, sessionKey);
       if (generation !== this.sessionGeneration || this.unlockedSessionKey !== sessionKey) throw new Error("wallet locked or changed during account activation");
-      this.unlockedPrivateKey = privateKey;
-      this.unlockedSigner = signer;
-      await this.persistUnlockedSession();
+      await this.emitAccountChange(state, latest);
       return { sender: backup.sender, status: "active" };
     }
     const current = this.accountDraft;
@@ -1462,6 +1552,30 @@ export class WalletController {
     throw new Error("unsupported account action");
   }
 
+  /** The address to show to a payer: only one whose XIAN this wallet can move again. */
+  private async receiveAddress(): Promise<string> {
+    const { state, chainId } = await this.meetNetwork();
+    if (chainId) await this.signingChainId(state, this.currentClient(state, { fresh: true }));
+    const address = this.requireAddress(state);
+    // What was learned holds, also without the node and against one that says something else.
+    if (this.nodeContradicts(state)) return address;
+    const vault = await this.accountVault(state, this.currentClient(state, { fresh: true }));
+    const found = await Promise.all([vault.upgradeStatus(address), vault.reconcile(address)]).catch((error: unknown) => {
+      if (error instanceof TransportError) return null;
+      throw error;
+    });
+    if (!found) return address;
+    const [upgrade, status] = found;
+    const lost = upgrade.state !== "open" && upgrade.state !== "sent" ? upgradeNotice(upgrade) : null;
+    if (lost) throw new Error(lost.text);
+    if (upgrade.state === "none" && status !== "active") {
+      await vault.assertLegacyMessageSigning(address);
+      if (new Ed25519Signer(this.unlockedPrivateKey!).address !== address) throw new Error("This network doesn't know this account. Don't use its address here.");
+    }
+    if (this.requireStoredWallet(await this.loadWalletState()).publicKey !== address || !(await this.restoreUnlockedSession()))
+      throw new Error("wallet changed while checking the receive address");
+    return address;
+  }
 
   /** Where the active account stands on its way to new keys, and goes on where it stopped. */
   getUpgrade(): Promise<WalletUpgrade> {
@@ -1490,9 +1604,8 @@ export class WalletController {
   /** `tell`: a refusal by the network is part of the answer, not an error, as long as the holder can try again. */
   private runUpgrade(step: (vault: AccountUpgradeVault, address: string) => Promise<void>, tell = false): Promise<WalletUpgrade> {
     return this.runAutomaticSendExclusive("hybrid-vault", async () => {
-      await this.requireUnlockedSessionKey();
-      const state = await this.findListedAccounts(this.requireStoredWallet(await this.loadWalletState()));
-      const client = this.currentClient(state, { fresh: true }), address = state.publicKey;
+      const { state } = await this.meetNetwork();
+      const client = this.currentClient(state, { fresh: true }), address = this.requireAddress(state);
       const vault = await this.accountVault(state, client);
       await this.signingChainId(state, client);
       const error = await step(vault, address).then(() => undefined, (cause: unknown) => {
@@ -1506,41 +1619,11 @@ export class WalletController {
     });
   }
 
-  /**
-   * Released wallets derived the accounts of a phrase in four ways, and today's only
-   * makes one of them. Looks once per network for the accounts that it lists, adds them,
-   * and shows the first one if the shown account is of no use there.
-   */
-  private async findListedAccounts(state: StoredWalletState): Promise<StoredWalletState> {
-    const mnemonic = this.unlockedMnemonic, sessionKey = await this.requireUnlockedSessionKey();
-    const client = this.currentClient(state, { fresh: true });
-    if (!mnemonic) return state;
-    const chainId = await this.signingChainId(state, client);
-    if (state.searchedChainIds?.includes(chainId)) return state;
-    const shown = await (await this.accountVault(state, client)).upgradeStatus(state.publicKey);
-    if (shown.state === "none") return state;
-    const listed = await listedAccounts(client as OldAccountClient, await mnemonicSeed(mnemonic));
-    const found = await Promise.all(listed.map(async (account) =>
-      ({ ...account, encryptedPrivateKey: await encryptPrivateKeyWithSessionKey(account.privateKey, sessionKey) })));
-    const next = await this.updateWalletState((current) => {
-      if (this.accountContext(current) !== this.accountContext(state)) throw new Error("wallet changed while looking for its accounts");
-      const accounts = found.reduce(withOldAccount, this.requireAccounts(current));
-      const wallet = { ...current, accounts, searchedChainIds: [...(current.searchedChainIds ?? []), chainId] };
-      const first = shown.state === "unlisted" && accounts.find(({ publicKey }) => publicKey === listed[0]?.address);
-      return first ? selectAccountInWallet(wallet, first) : wallet;
-    });
-    if (next.publicKey !== state.publicKey) {
-      this.unlockedPrivateKey = listed[0]!.privateKey;
-      this.unlockedSigner = new Ed25519Signer(listed[0]!.privateKey);
-      await this.persistUnlockedSession();
-      await this.emitSelectedAccountChangedForConnectedOrigins(next);
-    }
-    return next;
-  }
-
   private readonly ableToSend = new Set<string>();
   /** Refuses what an old account can't do before it has its new keys, and says why. */
   private async requireNewKeys(state: StoredWalletState): Promise<void> {
+    this.requireAddress(state);
+    if (this.nodeContradicts(state)) throw new ProviderUnauthorizedError(ACCOUNT_TEXT.contradiction);
     const context = this.accountContext(state);
     if (this.ableToSend.has(context)) return;
     const vault = await this.accountVault(state);
@@ -1587,10 +1670,7 @@ export class WalletController {
       if (!state || state.publicKey !== session.publicKey) {
         return this.discardRestoredSession(generation);
       }
-      const privateKey = await decryptPrivateKeyWithSessionKey(
-        state.encryptedPrivateKey, sessionKey
-      );
-      const signer = await this.identitySigner(state, privateKey, sessionKey);
+      const { privateKey, signer } = await this.openAccount(state, sessionKey);
       if (signer.address !== session.publicKey) {
         return this.discardRestoredSession(generation);
       }
@@ -1630,7 +1710,7 @@ export class WalletController {
     }
     // A restarted worker holds no secrets yet. Skipping the await when it
     // does keeps the signer check above and the comparison below in one turn.
-    if (!(this.unlockedPrivateKey && this.unlockedSessionKey) &&
+    if (!(this.unlockedSigner && this.unlockedSessionKey) &&
         !await this.restoreSessionSecrets(session, generation)) {
       return false;
     }
@@ -1639,8 +1719,7 @@ export class WalletController {
 
   private async acceptRestoredSession(session: StoredUnlockedSession, generation: number): Promise<boolean> {
     if (generation !== this.sessionGeneration) return false;
-    this.unlockedSigner ??= new Ed25519Signer(this.unlockedPrivateKey!);
-    if (this.unlockedSigner.address !== session.publicKey) {
+    if (this.unlockedSigner?.address !== session.publicKey) {
       return this.discardRestoredSession(generation);
     }
     this.unlockedSessionExpiresAt = session.expiresAt;
@@ -1718,7 +1797,7 @@ export class WalletController {
 
   // Requires an unlocked wallet without counting as user activity: dapp
   // requests must not keep the auto-lock timer from expiring.
-  private async requireUnlockedSigner(): Promise<Ed25519Signer> {
+  private async requireUnlockedSigner(): Promise<WalletSigner> {
     await this.restoreUnlockedSession();
     // The key and its signer are always set and cleared together.
     if (!this.unlockedSigner) {
@@ -1727,8 +1806,9 @@ export class WalletController {
     return this.unlockedSigner;
   }
 
-  private async requireSignerForState(state: StoredWalletState): Promise<Ed25519Signer> {
+  private async requireSignerForState(state: StoredWalletState): Promise<WalletSigner> {
     const signer = await this.requireUnlockedSigner();
+    this.requireAddress(state);
     if (signer.address !== state.publicKey) {
       throw new ProviderUnauthorizedError("wallet account changed; review the transaction again");
     }
@@ -1863,16 +1943,6 @@ export class WalletController {
     );
   }
 
-  private async decryptPrivateKeyForState(
-    state: StoredWalletState,
-    password: string
-  ): Promise<string> {
-    return decryptPrivateKeyWithSessionKey(
-      state.encryptedPrivateKey,
-      await this.sessionKeyForState(state, password)
-    );
-  }
-
   private async decryptMnemonicForState(
     state: StoredWalletState,
     password: string
@@ -1910,7 +1980,8 @@ export class WalletController {
       return null;
     }
 
-    const normalized = normalizeStoredWalletNetworks(state);
+    // The address in use always follows from what is known about the network, also in wallets of earlier versions.
+    const normalized = withShownAddress(normalizeStoredWalletNetworks(state));
     if (JSON.stringify(normalized) !== JSON.stringify(state)) {
       await this.store.saveState(normalized);
     }
@@ -2081,6 +2152,16 @@ export class WalletController {
     );
   }
 
+  /** Changes the networks. The account in use may have another address after that. */
+  private async changeNetwork(before: StoredWalletState, previousChainId: string | undefined, update: (state: StoredWalletState) => StoredWalletState): Promise<void> {
+    // Until the new network has answered there may be no address, which is nothing to tell yet.
+    this.toldAddress ??= before.publicKey;
+    let next = await this.updateAccounts(update);
+    if (await this.restoreUnlockedSession()) ({ state: next } = await this.meetNetwork());
+    await this.emitChainChangedForConnectedOrigins(next, previousChainId);
+    await this.emitAccountChange(before, next);
+  }
+
   private applyActivePreset(
     state: StoredWalletState,
     presetId: string
@@ -2162,8 +2243,8 @@ export class WalletController {
     const resolvedChainId = await this.safeGetChainId(state);
 
     return {
-      accounts: connected && unlocked ? [state.publicKey] : [],
-      selectedAccount: connected && unlocked ? state.publicKey : undefined,
+      accounts: connected && unlocked ? this.accountsOf(state) : [],
+      selectedAccount: connected && unlocked ? state.publicKey || undefined : undefined,
       chainId: this.displayChainId(preset, resolvedChainId),
       connected,
       locked: !unlocked,
@@ -2179,15 +2260,17 @@ export class WalletController {
    */
   private async replaceWallet(
     state: StoredWalletState,
-    unlocked: { signer: Ed25519Signer; privateKey: string; mnemonic?: string; sessionKey: string }
+    unlocked: { mnemonic?: string; sessionKey: string }
   ): Promise<PopupState> {
+    const next = withShownAddress(normalizeStoredWalletNetworks(state));
+    const { privateKey, signer } = await this.openAccount(next, unlocked.sessionKey);
     await this.clearUnlockedSession();
     await this.invalidatePendingRequests(
       new ProviderUnauthorizedError("wallet was replaced")
     );
-    await this.store.saveState(normalizeStoredWalletNetworks(state), { replace: true });
-    this.unlockedPrivateKey = unlocked.privateKey;
-    this.unlockedSigner = unlocked.signer;
+    await this.store.saveState(next, { replace: true });
+    this.unlockedPrivateKey = privateKey;
+    this.unlockedSigner = signer;
     this.unlockedMnemonic = unlocked.mnemonic ?? null;
     this.unlockedSessionKey = unlocked.sessionKey;
     await this.persistUnlockedSession();
@@ -2313,7 +2396,7 @@ export class WalletController {
   private async fetchDetectedAssets(
     state: StoredWalletState | null
   ): Promise<WalletDetectedAsset[]> {
-    if (!state) {
+    if (!state?.publicKey) {
       return [];
     }
 
@@ -2456,7 +2539,7 @@ export class WalletController {
     publicKey: string
   ): Promise<void> {
     await this.broadcastProviderEvent("connect", [{ chainId }], origin);
-    await this.broadcastProviderEvent("accountsChanged", [[publicKey]], origin);
+    await this.broadcastProviderEvent("accountsChanged", [publicKey ? [publicKey] : []], origin);
     await this.broadcastProviderEvent("chainChanged", [chainId], origin);
   }
 
@@ -2487,6 +2570,19 @@ export class WalletController {
     );
   }
 
+  private accountsOf(state: StoredWalletState): string[] {
+    return state.publicKey ? [state.publicKey] : [];
+  }
+
+  /** The address that connected sites heard of last. Several looks at the network can notice one change. */
+  private toldAddress: string | undefined;
+  /** Tells connected sites when another address is in use, also when only the network changed. */
+  private async emitAccountChange(before: StoredWalletState | null, next: StoredWalletState): Promise<void> {
+    const told = this.toldAddress ?? before?.publicKey;
+    this.toldAddress = next.publicKey;
+    if (told !== next.publicKey) await this.emitSelectedAccountChangedForConnectedOrigins(next);
+  }
+
   private async emitSelectedAccountChangedForConnectedOrigins(
     state: StoredWalletState
   ): Promise<void> {
@@ -2499,7 +2595,7 @@ export class WalletController {
         state.connectedOrigins.map((origin) =>
           this.broadcastProviderEvent(
             "accountsChanged",
-            [[state.publicKey]],
+            [this.accountsOf(state)],
             origin
           )
         )
@@ -2836,6 +2932,7 @@ export class WalletController {
     switch (request.method) {
       case "xian_requestAccounts": {
         await this.requireUnlockedSigner();
+        this.requireAddress(state);
         const chainId = this.displayChainId(
           this.activeNetworkPreset(state),
           await this.safeGetChainId(state)
@@ -2885,10 +2982,7 @@ export class WalletController {
             "configured network RPC reports a different chain"
           );
         }
-        await this.emitChainChangedForConnectedOrigins(
-          await this.updateWalletState((current) => this.applyActivePreset(current, targetPreset.id)),
-          previousChainId
-        );
+        await this.changeNetwork(state, previousChainId, (current) => this.applyActivePreset(current, targetPreset.id));
         return null;
       }
 
@@ -3179,8 +3273,9 @@ export class WalletController {
         };
 
       case "xian_requestAccounts": {
-        const walletState = this.requireStoredWallet(state);
         await this.requireUnlockedSigner();
+        const walletState = await this.walletWithAddress(state);
+        this.requireAddress(walletState);
         if (walletState.connectedOrigins.includes(origin)) {
           const metadata = normalizeConnectedDappMetadataEntry(dappMetadata, { now: this.now() });
           const nextState = await this.updateWalletState((current) =>
@@ -3190,7 +3285,7 @@ export class WalletController {
           this.requireConnectedOrigin(nextState, origin);
           return {
             kind: "result",
-            value: [nextState.publicKey]
+            value: this.accountsOf(nextState)
           };
         }
 
@@ -3224,7 +3319,7 @@ export class WalletController {
         }
         return {
           kind: "result",
-          value: [state.publicKey]
+          value: this.accountsOf(await this.walletWithAddress(state))
         };
 
       case "xian_chainId":
@@ -3298,9 +3393,10 @@ export class WalletController {
       }
 
       case "xian_signMessage": {
-        const walletState = this.requireStoredWallet(state);
+        const walletState = await this.walletWithAddress(state);
         this.requireConnectedOrigin(walletState, origin);
         await this.requireNewKeysForSite(walletState);
+        await (await this.accountVault(walletState)).assertLegacyMessageSigning(walletState.publicKey);
         return {
           kind: "approval",
           context: await this.captureApprovalContext(walletState)
@@ -3308,7 +3404,7 @@ export class WalletController {
       }
 
       case "xian_prepareTransaction": {
-        const walletState = this.requireStoredWallet(state);
+        const walletState = await this.walletWithAddress(state);
         this.requireConnectedOrigin(walletState, origin);
         await this.requireNewKeysForSite(walletState);
         const { intent } = firstParamObject(request.params);
@@ -3324,7 +3420,7 @@ export class WalletController {
       case "xian_signTransaction":
       case "xian_sendTransaction":
       case "xian_sendCall": {
-        const walletState = this.requireStoredWallet(state);
+        const walletState = await this.walletWithAddress(state);
         this.requireConnectedOrigin(walletState, origin);
         await this.requireNewKeysForSite(walletState);
         assertExpectedSender(sendCallTarget(request)?.intent.expectedSender, walletState.publicKey);
@@ -3339,27 +3435,19 @@ export class WalletController {
     }
   }
 
-  private getAccountsList(state: StoredWalletState): Array<{ index: number; publicKey: string; name: string }> {
-    return this.requireAccounts(state).map((account) => ({
-      index: account.index,
-      publicKey: account.publicKey,
-      name: account.name
-    }));
-  }
-
   async getPopupState(): Promise<PopupState> {
+    const unlocked = await this.restoreUnlockedSession();
     const loadedState = await this.loadWalletState();
-    const state = loadedState
-      ? await this.hydrateWatchedAssetIcons(loadedState)
-      : null;
+    const contact = loadedState && unlocked ? await this.meetNetwork().catch(() => null) : null;
+    if (contact) await this.emitAccountChange(loadedState, contact.state);
+    const known = contact?.state ?? loadedState;
+    const state = known ? await this.hydrateWatchedAssetIcons(known) : null;
     const approvals = await this.store.listApprovalStates();
     const pendingApprovals = approvals
       .map((approval) => approval.view)
       .sort((left, right) => right.createdAt - left.createdAt);
     const activePreset = state ? this.activeNetworkPreset(state) : undefined;
-    const resolvedChainId = await this.safeGetChainId(state);
-    const unlocked = await this.restoreUnlockedSession();
-
+    const resolvedChainId = contact ? contact.chainId : await this.safeGetChainId(state);
     const watchedAssets = state?.watchedAssets ?? [];
 
     return {
@@ -3368,7 +3456,10 @@ export class WalletController {
       sessionExpiresAt: unlocked
         ? this.unlockedSessionExpiresAt ?? undefined
         : undefined,
-      publicKey: state?.publicKey,
+      publicKey: state?.publicKey || undefined,
+      missingAddress: (state && missingAddressText(state)) ?? undefined,
+      nodeWarning: state && this.nodeContradicts(state) ? ACCOUNT_TEXT.contradiction : undefined,
+      hasPrivateKey: state !== null && privateKeyAccount(state) !== null,
       rpcUrl: state?.rpcUrl ?? DEFAULT_RPC_URL,
       dashboardUrl: state?.dashboardUrl ?? DEFAULT_DASHBOARD_URL,
       chainId: activePreset
@@ -3395,7 +3486,7 @@ export class WalletController {
       hasRecoveryPhrase: Boolean(state?.encryptedMnemonic),
       seedSource: state?.seedSource,
       mnemonicWordCount: state?.mnemonicWordCount,
-      accounts: state ? this.getAccountsList(state) : [],
+      accounts: state ? shownAccounts(state) : [],
       activeAccountIndex: state?.activeAccountIndex ?? 0,
       version: this.options.version
     };
@@ -3622,7 +3713,7 @@ export class WalletController {
   /** The active account and a client that reads names, stakes and past events. */
   private async accountReader(): Promise<{ client: NameOwnerClient; account: string }> {
     const state = this.requireStoredWallet(await this.loadWalletState());
-    return { client: this.currentClient(state) as unknown as NameOwnerClient, account: state.publicKey };
+    return { client: this.currentClient(state) as unknown as NameOwnerClient, account: this.requireAddress(state) };
   }
 
   async sendDirectTransaction(intent: {
@@ -3879,7 +3970,7 @@ export class WalletController {
     assets: { contract: string }[]
   ): Promise<WalletAssetBalanceSnapshot> {
     const balances: Record<string, string | null> = {};
-    if (!state || assets.length === 0) {
+    if (!state?.publicKey || assets.length === 0) {
       return {
         balances,
         assetNetworkStates: state?.assetNetworkStates ?? {}
@@ -3966,13 +4057,8 @@ export class WalletController {
       mnemonic: input.mnemonic,
       createWithMnemonic: input.createWithMnemonic
     });
-    const signer = new Ed25519Signer(secret.privateKey);
     const { walletEncryptionSalt, walletEncryptionIterations, sessionKey } = await createWalletSessionKey(
       input.password
-    );
-    const encryptedPrivateKey = await encryptPrivateKeyWithSessionKey(
-      secret.privateKey,
-      sessionKey
     );
     const encryptedMnemonic = secret.mnemonic
       ? await encryptMnemonicWithSessionKey(secret.mnemonic, sessionKey)
@@ -4015,16 +4101,18 @@ export class WalletController {
       ? [localPreset]
       : [localPreset, activePreset];
 
-    const initialAccount: WalletAccount = {
-      index: 0,
-      publicKey: signer.address,
-      encryptedPrivateKey,
-      name: "Account 1"
-    };
+    const encrypt = (key: string) => encryptPrivateKeyWithSessionKey(key, sessionKey);
+    const initialAccount: WalletAccount = secret.mnemonic
+      ? await nextAccount([], await mnemonicSeed(secret.mnemonic), encrypt)
+      : {
+          ...freePlace([], 0), newAccount: null,
+          publicKey: new Ed25519Signer(secret.privateKey).address, encryptedPrivateKey: await encrypt(secret.privateKey)
+        };
 
     const popupState = await this.replaceWallet({
-      publicKey: signer.address,
-      encryptedPrivateKey,
+      publicKey: "",
+      encryptedPrivateKey: "",
+      phraseIsNew: Boolean(secret.generatedMnemonic),
       encryptedMnemonic,
       walletEncryptionSalt,
       walletEncryptionIterations,
@@ -4054,7 +4142,7 @@ export class WalletController {
       connectedDappMetadata: {},
       connectedOrigins: [],
       createdAt: new Date().toISOString()
-    }, { signer, privateKey: secret.privateKey, mnemonic: secret.mnemonic, sessionKey });
+    }, { mnemonic: secret.mnemonic, sessionKey });
 
     return {
       popupState,
@@ -4067,14 +4155,9 @@ export class WalletController {
     const generation = this.sessionGeneration;
     const state = this.requireStoredWallet(await this.loadWalletState());
     const sessionKey = await this.sessionKeyForState(state, password);
-    const privateKey = await decryptPrivateKeyWithSessionKey(
-      state.encryptedPrivateKey,
-      sessionKey
-    );
-    const signer = await this.identitySigner(state, privateKey, sessionKey);
-    if (signer.address !== state.publicKey) {
-      throw new Error("decrypted private key does not match stored wallet");
-    }
+    // The account in use may have no address here, so the password is checked with a key that is always there.
+    await decryptPrivateKeyWithSessionKey(this.requireAccounts(state)[0]!.encryptedPrivateKey, sessionKey);
+    const { privateKey, signer } = await this.openAccount(state, sessionKey);
 
     // Decrypt mnemonic into session for account switching
     let mnemonic: string | null = null;
@@ -4095,7 +4178,8 @@ export class WalletController {
     this.unlockedSessionKey = sessionKey;
     this.unlockedMnemonic = mnemonic;
     await this.persistUnlockedSession();
-    void this.notifyUnlockedOrigins(state);
+    const { state: next } = await this.meetNetwork().catch(() => ({ state }));
+    void this.notifyUnlockedOrigins(next);
 
     return this.getPopupState();
   }
@@ -4107,7 +4191,9 @@ export class WalletController {
 
   async revealPrivateKey(password: string): Promise<string> {
     const state = this.requireStoredWallet(await this.loadWalletState());
-    return this.decryptPrivateKeyForState(state, password);
+    const account = privateKeyAccount(state);
+    if (!account) throw new Error("This account has no private key. Your recovery phrase or a backup file brings it back.");
+    return decryptPrivateKeyWithSessionKey(account.encryptedPrivateKey, await this.sessionKeyForState(state, password));
   }
 
   async exportWallet(password: string): Promise<WalletBackup> {
@@ -4124,8 +4210,9 @@ export class WalletController {
       privateProfiles: state.privateProfiles,
       version: 1,
       type: state.seedSource,
-      accounts: await Promise.all(accounts.map(async a => ({ index: a.index, name: a.name, publicKey: a.publicKey, privateKey: await decryptPrivateKeyWithSessionKey(a.encryptedPrivateKey, sessionKey) }))),
-      accountVault: state.encryptedAccountVault ? parseAccountVault(decodeRuntime(await decryptSecretTextWithSessionKey(state.encryptedAccountVault, sessionKey), "xian_vm_v1")) : undefined,
+      accounts: await Promise.all(accounts.map(async a => ({ index: a.index, name: a.name, publicKey: a.publicKey, privateKey: await decryptPrivateKeyWithSessionKey(a.encryptedPrivateKey, sessionKey), newAccountNumber: a.newAccount?.number }))),
+      knownChains: state.knownChains,
+      accountVault: await this.storedVault(state, sessionKey) ?? undefined,
       activeAccountIndex: state.activeAccountIndex ?? accounts[0]?.index ?? 0,
       activeNetworkId: state.activeNetworkId,
       networkPresets: state.networkPresets.filter((p) => !p.builtin),
@@ -4139,10 +4226,7 @@ export class WalletController {
         sessionKey
       );
     } else {
-      backup.privateKey = await decryptPrivateKeyWithSessionKey(
-        state.encryptedPrivateKey,
-        sessionKey
-      );
+      backup.privateKey = await decryptPrivateKeyWithSessionKey(accounts[0]!.encryptedPrivateKey, sessionKey);
     }
 
 
@@ -4177,19 +4261,21 @@ export class WalletController {
     }
     const accounts: WalletAccount[] = [];
     const encryptedAccountVault = decryptedBackup.accountVault ? await encryptSecretTextWithSessionKey(canonicalAccountJson(parseAccountVault(decryptedBackup.accountVault)), sessionKey) : undefined;
-    const privateKeysByIndex = new Map<number, string>();
+    const phraseSeed = mnemonic ? await mnemonicSeed(mnemonic) : null;
+    const encrypt = (key: string) => encryptPrivateKeyWithSessionKey(key, sessionKey);
     for (const entry of accountEntries) {
       const key = entry.privateKey ?? (mnemonic
         ? await derivePrivateKeyFromMnemonic(mnemonic, entry.index)
         : primaryKey);
-      privateKeysByIndex.set(entry.index, key);
       const acctSigner = new Ed25519Signer(key);
       await this.identitySigner({ publicKey: entry.publicKey ?? acctSigner.address, encryptedAccountVault } as StoredWalletState, key, sessionKey);
       accounts.push({
         index: entry.index,
         publicKey: entry.publicKey ?? acctSigner.address,
-        encryptedPrivateKey: await encryptPrivateKeyWithSessionKey(key, sessionKey),
-        name: entry.name
+        encryptedPrivateKey: await encrypt(key),
+        name: entry.name,
+        // Files of earlier versions don't say it: then the wallet finds out by itself.
+        ...(phraseSeed && entry.newAccountNumber !== undefined ? { newAccount: await newAccountOf(phraseSeed, entry.newAccountNumber, encrypt) } : {})
       });
     }
 
@@ -4199,9 +4285,6 @@ export class WalletController {
     if (!activeAccount) {
       throw new Error("backup must contain at least one account");
     }
-    const activePrivateKey =
-      privateKeysByIndex.get(activeAccount.index) ?? primaryKey;
-    const signer = await this.identitySigner({ publicKey: activeAccount.publicKey, encryptedAccountVault } as StoredWalletState, activePrivateKey, sessionKey);
 
     // Merge network presets
     const presets = [...DEFAULT_NETWORK_PRESETS];
@@ -4232,8 +4315,9 @@ export class WalletController {
       : [{ contract: "currency", name: "Xian", symbol: "XIAN" }];
 
     return this.replaceWallet({
-      publicKey: activeAccount.publicKey,
-      encryptedPrivateKey: activeAccount.encryptedPrivateKey,
+      publicKey: "",
+      encryptedPrivateKey: "",
+      knownChains: parseKnownChains(decryptedBackup.knownChains),
       encryptedAccountVault,
       encryptedMnemonic,
       walletEncryptionSalt,
@@ -4253,69 +4337,48 @@ export class WalletController {
       connectedDappMetadata: {},
       connectedOrigins: [],
       createdAt: nowIso
-    }, { signer, privateKey: activePrivateKey, mnemonic, sessionKey });
+    }, { mnemonic, sessionKey });
   }
 
-  async addAccount(): Promise<PopupState> {
-    await this.restoreUnlockedSession();
-    if (!this.unlockedMnemonic || !this.unlockedSessionKey) {
-      throw new Error("wallet must be unlocked to add an account");
-    }
+  /**
+   * Adds the next account of the recovery phrase and uses it. A wallet that came from a private
+   * key has no phrase yet: it gets one, which the holder has to save.
+   */
+  async addAccount(): Promise<{ popupState: PopupState; generatedMnemonic?: string }> {
+    const sessionKey = await this.requireUnlockedSessionKey();
     const state = this.requireStoredWallet(await this.loadWalletState());
-    const accounts = this.requireAccounts(state);
-    const nextIndex = Math.max(...accounts.map((a) => a.index)) + 1;
-    const privateKey = await derivePrivateKeyFromMnemonic(this.unlockedMnemonic, nextIndex);
-    const signer = new Ed25519Signer(privateKey);
-    const encrypted = await encryptPrivateKeyWithSessionKey(
-      privateKey,
-      this.unlockedSessionKey
-    );
-
-    const account: WalletAccount = {
-      index: nextIndex,
-      publicKey: signer.address,
-      encryptedPrivateKey: encrypted,
-      name: `Account ${accounts.length + 1}`
-    };
-    const nextState = await this.updateWalletState((current) => {
+    const generatedMnemonic = state.encryptedMnemonic ? undefined : generateMnemonicPhrase();
+    const encryptedMnemonic = state.encryptedMnemonic ?? await encryptMnemonicWithSessionKey(generatedMnemonic!, sessionKey);
+    const mnemonic = generatedMnemonic ?? await decryptMnemonicWithSessionKey(encryptedMnemonic, sessionKey);
+    const account = await nextAccount(this.requireAccounts(state), await mnemonicSeed(mnemonic), (key) => encryptPrivateKeyWithSessionKey(key, sessionKey));
+    const next = await this.updateAccounts((current) => {
       const existing = this.requireAccounts(current);
-      if (existing.some((entry) => entry.index === nextIndex)) {
+      if (current.encryptedMnemonic !== state.encryptedMnemonic || existing.some((entry) => entry.index === account.index)) {
         throw new Error("another account was added at the same time; try again");
       }
-      return selectAccountInWallet({ ...current, accounts: [...existing, account] }, account);
+      return withShownAddress({
+        ...current,
+        accounts: [...existing, account],
+        ...(generatedMnemonic ? {
+          encryptedMnemonic, phraseIsNew: true, seedSource: "mnemonic" as const, mnemonicWordCount: mnemonic.split(" ").length
+        } : {})
+      }, { index: account.index });
     });
-
-    this.unlockedPrivateKey = privateKey;
-    this.unlockedSigner = signer;
-    await this.persistUnlockedSession();
-    await this.emitSelectedAccountChangedForConnectedOrigins(nextState);
-
-    return this.getPopupState();
+    this.unlockedMnemonic = mnemonic;
+    await this.emitAccountChange(state, next);
+    return { popupState: await this.getPopupState(), generatedMnemonic };
   }
 
-  async switchAccount(index: number): Promise<PopupState> {
-    const wasUnlocked = await this.restoreUnlockedSession();
-    const state = await this.updateWalletState((current) => {
-      const target = this.requireAccounts(current).find((a) => a.index === index);
-      if (!target) {
+  /** Uses another account, or the other address of one that has two on this network. */
+  async switchAccount(index: number, address?: string): Promise<PopupState> {
+    const before = await this.loadWalletState();
+    const next = await this.updateAccounts((current) => {
+      if (!this.requireAccounts(current).some((account) => account.index === index)) {
         throw new Error("account not found");
       }
-      return selectAccountInWallet(current, target);
+      return withShownAddress(current, { index, address });
     });
-
-    // If unlocked, switch the in-memory signer
-    if (wasUnlocked && this.unlockedMnemonic) {
-      const privateKey = await decryptPrivateKeyWithSessionKey(state.encryptedPrivateKey, this.unlockedSessionKey!);
-      this.unlockedPrivateKey = privateKey;
-      this.unlockedSigner = await this.identitySigner(state, privateKey, this.unlockedSessionKey!);
-      await this.persistUnlockedSession();
-    } else if (wasUnlocked && this.unlockedPrivateKey) {
-      // No mnemonic in session — clear unlock (requires re-auth)
-      await this.clearUnlockedSession();
-    }
-
-    await this.emitSelectedAccountChangedForConnectedOrigins(state);
-
+    await this.emitAccountChange(before, next);
     return this.getPopupState();
   }
 
@@ -4337,34 +4400,18 @@ export class WalletController {
   }
 
   async removeAccount(index: number): Promise<PopupState> {
-    const wasUnlocked = await this.restoreUnlockedSession();
     if (index === 0) {
       throw new Error("cannot remove the primary account");
     }
-    let removedActiveAccount = false;
-    const state = await this.updateWalletState((current) => {
+    const before = await this.loadWalletState();
+    const next = await this.updateAccounts((current) => {
       const accounts = this.requireAccounts(current).filter((account) => account.index !== index);
-      const [first] = accounts;
-      if (!first) {
+      if (accounts.length === 0) {
         throw new Error("cannot remove the last remaining account");
       }
-      removedActiveAccount = current.activeAccountIndex === index;
-      const next = { ...current, accounts };
-      return removedActiveAccount ? selectAccountInWallet(next, first) : next;
+      return { ...current, accounts };
     });
-
-    if (removedActiveAccount) {
-      if (wasUnlocked && this.unlockedMnemonic) {
-        const privateKey = await decryptPrivateKeyWithSessionKey(state.encryptedPrivateKey, this.unlockedSessionKey!);
-        this.unlockedPrivateKey = privateKey;
-        this.unlockedSigner = await this.identitySigner(state, privateKey, this.unlockedSessionKey!);
-        await this.persistUnlockedSession();
-      } else if (wasUnlocked && this.unlockedPrivateKey) {
-        await this.clearUnlockedSession();
-      }
-      await this.emitSelectedAccountChangedForConnectedOrigins(state);
-    }
-
+    await this.emitAccountChange(before, next);
     return this.getPopupState();
   }
 
@@ -4408,7 +4455,7 @@ export class WalletController {
       activePreset,
       await this.safeGetChainId(state)
     );
-    const nextState = await this.updateWalletState((current) => this.upsertNetworkPresetInState(current, {
+    await this.changeNetwork(state, previousChainId, (current) => this.upsertNetworkPresetInState(current, {
       id: activePreset.builtin ? undefined : activePreset.id,
       name:
         trimOptionalString(input.networkName) ??
@@ -4420,7 +4467,6 @@ export class WalletController {
       allowInsecureHttp: input.allowInsecureHttp === true,
       makeActive: true
     }));
-    await this.emitChainChangedForConnectedOrigins(nextState, previousChainId);
     return this.getPopupState();
   }
 
@@ -4491,9 +4537,7 @@ export class WalletController {
       this.activeNetworkPreset(state),
       await this.safeGetChainId(state)
     );
-    const nextState = await this.updateWalletState((current) =>
-      this.upsertNetworkPresetInState(current, input));
-    await this.emitChainChangedForConnectedOrigins(nextState, previousChainId);
+    await this.changeNetwork(state, previousChainId, (current) => this.upsertNetworkPresetInState(current, input));
     return this.getPopupState();
   }
 
@@ -4508,9 +4552,7 @@ export class WalletController {
       this.activeNetworkPreset(state),
       await this.safeGetChainId(state)
     );
-    const nextState = await this.updateWalletState((current) =>
-      this.applyActivePreset(current, normalizedPresetId));
-    await this.emitChainChangedForConnectedOrigins(nextState, previousChainId);
+    await this.changeNetwork(state, previousChainId, (current) => this.applyActivePreset(current, normalizedPresetId));
     return this.getPopupState();
   }
 
@@ -4533,7 +4575,7 @@ export class WalletController {
       this.activeNetworkPreset(state),
       await this.safeGetChainId(state)
     );
-    const nextState = await this.updateWalletState((current) => this.applyActivePreset(
+    await this.changeNetwork(state, previousChainId, (current) => this.applyActivePreset(
       {
         ...current,
         networkPresets: current.networkPresets.filter((entry) => entry.id !== normalizedPresetId)
@@ -4542,7 +4584,6 @@ export class WalletController {
         ? createLocalNetworkPreset().id
         : current.activeNetworkId
     ));
-    await this.emitChainChangedForConnectedOrigins(nextState, previousChainId);
     return this.getPopupState();
   }
 

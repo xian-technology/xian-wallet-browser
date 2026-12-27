@@ -1,4 +1,4 @@
-import { stakeAmountText, upgradeNotice, type NamedAccount } from "@xian-tech/client";
+import { ACCOUNT_TEXT, stakeAmountText, upgradeNotice, type NamedAccount } from "@xian-tech/client";
 import type { ApprovalView, WalletUpgrade } from "@xian-tech/wallet-core";
 import { truncateAddress } from "@xian-tech/wallet-core";
 
@@ -6,6 +6,7 @@ import { MARK } from "../shared/brand";
 import { escapeAttribute, escapeHtml, formatBalance, generateQrSvg, safeOriginLabel } from "../shared/format";
 import { ICONS } from "../shared/icons";
 import type { PopupRuntimeState } from "../shared/messages";
+import { NO_ADDRESS } from "./shell-view";
 import { renderEmpty, renderGroup, renderPageHeader, renderRow, rowIcon, type Attributes } from "../shared/ui";
 import {
   assetRawBalance,
@@ -61,7 +62,7 @@ function renderHero({ state, balancesLoading, balanceChanged, profile }: HomeMod
       <span class="watermark" aria-hidden="true">${MARK}</span>
       <p class="${["hero-balance", ...look].join(" ")}" style="--length: ${balancesLoading ? 8 : length}">${renderBalance(xian, state, balancesLoading)}<span class="hero-unit">XIAN</span></p>
       ${fiat && !balancesLoading ? `<p class="hero-fiat">${escapeHtml(fiat)}</p>` : ""}
-      <button type="button" class="chip" data-copy-address title="Copy address">${accountName ? `<strong>${escapeHtml(accountName)}</strong>` : ""}<span class="mono">${escapeHtml(truncateAddress(state.publicKey ?? ""))}</span>${ICONS.copy}</button>
+      ${state.publicKey ? `<button type="button" class="chip" data-copy-address title="Copy address">${accountName ? `<strong>${escapeHtml(accountName)}</strong>` : ""}<span class="mono">${escapeHtml(truncateAddress(state.publicKey))}</span>${ICONS.copy}</button>` : ""}
     </section>
   `;
 }
@@ -111,8 +112,20 @@ function renderUpgradeNotice(upgrade: WalletUpgrade): string {
   }) : "";
 }
 
-/** In place of a page whose purpose needs the new keys: why, and the one way on. */
-export function renderNeedsUpgrade(title: string, back: Attributes, upgrade: WalletUpgrade | null): string | null {
+/** Why there is no address yet, and what to do about it: wait, or make a new account. */
+function missingAddress(state: PopupRuntimeState): { title: string; text: string; button: string } | null {
+  if (!state.missingAddress) return null;
+  return state.missingAddress === ACCOUNT_TEXT.none
+    ? { title: NO_ADDRESS, text: state.missingAddress, button: `<button type="button" class="button" data-add-account-prompt>Add account</button>` }
+    : { title: "Waiting for the network", text: state.missingAddress, button: `<button type="button" class="button secondary" data-refresh>Try again</button>` };
+}
+
+/** In place of a page whose purpose the account can't serve now: why, and the one way on. */
+export function renderNotReady(title: string, back: Attributes, state: PopupRuntimeState, upgrade: WalletUpgrade | null): string | null {
+  const missing = missingAddress(state);
+  if (missing) {
+    return `<div class="page">${renderPageHeader(title, back)}${renderEmpty(ICONS.wallet, missing.title, missing.text, missing.button)}</div>`;
+  }
   const notice = upgrade && upgradeNotice(upgrade);
   return notice && `
     <div class="page">
@@ -126,7 +139,16 @@ export function renderNeedsUpgrade(title: string, back: Attributes, upgrade: Wal
 
 function renderNotices({ state, phraseUnsaved, stakeToFetch, upgrade }: HomeModel): string {
   const network = NETWORK_NOTICES[state.networkStatus];
+  const missing = missingAddress(state);
   const rows = [
+    missing && renderEmpty(ICONS.wallet, missing.title, missing.text, missing.button),
+    state.nodeWarning && renderRow({
+      title: "This node gives odd answers",
+      note: state.nodeWarning,
+      leadHtml: rowIcon(ICONS.alertTriangle),
+      endHtml: ICONS.chevronRight,
+      attributes: { "data-open-networks": true }
+    }),
     upgrade && renderUpgradeNotice(upgrade),
     network && renderRow({
       ...network,
