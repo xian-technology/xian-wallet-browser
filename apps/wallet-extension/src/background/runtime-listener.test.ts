@@ -30,6 +30,9 @@ const CONTROLLER_METHODS = [
   "getNameStanding",
   "getNamePictures",
   "getNamePicture",
+  "getStaking",
+  "getStakingRewards",
+  "getStakeToFetch",
   "getUpgrade",
   "saveUpgradeBackup",
   "confirmUpgradeBackup",
@@ -266,6 +269,9 @@ const CONTROLLER_PASSTHROUGH = {
   wallet_get_name_standing: [{ type: "wallet_get_name_standing", name: "alice" }, "getNameStanding", ["alice"]],
   wallet_get_name_pictures: [{ type: "wallet_get_name_pictures" }, "getNamePictures", []],
   wallet_get_name_picture: [{ type: "wallet_get_name_picture", text: "con_nft/1" }, "getNamePicture", ["con_nft/1"]],
+  wallet_get_staking: [{ type: "wallet_get_staking" }, "getStaking", []],
+  wallet_get_staking_rewards: [{ type: "wallet_get_staking_rewards" }, "getStakingRewards", []],
+  wallet_get_stake_to_fetch: [{ type: "wallet_get_stake_to_fetch" }, "getStakeToFetch", []],
   wallet_send_direct_transaction: [
     {
       type: "wallet_send_direct_transaction",
@@ -374,7 +380,7 @@ describe("background runtime message listener", () => {
     expect(everyTypePinned).toBe(true);
     const passthrough = Object.keys(CONTROLLER_PASSTHROUGH);
     expect(passthrough.filter((type) => (DEDICATED as readonly string[]).includes(type))).toEqual([]);
-    expect(passthrough.length + DEDICATED.length).toBe(55);
+    expect(passthrough.length + DEDICATED.length).toBe(58);
   });
 
   it.each(Object.entries(CONTROLLER_PASSTHROUGH))(

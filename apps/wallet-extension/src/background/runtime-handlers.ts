@@ -93,7 +93,10 @@ function nameHandlers({ controller }: RuntimeHandlerContext) {
     wallet_get_names: (message) => controller.getNames(message.remembered),
     wallet_get_name_standing: (message) => controller.getNameStanding(message.name),
     wallet_get_name_pictures: () => controller.getNamePictures(),
-    wallet_get_name_picture: (message) => controller.getNamePicture(message.text)
+    wallet_get_name_picture: (message) => controller.getNamePicture(message.text),
+    wallet_get_staking: () => controller.getStaking(),
+    wallet_get_staking_rewards: () => controller.getStakingRewards(),
+    wallet_get_stake_to_fetch: () => controller.getStakeToFetch()
   } satisfies Partial<RuntimeHandlerTable>;
 }
 

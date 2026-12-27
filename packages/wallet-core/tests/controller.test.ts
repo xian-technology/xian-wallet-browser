@@ -1899,6 +1899,44 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(client.call).toHaveBeenCalledWith(expect.objectContaining({ contract: "con_nameservice", kwargs: { name: "alice" } }));
   });
 
+  it("reads the staking of the active account", async () => {
+    const me = () => account;
+    let account = "";
+    const answers: Record<string, () => unknown> = {
+      get_policy_config: () => ({ unbonding_period_days: 14, min_self_bond: 1, min_total_bond: 1, selection_mode: "manual" }),
+      get_validators_page: () => ({ next_cursor: null, validators: [{
+        account: "d".repeat(64), status: "active", active: true, meets_min_bonds: true, jailed: false, moniker: "Berlin", commission_bps: 500,
+        pending_slash_count: 0, self_bond: 5, locked_bonus: 0, locked_bonus_until: null, total_bond: 5
+      }] }),
+      get_pending_unbond_page: () => ({ next_cursor: null, unbonds: [{
+        unbond_id: 1, validator: "d".repeat(64), owner: me(), amount: { __fixed__: "2.5" }, kind: "delegation", unlock_at: "2026-01-01 00:00:00", unbonding_period_days: 14
+      }] })
+    };
+    const client = Object.assign(createClient(), {
+      call: vi.fn(async ({ function: name }: { function: string }) => answers[name]!()),
+      getState: vi.fn(async (): Promise<unknown> => null),
+      getContractMethods: vi.fn(async () => [{ name: "get_validators_page", arguments: [] }]),
+      getEventPage: vi.fn(async (_contract: string, _event: string, filters: object) => {
+        expect(filters).toEqual({ delegator: account });
+        return { items: [{ dataIndexed: { recipient: account }, data: { amount: 3 } }], scannedId: 1, full: false };
+      })
+    });
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "0.1.0-test",
+      store: createStore(),
+      createClient: () => client as unknown as WalletNetworkClient
+    });
+    account = (await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY })).popupState.publicKey!;
+
+    const staking = await controller.getStaking();
+    expect(staking).toMatchObject({ terms: { days: 14 }, leaving: [{ amount: "2.5", validator: { name: "Berlin" } }] });
+    // It travels as a runtime message.
+    expect(JSON.parse(JSON.stringify(staking))).toEqual(staking);
+    await expect(controller.getStakingRewards()).resolves.toBe("3");
+    await expect(controller.getStakeToFetch()).resolves.toBe("2.5");
+  });
+
   it("reads what the owner of a name needs", async () => {
     const pages: Record<string, object[]> = { NameRegistered: [{ dataIndexed: { name: "alice" } }] };
     const answers: Record<string, unknown> = { primary_name: null, expiry_of: "2027-12-23 17:25:23.274418", get_records: {} };

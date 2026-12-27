@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, canonicalAccountJson, listedAccounts, upgradeNotice, withOldAccount, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture } from "@xian-tech/client";
+import { AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, canonicalAccountJson, listedAccounts, upgradeNotice, withOldAccount, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -3574,34 +3574,53 @@ export class WalletController {
 
   /** The network's terms for names, or null where none are sold. */
   async getNameOffer(): Promise<NameOffer | null> {
-    const { client, account } = await this.nameOwner();
+    const { client, account } = await this.accountReader();
     return nameOffer(client, account);
   }
 
   /** The names of the active account; `remembered` ones help where the node keeps no index. */
   async getNames(remembered: string[]): Promise<WalletNames> {
-    const { client, account } = await this.nameOwner();
+    const { client, account } = await this.accountReader();
     const { names, complete } = await ownedNames(client, account, remembered);
     return { names: names.map((name) => ({ ...name, expires: name.expires?.getTime() ?? null })), complete };
   }
 
   async getNameStanding(name: string): Promise<NameStanding> {
-    const { client, account } = await this.nameOwner();
+    const { client, account } = await this.accountReader();
     return nameStanding(client, name, account);
   }
 
   /** NFTs of the active account that can be the picture of a name. */
   async getNamePictures(): Promise<NftPicture[]> {
-    const { client, account } = await this.nameOwner();
+    const { client, account } = await this.accountReader();
     return ownedPictures(client, account);
   }
 
   async getNamePicture(text: string): Promise<NftPicture | null> {
-    const { client, account } = await this.nameOwner();
+    const { client, account } = await this.accountReader();
     return ownedPicture(client, account, text);
   }
 
-  private async nameOwner(): Promise<{ client: NameOwnerClient; account: string }> {
+  /** The staking of the active account, or null on a network without it. */
+  async getStaking(): Promise<StakingOverview | null> {
+    const { client, account } = await this.accountReader();
+    return stakingOverview(client, account);
+  }
+
+  /** The staking rewards received so far, or null if the node can't tell. */
+  async getStakingRewards(): Promise<string | null> {
+    const { client, account } = await this.accountReader();
+    return rewardsReceived(client, account);
+  }
+
+  /** What was taken out and can be moved to the wallet now, or null for nothing. */
+  async getStakeToFetch(): Promise<string | null> {
+    const { client, account } = await this.accountReader();
+    return stakeToFetch(client, account);
+  }
+
+  /** The active account and a client that reads names, stakes and past events. */
+  private async accountReader(): Promise<{ client: NameOwnerClient; account: string }> {
     const state = this.requireStoredWallet(await this.loadWalletState());
     return { client: this.currentClient(state) as unknown as NameOwnerClient, account: state.publicKey };
   }

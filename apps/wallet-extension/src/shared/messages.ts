@@ -184,6 +184,10 @@ export interface WalletGetNamePicturesRuntimeMessage {
   type: "wallet_get_name_pictures";
 }
 
+export interface WalletGetStakingRuntimeMessage {
+  type: "wallet_get_staking" | "wallet_get_staking_rewards" | "wallet_get_stake_to_fetch";
+}
+
 export interface WalletGetNamePictureRuntimeMessage {
   type: "wallet_get_name_picture";
   /** `collection/token` */
@@ -381,6 +385,7 @@ export type RuntimeMessage =
   | WalletGetNameStandingRuntimeMessage
   | WalletGetNamePicturesRuntimeMessage
   | WalletGetNamePictureRuntimeMessage
+  | WalletGetStakingRuntimeMessage
   | WalletTrackAssetRuntimeMessage
   | WalletUpdateAssetsRuntimeMessage
   | WalletUpdateAssetDecimalsRuntimeMessage
