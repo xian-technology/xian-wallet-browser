@@ -29,6 +29,10 @@ import {
 export const STORAGE_KEY = "xianWalletShellState";
 export const SESSION_STORAGE_KEY = "xianWalletShellSession";
 export const PREFERENCES_STORAGE_KEY = "xianWalletShellPreferences";
+/**
+ * The format of what is stored under STORAGE_KEY. Raise it with every change that this
+ * version would misread: an earlier wallet then leaves the data alone and asks for an update.
+ */
 export const STORAGE_SCHEMA_VERSION = 3;
 
 interface WalletStorageEnvelope {
@@ -513,6 +517,9 @@ function normalizeSendNonces(value: unknown): Record<string, PendingSend> {
 
 async function loadEnvelope(): Promise<WalletStorageEnvelope> {
   const raw = await storageGet<unknown>(STORAGE_KEY);
+  if (isRecord(raw) && raw.version !== undefined && !(Number(raw.version) <= STORAGE_SCHEMA_VERSION)) {
+    throw new Error("Your wallet was saved by a newer version of Xian Wallet. Update the extension to use it. Nothing was changed.");
+  }
   const decoded = decodeStorageValue(raw);
 
   if (!decoded) {

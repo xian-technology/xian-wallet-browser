@@ -156,6 +156,7 @@ import {
   renderLoadingScreen,
   renderLockScreen,
   renderPhraseScreen,
+  renderProblemScreen,
   renderSetupForm,
   renderWelcome,
   type SetupMode
@@ -4185,7 +4186,11 @@ async function initializePopup(): Promise<void> {
   } catch {
     autoLockEnabled = DEFAULT_AUTO_LOCK;
   }
-  await refresh(null);
+  try {
+    await refresh(null);
+  } catch (error) {
+    if (!currentState) root.innerHTML = renderProblemScreen(error instanceof Error ? error.message : String(error));
+  }
 }
 
 void initializePopup();

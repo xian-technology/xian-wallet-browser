@@ -179,6 +179,25 @@ describe("wallet-extension storage", () => {
     expect((await loadWalletState())!.accountVaultRevision).toBe(1);
   });
 
+  it.each([STORAGE_SCHEMA_VERSION + 1, "3b"])("neither reads nor replaces data of the unknown format %s", async (version) => {
+    const wallet = { publicKey: "a".repeat(64), encryptedPrivateKey: "ciphertext", walletEncryptionSalt: "salt", walletEncryptionIterations: 600000, seedSource: "privateKey", rpcUrl: "http://127.0.0.1:26657", activeNetworkId: "local-node", networkPresets: [], watchedAssets: [], connectedOrigins: [], createdAt: "now" } as never;
+    await saveWalletState(wallet, { replace: true });
+    storage[STORAGE_KEY] = { ...storage[STORAGE_KEY] as object, version, somethingNew: { keep: "me" } };
+    const before = JSON.stringify(storage);
+
+    for (const use of [
+      loadWalletState,
+      () => saveWalletState(wallet, { replace: true }),
+      clearWalletState,
+      () => saveRequestState({ requestId: "r" } as never),
+      () => loadRequestState("r"),
+      () => reserveSendNonce('["c","s","0"]', "HASH")
+    ]) {
+      await expect(use()).rejects.toThrow(/saved by a newer version/);
+    }
+    expect(JSON.stringify(storage)).toBe(before);
+  });
+
   it("loads versioned wallet state from the storage envelope", async () => {
     storage[STORAGE_KEY] = {
       version: STORAGE_SCHEMA_VERSION,

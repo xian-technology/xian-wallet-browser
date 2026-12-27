@@ -24,6 +24,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- The wallet no longer replaces data that a newer version saved. It leaves the
+  data alone and asks for the update.
 - A site that is not connected could fill half of the wallet's storage with one
   connection request. Such a request may now be at most 1,024 characters, and
   the wallet has no storage limit any more.

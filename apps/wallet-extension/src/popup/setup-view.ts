@@ -44,6 +44,20 @@ export function renderLoadingScreen(): string {
   return `<div class="welcome">${renderSeal("seal-lg is-working")}</div>`;
 }
 
+/** Instead of the wallet, when it cannot be opened. */
+export function renderProblemScreen(message: string): string {
+  return `
+    <div class="welcome">
+      <span class="watermark" aria-hidden="true">${MARK}</span>
+      <div class="welcome-brand" role="alert">
+        ${renderSeal("seal-lg")}
+        <h1>Your wallet did not open</h1>
+        <p class="lead">${escapeHtml(message)}</p>
+      </div>
+    </div>
+  `;
+}
+
 export function renderWelcome(): string {
   return `
     <div class="welcome">

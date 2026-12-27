@@ -4,6 +4,7 @@ import {
   renderImportChoices,
   renderLockScreen,
   renderPhraseScreen,
+  renderProblemScreen,
   renderSetupForm,
   renderWelcome,
   type SetupForm
@@ -11,6 +12,12 @@ import {
 
 const forms: SetupForm[] = ["create", "importMnemonic", "importPrivateKey", "importBackup"];
 const network = { rpcUrl: "http://127.0.0.1:26657", dashboardUrl: "" };
+
+it("says why the wallet cannot open, escaped, and offers nothing that would replace it", () => {
+  const html = renderProblemScreen("Update <b>now</b>.");
+  expect(html).toContain("Update &lt;b&gt;now&lt;/b&gt;.");
+  expect(html).not.toContain("data-setup-mode");
+});
 
 describe("first run", () => {
   it("offers a new wallet or an existing one, and names every way back in", () => {
