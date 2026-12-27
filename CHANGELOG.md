@@ -26,6 +26,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 - Paying or cancelling a payout of the treasury shows the amount, the token and the
   recipient. These calls are asked every time, whatever was approved for a site before.
+- If an earlier transaction of the account is still open, the wallet says so in one plain
+  sentence.
 
 ### Fixed
 
