@@ -96,27 +96,11 @@ const NETWORK_NOTICES: Record<PopupRuntimeState["networkStatus"], { title: strin
   mismatch: { title: "This node runs a different chain", note: "Check the network before you approve anything." }
 };
 
-/** The short form of `upgradeNotice` for the list; the page behind it says the rest. */
-function upgradeNote(upgrade: WalletUpgrade): string {
-  switch (upgrade.state) {
-    case "open":
-      return upgrade.missing === null ? "It can't send before that. You do it once." : `${upgrade.missing} XIAN are missing for it.`;
-    case "sent":
-      return "The network is working on it.";
-    case "closed":
-      return "The time to protect it is over.";
-    case "elsewhere":
-      return "Open the backup file from there.";
-    default:
-      return "It is not on the list of old accounts.";
-  }
-}
-
 function renderUpgradeNotice(upgrade: WalletUpgrade): string {
   const notice = upgradeNotice(upgrade);
   return notice ? renderRow({
     title: notice.title,
-    note: upgradeNote(upgrade),
+    note: notice.note,
     tag: "a",
     className: upgrade.state === "open" ? "row-seal" : "",
     leadHtml: rowIcon(ICONS.shieldCheck),
