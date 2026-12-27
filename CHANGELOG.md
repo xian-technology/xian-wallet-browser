@@ -6,8 +6,14 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-25
+
 ### Added
 
+- Private XIAN turns on with one tap. The profile of the node operator is only
+  needed to restore while the node is offline.
+- **Prepare for spending** helps when private XIAN is one single piece, which
+  cannot be paid out alone.
 - **Staking**, under Settings and on the page of XIAN: choose a validator, stake, collect
   rewards, take stake out and move it to the wallet when it is free. The wallet shows
   what a stake is worth now, says before each step what it does and costs, keeps enough
@@ -24,31 +30,14 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Changed
 
-- Paying or cancelling a payout of the treasury shows the amount, the token and the
-  recipient. These calls are asked every time, whatever was approved for a site before.
-- If an earlier transaction of the account is still open, the wallet says so in one plain
-  sentence.
-
-### Fixed
-
-- Text typed right after opening the wallet no longer disappears: a recipient, an
-  amount or an argument stays while the wallet still loads.
-
-## 0.7.0 - 2026-12-25
-
-### Added
-
-- Private XIAN turns on with one tap. The profile of the node operator is only
-  needed to restore while the node is offline.
-- **Prepare for spending** helps when private XIAN is one single piece, which
-  cannot be paid out alone.
-
-### Changed
-
 - Adding private XIAN is two guided steps, with the fee limit filled in and
   shown in XIAN. The wallet says before a payment when the public account cannot
   pay for it.
 - A private withdrawal goes to your own account when you name no other.
+- Paying or cancelling a payout of the treasury shows the amount, the token and the
+  recipient. These calls are asked every time, whatever was approved for a site before.
+- If an earlier transaction of the account is still open, the wallet says so in one plain
+  sentence.
 
 ### Fixed
 
@@ -90,3 +79,5 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - A transaction that gets lost on its way no longer blocks the account forever:
   after ten minutes the wallet can send again.
 - A private payment that the node refuses no longer blocks private XIAN.
+- Text typed right after opening the wallet no longer disappears: a recipient, an
+  amount or an argument stays while the wallet still loads.
