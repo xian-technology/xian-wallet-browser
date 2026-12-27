@@ -57,6 +57,7 @@ export function buildDexQuote(
     amountIn,
     feeBps: snapshot.tradeFeeBps,
     maxHops: Math.max(1, snapshot.maxHops),
+    feeOnTransferTokens: snapshot.tokens.filter((token) => token.feeOnTransfer).map((token) => token.contract),
   });
 }
 

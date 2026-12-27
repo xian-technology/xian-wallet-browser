@@ -24,6 +24,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- A swap no longer takes a route through a token that charges a fee on
+  transfers. The exchange refuses it, so the pair looked untradable.
 - A request shows how long a blank in its text is. A site could push the rest of
   a message out of sight with empty lines or spaces.
 - Built with the current Xian SDK.

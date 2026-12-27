@@ -107,6 +107,13 @@ describe("popup DEX helpers", () => {
     expect(Number(minReceived(quote!, 100))).toBeCloseTo(Number(quote!.amountOut) * 0.99);
   });
 
+  it("leaves a token that takes a fee on transfers out of the middle of a route", () => {
+    const market = snapshot();
+    market.tokens = [...market.tokens, { ...market.tokens[0]!, contract: "con_mid", feeOnTransfer: true }];
+    expect(buildDexQuote(market, "currency", "con_out", "10")?.path).toEqual([3]);
+    expect(buildDexQuote(market, "currency", "con_mid", "10")?.path).toEqual([1]);
+  });
+
   it("sorts currency first and falls back to contract symbols", () => {
     const tokens = sortedDexTokens(snapshot());
 
