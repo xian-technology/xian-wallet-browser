@@ -1281,7 +1281,7 @@ async function refreshUpgrade(): Promise<void> {
     renderPassiveWalletDataUpdate();
   }
   clearTimeout(upgradeTimer);
-  if (upgrade && upgradeNotice(upgrade)) upgradeTimer = setTimeout(() => void refreshUpgrade(), UPGRADE_REFRESH_MS);
+  if (!upgrade || upgradeNotice(upgrade)) upgradeTimer = setTimeout(() => void refreshUpgrade(), UPGRADE_REFRESH_MS);
 }
 
 /** The name and picture of the account in use, as far as the network knows them. */

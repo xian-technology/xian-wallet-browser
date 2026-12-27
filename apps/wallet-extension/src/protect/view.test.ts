@@ -42,6 +42,7 @@ describe("the page Protect your account", () => {
       expect(bodyHtml).not.toMatch(/<form|data-do=/);
     }
     expect(text({ ...account, state: "done" })).toContain("is protected");
+    expect(text({ ...account, state: "elsewhere" })).toContain("Settings, Encrypted backup");
   });
 
   it("uses no technical words", () => {

@@ -49,6 +49,8 @@ function accountPage(name: string, upgrade: WalletUpgrade): ProtectPage {
       return { title: notice!.title, lead: `${notice!.text} You can close this page and look again later: nothing gets lost.`, bodyHtml: renderAccount(name, upgrade) + `<div class="working">${renderSeal("seal-lg is-working")}</div>` };
     case "open":
       return upgrade.missing === null ? stepsPage(name, upgrade) : poorPage(name, upgrade);
+    case "elsewhere":
+      return { title: notice!.title, lead: notice!.text, bodyHtml: renderAccount(name, upgrade) + renderOthers(upgrade) + `<p>You can open the file in the wallet, under Settings, Encrypted backup.</p>` };
     default:
       return { title: notice!.title, lead: notice!.text, bodyHtml: renderAccount(name, upgrade) + renderOthers(upgrade) };
   }
