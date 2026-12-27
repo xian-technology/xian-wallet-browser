@@ -101,6 +101,8 @@ describe("the validators", () => {
   it("can be chosen by name, fee, stake and address", () => {
     const { text, html } = draw({ at: "choose" }, { overview: overview({ validators: [{ ...berlin, total: "600000.123456789" }] }) });
     expect(text).toContain("Berlin Keeps 7.25 % · 600,000 XIAN staked · bbbb");
+    // Nothing of the address may be cut off: it is what tells two of the same name apart.
+    expect(html).toContain('class="row row-wrap"');
     expect(html).toContain(`data-stake-validator="${BERLIN}"`);
   });
 

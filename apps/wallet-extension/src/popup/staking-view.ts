@@ -156,6 +156,7 @@ function renderPosition({ validator, amount, rewards }: StakePosition): string {
   return renderRow({
     title: validatorName(validator),
     note: `${xian(amount)} · Rewards ${stakeAmountText(rewards)}`,
+    className: "row-wrap",
     leadHtml: renderAccountSeal(validator.account),
     attention: text ? label : undefined,
     endHtml: ICONS.chevronRight,
@@ -166,7 +167,7 @@ function renderPosition({ validator, amount, rewards }: StakePosition): string {
 /** Taken out stake: when it is free, why it is not, or the button that fetches it. */
 function renderLeaving(entry: LeavingStake, busy: boolean): string {
   const from = entry.own ? "your own stake" : validatorName(entry.validator);
-  const row = { title: xian(entry.amount), leadHtml: rowIcon(ICONS.timer) };
+  const row = { className: "row-wrap", title: xian(entry.amount), leadHtml: rowIcon(ICONS.timer) };
   if (awaitsPayout(entry)) {
     return renderRow({
       ...row,
@@ -200,6 +201,7 @@ function renderChoice({ limit }: StakingModel, { validators }: StakingOverview):
       leadHtml: renderAccountSeal(validator.account),
       attention: text ? label : undefined,
       endHtml: ICONS.chevronRight,
+      className: "row-wrap",
       attributes: { "data-stake-validator": validator.account, disabled: !validator.open }
     });
   };
