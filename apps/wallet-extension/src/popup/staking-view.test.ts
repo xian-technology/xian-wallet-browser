@@ -219,6 +219,12 @@ describe("before the wallet signs", () => {
     expect(elsewhere.text).toContain("not to this account");
   });
 
+  it("collecting says when it takes the XIAN that has to stay for taking out", () => {
+    const staked = overview({ positions: [position()] });
+    expect(review({ kind: "collect", validator: BERLIN }, staked).text).not.toContain("are left in your wallet");
+    expect(review({ kind: "collect", validator: BERLIN }, staked, { balance: "21" }).text).toContain("After this, less than 20 XIAN are left in your wallet.");
+  });
+
   it("moving to the wallet shows the amount the network has now", () => {
     const { text } = review({ kind: "fetch", id: 3 }, overview({ leaving: [leaving({ free: 1 })] }));
     expect(text).toContain("You move to your wallet 5.5 XIAN");

@@ -311,7 +311,7 @@ function renderAllow(model: StakingModel, overview: StakingOverview, validator: 
 
 function renderReview(model: StakingModel, overview: StakingOverview, step: Extract<StakingStep, { at: "review" }>): string {
   const { action, estimate, chiRate } = step;
-  const review = stakingReview(overview, action, { chi: estimate.supply, chiRate });
+  const review = stakingReview(overview, action, { chi: estimate.supply, chiRate, balance: model.balance });
   if (!review) return subPage("Review", warning("This has changed in the meantime. Go back and look again."));
   const call = stakingActionCall(action);
   return subPage(
