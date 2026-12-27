@@ -11,6 +11,7 @@ import type {
 
 import {
   decryptWalletBackup,
+  encryptWalletBackupPayload,
   UNLOCKED_SESSION_TIMEOUT_MS,
   unusedChiCost,
   unusedChiWarning,
@@ -22,6 +23,7 @@ import {
   type StoredProviderRequest,
   type StoredUnlockedSession,
   type StoredWalletState,
+  type WalletBackupPayload,
   type WalletControllerStore,
   type WalletNetworkClient,
   type WalletTransactionActivity
@@ -3174,6 +3176,61 @@ def private_helper():
 
     await expect(controller.addAccount()).resolves.toMatchObject({
       activeAccountIndex: 2
+    });
+  });
+
+  describe("a wallet that takes the place of another", () => {
+    const PASSWORD = "secret password";
+    async function walletAndBackup() {
+      const store = createStore();
+      const controllerOf = (own: MemoryStore) => new WalletController({
+        wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+        version: "0.1.0-test",
+        store: own,
+        createClient: () => createClient(),
+        onApprovalRequested: vi.fn(async () => undefined)
+      });
+      const other = controllerOf(createStore());
+      await other.createOrImportWallet({ password: PASSWORD, createWithMnemonic: true });
+      const backup = await decryptWalletBackup(await other.exportWallet(PASSWORD), PASSWORD);
+      const controller = controllerOf(store);
+      await controller.createOrImportWallet({ password: PASSWORD, createWithMnemonic: true });
+      return { store, controller, backup, restart: () => controllerOf(store) };
+    }
+    const lan = { id: "lan", name: "LAN", rpcUrl: "http://192.168.1.5:26657" };
+
+    it.each([
+      ["a backup with a network it refuses", async (controller: WalletController, backup: WalletBackupPayload) =>
+        controller.importWalletBackup(await encryptWalletBackupPayload({ ...backup, networkPresets: [lan] }, PASSWORD), PASSWORD)],
+      ["a backup with damaged private notes", async (controller: WalletController, backup: WalletBackupPayload) =>
+        controller.importWalletBackup(await encryptWalletBackupPayload({ ...backup, privateProfiles: { bad: 1 } as never }, PASSWORD), PASSWORD)],
+      ["a setup with a network it refuses", async (controller: WalletController) =>
+        controller.createOrImportWallet({ password: PASSWORD, createWithMnemonic: true, rpcUrl: lan.rpcUrl })]
+    ])("changes nothing when that fails: %s", async (_case, replace) => {
+      const { store, controller, backup, restart } = await walletAndBackup();
+      const before = [store.current(), store.currentSession()];
+      await expect(replace(controller, backup)).rejects.toThrow();
+      expect([store.current(), store.currentSession()]).toEqual(before);
+
+      // An account made now has to belong to the wallet it is shown in.
+      const { publicKey } = await controller.addAccount();
+      await controller.lockWallet();
+      await expect(restart().unlockWallet(PASSWORD)).resolves.toMatchObject({ publicKey, unlocked: true });
+    });
+
+    it.each(["saveState", "saveUnlockedSession"] as const)("is whole or not there when the worker stops at %s", async (step) => {
+      const { store, controller, backup, restart } = await walletAndBackup();
+      const old = store.current()!.publicKey;
+      const encrypted = await encryptWalletBackupPayload(backup, "another password");
+      const write = store[step].bind(store);
+      store[step] = vi.fn(async () => { throw new Error("stopped"); });
+      await expect(controller.importWalletBackup(encrypted, "another password")).rejects.toThrow("stopped");
+      store[step] = write as never;
+
+      const next = restart();
+      const { publicKey } = store.current()!;
+      expect((await next.getPopupState()).unlocked).toBe(false);
+      await expect(next.unlockWallet(publicKey === old ? PASSWORD : "another password")).resolves.toMatchObject({ publicKey, unlocked: true });
     });
   });
 

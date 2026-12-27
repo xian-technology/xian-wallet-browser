@@ -2055,11 +2055,25 @@ export class WalletController {
     };
   }
 
-  private async persistWalletState(
+  /**
+   * Puts a complete wallet in the place of the present one. The session is
+   * closed first and opened last: stopped in between, the wallet is locked,
+   * and never open with the keys of another one.
+   */
+  private async replaceWallet(
     state: StoredWalletState,
-    replace = false
+    unlocked: { signer: Ed25519Signer; privateKey: string; mnemonic?: string; sessionKey: string }
   ): Promise<PopupState> {
-    await this.store.saveState(normalizeStoredWalletNetworks(state), { replace });
+    await this.clearUnlockedSession();
+    await this.invalidatePendingRequests(
+      new ProviderUnauthorizedError("wallet was replaced")
+    );
+    await this.store.saveState(normalizeStoredWalletNetworks(state), { replace: true });
+    this.unlockedPrivateKey = unlocked.privateKey;
+    this.unlockedSigner = unlocked.signer;
+    this.unlockedMnemonic = unlocked.mnemonic ?? null;
+    this.unlockedSessionKey = unlocked.sessionKey;
+    await this.persistUnlockedSession();
     return this.getPopupState();
   }
 
@@ -3843,16 +3857,6 @@ export class WalletController {
       ? await encryptMnemonicWithSessionKey(secret.mnemonic, sessionKey)
       : undefined;
 
-    this.unlockedPrivateKey = secret.privateKey;
-    this.unlockedSigner = signer;
-    this.unlockedMnemonic = secret.mnemonic ?? null;
-    this.unlockedSessionKey = sessionKey;
-    await this.persistUnlockedSession();
-
-    await this.invalidatePendingRequests(
-      new ProviderUnauthorizedError("wallet was replaced")
-    );
-
     const setupRpcUrl = trimOptionalString(input.rpcUrl) ?? DEFAULT_RPC_URL;
     const setupDashboardUrl =
       trimOptionalString(input.dashboardUrl) ?? DEFAULT_DASHBOARD_URL;
@@ -3897,7 +3901,7 @@ export class WalletController {
       name: "Account 1"
     };
 
-    const popupState = await this.persistWalletState({
+    const popupState = await this.replaceWallet({
       publicKey: signer.address,
       encryptedPrivateKey,
       encryptedMnemonic,
@@ -3929,7 +3933,7 @@ export class WalletController {
       connectedDappMetadata: {},
       connectedOrigins: [],
       createdAt: new Date().toISOString()
-    }, true);
+    }, { signer, privateKey: secret.privateKey, mnemonic: secret.mnemonic, sessionKey });
 
     return {
       popupState,
@@ -4078,16 +4082,6 @@ export class WalletController {
       privateKeysByIndex.get(activeAccount.index) ?? primaryKey;
     const signer = await this.identitySigner({ publicKey: activeAccount.publicKey, encryptedAccountVault } as StoredWalletState, activePrivateKey, sessionKey);
 
-    this.unlockedPrivateKey = activePrivateKey;
-    this.unlockedSigner = signer;
-    this.unlockedMnemonic = mnemonic ?? null;
-    this.unlockedSessionKey = sessionKey;
-    await this.persistUnlockedSession();
-
-    await this.invalidatePendingRequests(
-      new ProviderUnauthorizedError("wallet was replaced")
-    );
-
     // Merge network presets
     const presets = [...DEFAULT_NETWORK_PRESETS];
     for (const p of decryptedBackup.networkPresets ?? []) {
@@ -4116,7 +4110,7 @@ export class WalletController {
       ? decryptedBackup.watchedAssets
       : [{ contract: "currency", name: "Xian", symbol: "XIAN" }];
 
-    await this.persistWalletState({
+    return this.replaceWallet({
       publicKey: activeAccount.publicKey,
       encryptedPrivateKey: activeAccount.encryptedPrivateKey,
       encryptedAccountVault,
@@ -4138,9 +4132,7 @@ export class WalletController {
       connectedDappMetadata: {},
       connectedOrigins: [],
       createdAt: nowIso
-    }, true);
-
-    return this.getPopupState();
+    }, { signer, privateKey: activePrivateKey, mnemonic, sessionKey });
   }
 
   async addAccount(): Promise<PopupState> {
