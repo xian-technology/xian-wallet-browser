@@ -132,6 +132,8 @@ function renderStep(model: StakingModel, overview: StakingOverview, step: Exclud
 const page = (headerHtml: string, bodyHtml: string) => `<div class="page">${headerHtml}${bodyHtml}</div>`;
 const subPage = (title: string, bodyHtml: string) => page(renderPageHeader(title, { "data-staking-back": true }), bodyHtml);
 const xian = (amount: string) => `${stakeAmountText(amount)} XIAN`;
+/** For a list, where the fraction only takes the place of something useful. */
+const wholeXian = (amount: string) => xian(amount.split(".")[0]!);
 const moment = (time: number) => new Date(time).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const nameOf = ({ name, account }: StakingValidator) => name ?? truncateAddress(account);
 const warning = (text: string | null) => (text ? `<div class="banner banner-warning">${escapeHtml(text)}</div>` : "");
@@ -240,7 +242,7 @@ function renderChoice({ limit }: StakingModel, { validators }: StakingOverview):
     const { label, text } = validatorStatus(validator);
     return renderRow({
       title: nameOf(validator),
-      note: `Keeps ${validator.fee} % · ${stakeAmountText(validator.total)} XIAN staked${validator.name ? ` · ${truncateAddress(validator.account)}` : ""}`,
+      note: `Keeps ${validator.fee} % · ${wholeXian(validator.total)} staked${validator.name ? ` · ${truncateAddress(validator.account)}` : ""}`,
       leadHtml: renderAccountSeal(validator.account),
       attention: text ? label : undefined,
       endHtml: ICONS.chevronRight,
@@ -347,7 +349,7 @@ function renderAllow(model: StakingModel, overview: StakingOverview, validator: 
     ${warning(costWarning("stake", amount, 0, model.chiRate))}
     ${renderCard("", room ? renderSummaryRow("Fees of both steps", `up to ${xian(room.fee)}`) + renderSummaryRow("Stays for taking out", `at least ${xian(room.reserve)}`) : renderSummaryRow("Fees", "unknown"))}
     <p class="hint">Step 1 of 2: allow the staking contract to take exactly this amount. Nothing is staked before step 2.</p>
-    ${renderActions(`Allow ${xian(amount)}`, "data-stake-allow", model.busy)}
+    ${renderActions("Allow this amount", "data-stake-allow", model.busy)}
   `;
 }
 
@@ -355,7 +357,6 @@ function renderReview(model: StakingModel, overview: StakingOverview, step: Extr
   const { action, estimate, chiRate } = step;
   const about = subject(overview, action);
   if (!about) return subPage("Review", warning("This has changed in the meantime. Go back and look again."));
-  const send = action.kind === "stake" || action.kind === "takeOut" ? `${ACTION_TEXT[action.kind].title} ${xian(action.amount)}` : ACTION_TEXT[action.kind].title;
   const call = callOf(action);
   return subPage(
     "Review",
@@ -367,7 +368,7 @@ function renderReview(model: StakingModel, overview: StakingOverview, step: Extr
       ${renderCard("Transaction summary", about.rows + renderSummaryRow("Contract", call.contract) + renderSummaryRow("Function", call.function))}
       ${renderFeeCard(formatChiWithXianCost(estimate.estimated, chiRate) ?? "Not available")}
       ${action.kind === "stake" ? `<p class="hint">Step 2 of 2: this stakes the amount.</p>` : ""}
-      ${renderActions(send, "data-stake-send", model.busy)}
+      ${renderActions(ACTION_TEXT[action.kind].title, "data-stake-send", model.busy)}
     `
   );
 }

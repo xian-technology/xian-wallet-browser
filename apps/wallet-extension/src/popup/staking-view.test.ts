@@ -99,7 +99,7 @@ describe("the overview", () => {
 
 describe("the validators", () => {
   it("can be chosen by name, fee, stake and address", () => {
-    const { text, html } = draw({ at: "choose" });
+    const { text, html } = draw({ at: "choose" }, { overview: overview({ validators: [{ ...berlin, total: "600000.123456789" }] }) });
     expect(text).toContain("Berlin Keeps 7.25 % · 600,000 XIAN staked · bbbb");
     expect(html).toContain(`data-stake-validator="${BERLIN}"`);
   });

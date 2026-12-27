@@ -2696,7 +2696,7 @@ export class WalletController {
     }
     if (!await this.store.reserveSendNonce(key, txHash, next)) {
       throw new ProviderUnauthorizedError(
-        "another transaction with this sender, chain, and nonce is already being submitted or awaiting confirmation. " +
+        "An earlier transaction of this account is not confirmed yet. Wait for it. " +
           `If it never arrives, you can send again after ${PENDING_SEND_MS / 60_000} minutes`
       );
     }

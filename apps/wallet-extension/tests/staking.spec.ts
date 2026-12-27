@@ -44,9 +44,9 @@ test("stakes, collects, takes out, and is reminded to move it to the wallet", as
     await click(popup, "Next");
     await expect(popup.locator(".facts")).toContainText("takes 14 days");
     expect(functions(node)).toEqual([]);
-    await click(popup, "Allow 100.5 XIAN");
+    await click(popup, "Allow this amount");
     await expect(popup.locator(".page")).toContainText("Step 2 of 2");
-    await click(popup, "Stake 100.5 XIAN");
+    await click(popup, /^Stake$/);
     await expect(popup.locator(".page")).toContainText(/Staked\s+100\.5 XIAN/);
     expect(functions(node)).toEqual(["approve", "delegate"]);
 
@@ -63,7 +63,7 @@ test("stakes, collects, takes out, and is reminded to move it to the wallet", as
     await click(popup, /^Take out/);
     await click(popup, "Take out everything");
     await expect(popup.locator(".facts")).toContainText("free in 14 days");
-    await click(popup, "Take out 100.5 XIAN");
+    await click(popup, /^Take out$/);
     await expect(popup.locator(".page")).toContainText("the date comes with the next block");
     await expect(popup.locator(".page")).toContainText(/Free on .*20/);
     await expect(popup.getByRole("button", { name: /Move to wallet/ })).toHaveCount(0);
@@ -96,7 +96,7 @@ test("a popup that closes while it sends does not send twice", async () => {
     await click(popup, /^Take out/);
     await popup.locator("#stake-amount").fill("20");
     await click(popup, "Next");
-    await click(popup, "Take out 20 XIAN");
+    await click(popup, /^Take out$/);
     await expect.poll(() => functions(node), { intervals: [20] }).toEqual(["undelegate"]);
     await popup.close();
     const again = await openExtensionPage(context, extensionId, "popup.html");

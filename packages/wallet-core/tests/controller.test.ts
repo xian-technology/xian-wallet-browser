@@ -720,7 +720,7 @@ describe("@xian-tech/wallet-core controller", () => {
     for (const nonce of [7, 8]) {
       nextNonce = nonce;
       await sdk.resetNonceReservation(popupState.publicKey!, "xian-local");
-      await expect(send("carol")).rejects.toThrow("awaiting confirmation");
+      await expect(send("carol")).rejects.toThrow("not confirmed yet");
     }
     expect(client.broadcastTx).toHaveBeenCalledTimes(2);
   });
@@ -747,7 +747,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
     const lost = await send();
     expect(lost).toMatchObject({ nonce: 7, admission: "unknown", finalized: false });
-    await expect(send()).rejects.toThrow(/awaiting confirmation.*10 minutes/);
+    await expect(send()).rejects.toThrow(/not confirmed yet.*10 minutes/);
     await store.releaseSendNonce(JSON.stringify(["xian-local", popupState.publicKey, "7"]), lost.txHash!);
     await expect(send()).resolves.toMatchObject({ nonce: 7, admission: "accepted" });
   });
@@ -810,7 +810,7 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(second).toMatchObject({
       status: "rejected",
       error: {
-        message: expect.stringContaining("nonce is already being submitted")
+        message: expect.stringContaining("not confirmed yet")
       }
     });
 
@@ -827,7 +827,7 @@ describe("@xian-tech/wallet-core controller", () => {
     await restarted.startProviderRequest("request-send-3", ORIGIN, request);
     await restarted.resolveApproval("approval-send-3", true);
     expect(await restarted.getProviderRequestStatus("request-send-3")).toMatchObject({
-      status: "rejected", error: { message: expect.stringContaining("awaiting confirmation") },
+      status: "rejected", error: { message: expect.stringContaining("not confirmed yet") },
     });
     expect(client.broadcastTx).toHaveBeenCalledTimes(1);
   });

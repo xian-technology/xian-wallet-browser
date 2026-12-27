@@ -253,7 +253,7 @@ describe("when something goes wrong", () => {
   });
 
   it("does not repeat the permission by itself either", async () => {
-    const { chain, page, answers } = network();
+    const { chain, page, answers, said } = network();
     await page.open();
     page.openValidator(BERLIN);
     page.openAmount("stake");
@@ -263,6 +263,7 @@ describe("when something goes wrong", () => {
     await page.allow();
     expect(chain.sent).toHaveLength(1);
     expect(page.step.at).toBe("allow");
+    expect(said.at(-1)).toBe("Connection lost");
     // The permission had arrived, so the next press goes on instead of paying again.
     answers.wallet_send_direct_transaction = send;
     await page.allow();
