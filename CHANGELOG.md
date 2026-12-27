@@ -41,6 +41,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- The wallet no longer calls the recovery phrase the only way back. An account with new
+  keys opens only with its backup file, and the page with the words says so.
 - A clock that was set back no longer blocks sending after a lost transaction for
   longer than ten minutes.
 - The wallet no longer replaces data that a newer version saved. It leaves the

@@ -101,6 +101,7 @@ describe("renderHome", () => {
 
   it("reminds of an unsaved recovery phrase and of a network it cannot trust", () => {
     expect(html({ phraseUnsaved: true })).toContain('data-settings-page="phrase"');
+    expect(html({ phraseUnsaved: true })).not.toContain("only way");
     expect(html()).not.toContain('data-settings-page="phrase"');
     expect(html({ state: { ...state, networkStatus: "unreachable" } })).toContain("cannot be reached");
     expect(html({ state: { ...state, networkStatus: "mismatch" } })).toContain("different chain");

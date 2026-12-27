@@ -69,6 +69,9 @@ describe("renderPhraseScreen", () => {
     expect(html).toMatch(/is-covered/);
     expect(html).toContain("data-uncover-phrase");
     expect(renderPhraseScreen(phrase, true)).not.toMatch(/is-covered|data-uncover-phrase/);
+    // The words don't open an account that got new keys.
+    expect(html).toContain("need a backup file of their own");
+    expect(html).not.toContain("only way");
   });
 
   it("only takes 'saved' for an answer once the words were shown", () => {

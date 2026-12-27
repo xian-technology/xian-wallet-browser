@@ -209,7 +209,7 @@ export function renderPhraseScreen(phrase: string, uncovered: boolean): string {
   return `
     <div class="page">
       <h1 class="page-title">Save your recovery phrase</h1>
-      <p class="lead">These words are the only way back in if you lose this device or forget your password. Write them down in order and never share them.</p>
+      <p class="lead">You need these words if you lose this device or forget your password. Write them down in order and never share them. Accounts that get new keys later need a backup file of their own.</p>
       ${renderPhraseWords(phrase, !uncovered)}
       ${uncovered ? `<button type="button" class="button quiet" data-copy-secret="${escapeAttribute(phrase)}">${ICONS.copy} Copy</button>` : ""}
       <footer class="page-actions">

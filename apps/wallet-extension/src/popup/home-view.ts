@@ -144,7 +144,7 @@ function renderNotices({ state, phraseUnsaved, stakeToFetch, upgrade }: HomeMode
     }),
     phraseUnsaved && renderRow({
       title: "Save your recovery phrase",
-      note: "The only way back after a lost device.",
+      note: "You need it if you lose this device.",
       leadHtml: rowIcon(ICONS.list),
       endHtml: ICONS.chevronRight,
       attributes: { "data-settings-page": "phrase" }
