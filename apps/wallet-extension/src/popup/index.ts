@@ -3987,10 +3987,13 @@ type HybridResponse =
       Pick<TransactionSubmission, "submitted" | "admission" | "finalized" | "message">
     >);
 
+/** A backup file of a whole wallet is larger than that of one account. */
+const MAX_ACCOUNT_FILE_BYTES = 2_000_000;
+
 async function readAccountFile(selector: string): Promise<string> {
   const file = root.querySelector<HTMLInputElement>(selector)?.files?.[0];
-  if (!file || file.size > 100000) {
-    throw new Error("Choose the saved account backup file (maximum 100 KB).");
+  if (!file || file.size > MAX_ACCOUNT_FILE_BYTES) {
+    throw new Error("Choose the saved backup file (maximum 2 MB).");
   }
   return file.text();
 }

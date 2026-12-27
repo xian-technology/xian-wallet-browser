@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, canonicalAccountJson, listedAccounts, upgradeNotice, withOldAccount, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, readAccountCredential, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture } from "@xian-tech/client";
+import { AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, canonicalAccountJson, listedAccounts, upgradeNotice, withOldAccount, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -1384,7 +1384,7 @@ export class WalletController {
       let target = sender;
       if (operation === "rotate" || operation === "recover") {
         if (!input.file) throw new Error("Open the current master or recovery backup to replace account keys.");
-        authority = await readAccountCredential(input.file, input.password ?? "", "recovery");
+        authority = await vault.readCredential(input.file, input.password ?? "", "recovery", sender, decryptWalletBackup);
         target = authority.sender;
         if (operation === "rotate" && target !== sender) throw new Error("backup belongs to another account");
         if (authority.chain_id !== chainId) throw new Error("backup belongs to another chain");
@@ -1415,7 +1415,7 @@ export class WalletController {
     if (input.action === "retry") return vault.retry(sender);
     if (input.action === "archive") { await vault.archivePending(sender); return { sender, status: "attempt archived; its keys are retained in case it commits later" }; }
     if (input.action === "restore" || input.action === "activate") {
-      const backup = input.action === "restore" ? await readAccountCredential(input.file ?? "", input.password ?? "", "active") : await vault.active(sender);
+      const backup = input.action === "restore" ? await vault.readCredential(input.file ?? "", input.password ?? "", "active", sender, decryptWalletBackup) : await vault.active(sender);
       if (input.action === "restore") await vault.importActive(backup);
       const sessionKey = await this.requireUnlockedSessionKey();
       const encryptedPrivateKey = await encryptPrivateKeyWithSessionKey(backup.secret.ed25519_seed, sessionKey);

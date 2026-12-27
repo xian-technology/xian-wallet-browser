@@ -323,7 +323,8 @@ export function renderHybridPage(address: string): string {
           </label>
           <label>Account address <input id="account-sender" class="mono" value="${escapeAttribute(address)}" spellcheck="false" /></label>
           <div class="stack" data-current-credential hidden>
-            <label class="file-field">Current master or recovery file <input id="account-authority" type="file" accept=".json" /></label>
+            <label class="file-field">Current backup file <input id="account-authority" type="file" accept=".json" /></label>
+            <p class="hint">The master backup of the account, or the file you saved under “Protect your account”.</p>
             <label>Its password <input id="account-old-password" type="password" autocomplete="off" /></label>
           </div>
           <button type="button" class="button secondary" data-account-action="begin">Prepare keys</button>
@@ -356,7 +357,7 @@ export function renderHybridPage(address: string): string {
       <details id="hybrid-restore" class="disclosure">
         <summary>Restore on this device</summary>
         <div class="stack">
-          <p class="hint">Connect to the account's network first, then open its master backup, or an active credential file to restore spending only.</p>
+          <p class="hint">Connect to the account's network first, then open its master backup, the file you saved under “Protect your account”, or an active credential file to restore spending only.</p>
           <label class="file-field">Backup file <input id="restore-authority" type="file" accept=".json" /></label>
           <label>Its password <input id="restore-password" type="password" autocomplete="off" /></label>
           <button type="button" class="button secondary" data-account-action="restore">Restore account</button>

@@ -124,6 +124,57 @@ describe("the way of an old account to its new keys", { timeout: 60_000 }, () =>
     expect(phone.sent.at(-1)!.metadata.tx_format).toBe("xian_account_v2");
   });
 
+  it("changes the keys from the saved file later, and recovers the account with it in an empty wallet", async () => {
+    const world = await imported();
+    const file = JSON.stringify(await world.saveBackup(), null, 2);
+    await world.wallet.sendUpgrade("8.192");
+    world.commit();
+    await world.wallet.getUpgrade();
+    const upgraded = structuredClone(world.records);
+
+    /** Four steps of Settings, Hybrid account keys. */
+    const newKeys = async (wallet: WalletController, operation: "rotate" | "recover", sender: string) => {
+      await expect(wallet.accountSecurity({ action: "begin", operation, sender, file, password: "not the password" })).rejects.toThrow("That password is not right.");
+      expect(await wallet.accountSecurity({ action: "begin", operation, sender, file, password: FILE_PASSWORD })).toEqual({ sender: ADDRESS, ready: false });
+      const master = await wallet.accountSecurity({ action: "export", password: FILE_PASSWORD }) as string;
+      await wallet.accountSecurity({ action: "verify", password: FILE_PASSWORD, file: master });
+      await wallet.accountSecurity({ action: "submit" });
+    };
+    const { wallet } = world;
+    await newKeys(wallet, "rotate", ADDRESS);
+    expect(world.sent.at(-1)!.payload).toMatchObject({ sender: ADDRESS, function: "rotate" });
+    world.commit();
+    expect(await wallet.accountSecurity({ action: "status" })).toMatchObject({ status: "active" });
+    // Its keys are replaced now, so the file is worth nothing anymore.
+    await expect(wallet.accountSecurity({ action: "begin", operation: "rotate", file, password: FILE_PASSWORD })).rejects.toThrow(/not the current keys/);
+
+    const empty = new World();
+    await empty.wallet.createOrImportWallet({ password: PASSWORD });
+    empty.records = upgraded;
+    const own = empty.state!.publicKey!, second = empty.wallet;
+    await expect(second.accountSecurity({ action: "begin", operation: "rotate", sender: own, file, password: FILE_PASSWORD })).rejects.toThrow("backup belongs to another account");
+    await newKeys(second, "recover", own);
+    expect(empty.sent.at(-1)!.payload).toMatchObject({ sender: ADDRESS, function: "recover" });
+    empty.commit();
+    await second.accountSecurity({ action: "activate", sender: ADDRESS });
+    await pay(empty);
+    expect(empty.sent.at(-1)!.payload.sender).toBe(ADDRESS);
+    expect(empty.sent.at(-1)!.metadata.tx_format).toBe("xian_account_v2");
+  });
+
+  it("restores spending from the saved file", async () => {
+    const world = await imported();
+    const file = JSON.stringify(await world.saveBackup());
+    await world.wallet.sendUpgrade("8.192");
+    world.commit();
+    const empty = new World();
+    await empty.wallet.createOrImportWallet({ password: PASSWORD });
+    empty.records = world.records;
+    await empty.wallet.accountSecurity({ action: "restore", file, password: FILE_PASSWORD });
+    await pay(empty);
+    expect(empty.sent.at(-1)!.payload.sender).toBe(ADDRESS);
+  });
+
   it("keeps one set of keys through any number of files, restarts and refusals", async () => {
     const world = await imported();
     const first = await world.wallet.saveUpgradeBackup(FILE_PASSWORD);
