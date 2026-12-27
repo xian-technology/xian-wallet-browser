@@ -1,28 +1,17 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { nameCalls, xianName, type NameCall, type NameOffer, type NameStanding, type NftPicture } from "@xian-tech/client";
-import { signingContextForPopup, type ApprovalContext, type WalletNames } from "@xian-tech/wallet-core";
+import { nameCalls, xianName, type NameOffer, type NameStanding, type NftPicture } from "@xian-tech/client";
+import { signingContextForPopup, type WalletNames } from "@xian-tech/wallet-core";
 
-import type { PopupRuntimeState, sendRuntimeMessage } from "../shared/messages";
 import { NATIVE_TOKEN_CONTRACT, nativeSpendShortfall } from "./native-fee";
 import { CHANGE_TEXT, callOf, isApproved, isPaid, type NameChange, type NamesModel, type NamesStep } from "./names-view";
-import { shouldCloseReview, type SendTransactionResult, type TransactionFlashLabels } from "./transaction-status";
+import { StepPage, type PageHost } from "./step-page";
+import { shouldCloseReview, type TransactionFlashLabels } from "./transaction-status";
 
 /** How long to wait before asking again for the start time of a registration. */
 const START_TIME_DELAY_MS = 1_500;
 
 /** What the names page needs from the popup around it. */
-export interface NamesHost {
-  request: typeof sendRuntimeMessage;
-  /** The unlocked wallet. */
-  state(): PopupRuntimeState;
-  /** Asks the background; false means the lock screen is up already. */
-  unlocked(): Promise<boolean>;
-  draw(): void;
-  say(message: string): void;
-  fail(error: unknown): Promise<void>;
-  announce(result: SendTransactionResult, labels: TransactionFlashLabels): void;
-  /** A transaction changed what the rest of the wallet shows. */
-  changed(): void;
+export interface NamesHost extends PageHost {
   remembered(): Promise<string[]>;
   remember(name: string): Promise<void>;
 }
@@ -40,26 +29,15 @@ const APPROVAL_LABELS: TransactionFlashLabels = {
   failed: "Approval failed."
 };
 
-/**
- * The names of the account in use: what the page shows and what its buttons
- * do. Answers that arrive after the user went elsewhere are dropped.
- */
-export class NamesPage {
-  step: NamesStep = { at: "list" };
+/** The names of the account in use: what the page shows and what its buttons do. */
+export class NamesPage extends StepPage<NamesStep, NamesHost> {
   private offer: NameOffer | null | undefined;
   private owned: WalletNames | null = null;
   private pictures: NftPicture[] | null = null;
-  private error: string | null = null;
-  private busy = false;
-  /** Counts what the user did; work that started before is out of date. */
-  private turn = 0;
-  /** Counts the accounts the page was opened for. */
-  private visit = 0;
-  private loading: Promise<void> | null = null;
-  private outdated = false;
-  private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly host: NamesHost) {}
+  constructor(host: NamesHost) {
+    super(host, { at: "list" });
+  }
 
   model(): NamesModel {
     const { publicKey, assetBalances } = this.host.state();
@@ -75,60 +53,26 @@ export class NamesPage {
     };
   }
 
-  /** Starts over for the account in use. */
-  async open(): Promise<void> {
-    this.close();
-    await this.load();
-  }
-
-  close(): void {
-    this.turn++;
-    this.visit++;
-    this.outdated = false;
-    clearTimeout(this.timer);
-    this.step = { at: "list" };
+  protected forget(): void {
     this.offer = undefined;
     this.owned = null;
     this.pictures = null;
-    this.error = null;
-    this.busy = false;
   }
 
-  /** One read at a time: a node answers only a few such questions at once. */
-  load(): Promise<void> {
-    this.outdated = true;
-    this.loading ??= this.readUntilCurrent().finally(() => {
-      this.loading = null;
-    });
-    return this.loading;
-  }
-
-  private async readUntilCurrent(): Promise<void> {
-    while (this.outdated) {
-      this.outdated = false;
-      await this.read();
-    }
-  }
-
-  private async read(): Promise<void> {
-    const { visit } = this;
-    clearTimeout(this.timer);
+  protected async read(current: () => boolean): Promise<void> {
     try {
       const offer = await this.host.request<NameOffer | null>({ type: "wallet_get_name_offer" });
       const owned = offer
         ? await this.host.request<WalletNames>({ type: "wallet_get_names", remembered: await this.host.remembered() })
         : { names: [], complete: true };
-      if (visit !== this.visit) return;
+      if (!current()) return;
       Object.assign(this, { offer, owned, error: null });
     } catch (error) {
-      if (visit !== this.visit) return;
+      if (!current()) return;
       this.error = error instanceof Error ? error.message : String(error);
       if (this.owned) this.host.say(`The names could not be refreshed. ${this.error}`);
     }
-    if (this.owned?.names.some(({ expires }) => expires === null)) {
-      this.timer = setTimeout(() => void this.load(), START_TIME_DELAY_MS);
-    }
-    this.host.draw();
+    if (this.owned?.names.some(({ expires }) => expires === null)) this.later(() => void this.load(), START_TIME_DELAY_MS);
   }
 
   back(): void {
@@ -271,53 +215,5 @@ export class NamesPage {
         this.go(step.from);
       }
     }, step);
-  }
-
-  private async submit(
-    call: NameCall,
-    reviewedContext: ApprovalContext,
-    labels: TransactionFlashLabels,
-    chi?: number
-  ): Promise<SendTransactionResult> {
-    const result = await this.host.request<SendTransactionResult>({
-      type: "wallet_send_direct_transaction",
-      reviewedContext,
-      ...call,
-      chi
-    });
-    this.host.announce(result, labels);
-    this.host.changed();
-    return result;
-  }
-
-  private go(step: NamesStep): void {
-    this.turn++;
-    this.busy = false;
-    this.show(step);
-  }
-
-  private show(step: NamesStep): void {
-    this.step = step;
-    this.host.draw();
-  }
-
-  /** One thing at a time; a failure is reported and leads back to `failed`. */
-  private async work(action: (current: () => boolean) => Promise<void>, failed = this.step): Promise<void> {
-    if (this.busy) return;
-    const turn = ++this.turn;
-    const current = () => turn === this.turn;
-    this.busy = true;
-    this.host.draw();
-    try {
-      await action(current);
-    } catch (error) {
-      if (!current()) return;
-      this.step = failed;
-      await this.host.fail(error);
-    }
-    if (current()) {
-      this.busy = false;
-      this.host.draw();
-    }
   }
 }
