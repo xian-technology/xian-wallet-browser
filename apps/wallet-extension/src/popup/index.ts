@@ -430,7 +430,7 @@ async function ensureDexAvailability(state: PopupRuntimeState): Promise<void> {
   if (cached?.contract === DEX_ROUTER) {
     dexAvailabilityStatus = "available";
     dexAvailabilityError = null;
-    render(currentState?.unlocked ? currentState : state);
+    renderKeepingInput();
     return;
   }
 
@@ -467,11 +467,11 @@ async function ensureDexAvailability(state: PopupRuntimeState): Promise<void> {
     } finally {
       if (dexAvailabilityNetworkKey === networkKey) {
         dexAvailabilityProbe = null;
-        render(currentState?.unlocked ? currentState : state);
+        renderKeepingInput();
       }
     }
   })();
-  render(state);
+  renderKeepingInput();
   return dexAvailabilityProbe;
 }
 
@@ -494,7 +494,7 @@ async function loadTradeSnapshot(
 
   tradeSnapshotLoading = true;
   tradeSnapshotError = null;
-  render(state);
+  renderKeepingInput();
   try {
     const snapshot = await sendRuntimeMessage<WalletDexSnapshotRuntimeResult>({
       type: "wallet_get_dex_snapshot"
@@ -524,7 +524,7 @@ async function loadTradeSnapshot(
   } finally {
     if (dexAvailabilityNetworkKey === networkKey) {
       tradeSnapshotLoading = false;
-      render(currentState?.unlocked ? currentState : state);
+      renderKeepingInput();
     }
   }
 }
@@ -605,7 +605,7 @@ async function loadContractMethodsForSend(
   if (!sendFunction) {
     sendArgs = [];
   }
-  render(state);
+  renderKeepingInput();
 
   try {
     const methods = await sendRuntimeMessage<ContractMethod[]>({
@@ -635,7 +635,7 @@ async function loadContractMethodsForSend(
     contractMethods = [];
   }
   if (contractMethodsFor === nextContract) {
-    render(state);
+    renderKeepingInput();
   }
 }
 
@@ -1977,7 +1977,7 @@ async function fetchActivityTxs(
   }
   activityError = null;
   if (showLoading) {
-    render(state);
+    renderKeepingInput();
   }
   const localTxs = await loadLocalActivityForKey(requestKey);
   try {
@@ -2007,7 +2007,7 @@ async function fetchActivityTxs(
     }
   }
   activityLoading = false;
-  if (currentState) render(currentState);
+  renderKeepingInput();
 }
 
 function refreshActivityAfterTransaction(
@@ -2314,21 +2314,22 @@ async function reviewSimpleSend(
 }
 
 function renderArgValueInput(arg: TxArg): string {
+  const field = `id="arg-value-${escapeAttribute(arg.id)}" class="arg-value"`;
   switch (arg.type) {
     case "bool":
-      return `<select class="arg-value"><option value="true" ${arg.value === "true" ? "selected" : ""}>true</option><option value="false" ${arg.value !== "true" ? "selected" : ""}>false</option></select>`;
+      return `<select ${field}><option value="true" ${arg.value === "true" ? "selected" : ""}>true</option><option value="false" ${arg.value !== "true" ? "selected" : ""}>false</option></select>`;
     case "datetime":
-      return `<input type="datetime-local" class="arg-value" value="${escapeAttribute(arg.value)}" />`;
+      return `<input type="datetime-local" ${field} value="${escapeAttribute(arg.value)}" />`;
     case "timedelta":
-      return `<input type="number" class="arg-value" value="${escapeAttribute(arg.value)}" placeholder="seconds" />`;
+      return `<input type="number" ${field} value="${escapeAttribute(arg.value)}" placeholder="seconds" />`;
     case "decimal":
-      return `<input class="arg-value" data-decimal value="${escapeAttribute(arg.value)}" placeholder="value" />`;
+      return `<input ${field} data-decimal value="${escapeAttribute(arg.value)}" placeholder="value" />`;
     case "dict":
-      return `<input class="arg-value" value="${escapeAttribute(arg.value)}" placeholder='{"key": "value"}' />`;
+      return `<input ${field} value="${escapeAttribute(arg.value)}" placeholder='{"key": "value"}' />`;
     case "list":
-      return `<input class="arg-value" value="${escapeAttribute(arg.value)}" placeholder='[1, 2, 3]' />`;
+      return `<input ${field} value="${escapeAttribute(arg.value)}" placeholder='[1, 2, 3]' />`;
     default:
-      return `<input class="arg-value" value="${escapeAttribute(arg.value)}" placeholder="value" />`;
+      return `<input ${field} value="${escapeAttribute(arg.value)}" placeholder="value" />`;
   }
 }
 
@@ -2353,7 +2354,7 @@ function renderArgRow(arg: TxArg): string {
     <div class="arg-row" data-arg-id="${escapeAttribute(arg.id)}">
       <input type="hidden" class="arg-name" value="${escapeAttribute(arg.name)}" />
       <span class="arg-label">${escapeHtml(arg.name)}</span>
-      <select class="arg-type" aria-label="Type of ${escapeAttribute(arg.name)}" ${arg.typeFixed ? "disabled" : ""}>${typeOptions}</select>
+      <select id="arg-type-${escapeAttribute(arg.id)}" class="arg-type" aria-label="Type of ${escapeAttribute(arg.name)}" ${arg.typeFixed ? "disabled" : ""}>${typeOptions}</select>
       ${renderArgValueInput(arg)}
     </div>
   `;
@@ -2863,6 +2864,9 @@ function tradeMax(): void {
   if (token?.balance) {
     tradeAmount = token.balance;
     filledByMax = { token: token.contract, amount: tradeAmount };
+    // A redraw keeps what the field says.
+    const field = root.querySelector<HTMLInputElement>("#trade-amount");
+    if (field) field.value = tradeAmount;
   }
 }
 

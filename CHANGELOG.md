@@ -21,6 +21,11 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - Paying or cancelling a payout of the treasury shows the amount, the token and the
   recipient. These calls are asked every time, whatever was approved for a site before.
 
+### Fixed
+
+- Text typed right after opening the wallet no longer disappears: a recipient, an
+  amount or an argument stays while the wallet still loads.
+
 ## 0.7.0 - 2026-12-25
 
 ### Added

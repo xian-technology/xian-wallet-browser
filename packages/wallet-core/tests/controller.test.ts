@@ -339,6 +339,12 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(popupSigningContextChanged(created.popupState, { ...created.popupState })).toBe(false);
     expect(popupSigningContextChanged(created.popupState, { ...created.popupState, publicKey: undefined })).toBe(false);
     expect(popupSigningContextChanged(created.popupState, { ...created.popupState, rpcUrl: "http://127.0.0.1:27657" })).toBe(true);
+    const onChain = (chainId?: string) => ({ ...created.popupState, chainId });
+    expect(popupSigningContextChanged(onChain("xian-1"), onChain("xian-2"))).toBe(true);
+    // A node that did not say its chain this time is not another network: typed text stays.
+    expect(popupSigningContextChanged(onChain(), onChain("xian-1"))).toBe(false);
+    expect(popupSigningContextChanged(onChain("xian-1"), onChain())).toBe(false);
+    expect(popupSigningContextChanged(onChain("xian-1"), { ...onChain(), rpcUrl: "http://127.0.0.1:27657" })).toBe(true);
     expect(() => signingContextForPopup({ ...created.popupState, publicKey: undefined })).toThrow("unavailable");
     expect(() => signingContextForPopup({ ...created.popupState, activeNetworkId: undefined })).toThrow("unavailable");
     await expect(controller.sendDirectTransaction({
