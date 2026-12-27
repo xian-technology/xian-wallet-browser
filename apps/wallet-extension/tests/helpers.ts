@@ -302,6 +302,8 @@ function simulationValue(
 
 export async function startMockRpcServer(options?: {
   accountRegistry?: true | "strict";
+  /** Addresses of the old network that may get new keys. Needs the strict registry. */
+  oldAddresses?: string[];
   chainId?: string;
   contractIrs?: Record<string, string | null>;
   contractMethods?: Record<
@@ -399,9 +401,18 @@ export async function startMockRpcServer(options?: {
         const queryPath = rawPath.replace(/^"/, "").replace(/"$/, "");
         if (options?.accountRegistry && queryPath === "/get/_accounts.policy") {
           const policy = options.accountRegistry === "strict"
-            ? { version: 2, transition_chi: 1000 }
+            ? { version: 2, transition_chi: 1000, ...(options.oldAddresses ? { enrollment_open: true } : {}) }
             : { version: 1, enrollment_open: true, transition_chi: 1000 };
           json(response, 200, { result: { response: { code: 0, value: base64(JSON.stringify(policy)) } } });
+          return;
+        }
+        if (options?.oldAddresses && queryPath.startsWith("/get/_accounts.")) {
+          const [variable, address = ""] = queryPath.slice("/get/_accounts.".length).split(":") as [string, string?];
+          const record = broadcastTransactions.findLast(({ payload }) => payload.function === "enroll" && payload.sender === address)?.payload.kwargs.record;
+          const value = variable === "legacy"
+            ? options.oldAddresses.includes(address) ? "True" : null
+            : variable === "records" && record ? JSON.stringify(record) : null;
+          json(response, 200, { result: { response: { code: 0, value: value === null ? "AA==" : base64(value) } } });
           return;
         }
         if (queryPath.startsWith("/get_next_nonce/")) {

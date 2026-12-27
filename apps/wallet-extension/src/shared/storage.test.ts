@@ -170,6 +170,15 @@ describe("wallet-extension storage", () => {
     expect(await claimApprovalExecution("approval", 4)).toBeNull();
   });
 
+  it("remembers on which networks the old accounts of a phrase were looked for", async () => {
+    const wallet = { publicKey: "a".repeat(64), encryptedPrivateKey: "ciphertext", walletEncryptionSalt: "salt", walletEncryptionIterations: 600000, seedSource: "mnemonic", rpcUrl: "http://127.0.0.1:26657", activeNetworkId: "xian-local", networkPresets: [], watchedAssets: [], connectedOrigins: [], createdAt: "now" };
+    storage[STORAGE_KEY] = { version: STORAGE_SCHEMA_VERSION, wallet };
+    const state = (await loadWalletState())!;
+    expect(state.searchedChainIds).toEqual([]);
+    await saveWalletState({ ...state, searchedChainIds: ["xian-1"] });
+    expect((await loadWalletState())!.searchedChainIds).toEqual(["xian-1"]);
+  });
+
   it("preserves newer account keys when a stale settings write finishes later", async () => {
     storage[STORAGE_KEY] = { version: STORAGE_SCHEMA_VERSION, wallet: { publicKey: "a".repeat(64), encryptedPrivateKey: "ciphertext", walletEncryptionSalt: "salt", walletEncryptionIterations: 600000, seedSource: "privateKey", rpcUrl: "http://127.0.0.1:26657", activeNetworkId: "xian-local", networkPresets: [], watchedAssets: [], connectedOrigins: [], createdAt: "now" } };
     const stale = (await loadWalletState())!;

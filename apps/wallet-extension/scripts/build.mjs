@@ -31,6 +31,7 @@ await esbuild.build({
     content: "src/content/index.ts",
     inpage: "src/inpage/index.ts",
     popup: "src/popup/index.ts",
+    protect: "src/protect/index.ts",
     theme: "src/theme/index.ts"
   },
   external: ["@xian-tech/compiler"],

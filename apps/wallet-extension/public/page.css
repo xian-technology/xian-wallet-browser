@@ -1,4 +1,4 @@
-/* The full page for private XIAN: the wallet's own components in one column. */
+/* The pages in a tab of their own: the wallet's components in one column. */
 
 body {
   min-width: 0;
@@ -169,4 +169,38 @@ dd summary {
 code {
   font-family: var(--mono);
   font-size: 12px;
+}
+
+/* "Protect your account": the message stays in sight, whatever step it belongs to. */
+#message {
+  position: sticky;
+  bottom: 16px;
+  margin-top: 18px;
+  background: var(--raised);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
+}
+
+.steps {
+  margin-top: 14px;
+}
+
+.facts {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.is-done .step-number {
+  background: var(--ok);
+}
+
+.step-done > summary {
+  cursor: pointer;
+  font-weight: 650;
+  line-height: 26px;
+}
+
+.step-done[open] > .stack {
+  margin-top: 14px;
 }

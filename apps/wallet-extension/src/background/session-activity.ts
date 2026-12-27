@@ -9,6 +9,7 @@ const PASSIVE_MESSAGE_TYPES = new Set([
   "wallet_get_detected_assets",
   "wallet_get_token_metadata",
   "wallet_get_chi_rate",
+  "wallet_get_upgrade",
   "wallet_lookup_account",
   "wallet_get_name_offer",
   "wallet_get_names",

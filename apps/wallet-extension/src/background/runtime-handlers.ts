@@ -30,6 +30,11 @@ function walletHandlers({ controller, getPopupRuntimeState }: RuntimeHandlerCont
     wallet_remove: () => controller.removeWallet(),
     wallet_private_payments: message=>controller.privatePayments(message.input),
     wallet_account_security: (message) => controller.accountSecurity(message.input),
+    wallet_get_upgrade: () => controller.getUpgrade(),
+    wallet_save_upgrade_backup: (message) => controller.saveUpgradeBackup(message.password),
+    wallet_confirm_upgrade_backup: (message) =>
+      controller.confirmUpgradeBackup(message.backup, message.password),
+    wallet_send_upgrade: (message) => controller.sendUpgrade(message.cost),
     wallet_add_account: () => controller.addAccount(),
     wallet_switch_account: (message) => controller.switchAccount(message.index),
     wallet_rename_account: (message) =>

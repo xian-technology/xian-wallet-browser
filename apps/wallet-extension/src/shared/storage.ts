@@ -100,6 +100,10 @@ export function walletStoragePrivateContextChanged(change: unknown): boolean {
   return (change.oldValue.wallet.privateContextRevision ?? 0) !== (change.newValue.wallet.privateContextRevision ?? 0);
 }
 
+function textList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
 function normalizeAssetNetworkStates(value: unknown): WalletAssetNetworkStates {
   if (!isRecord(value)) {
     return {};
@@ -423,9 +427,7 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
       : networkPresets[0]?.id ?? LOCAL_NETWORK_PRESET_ID;
   const activePreset =
     networkPresets.find((preset) => preset.id === activeNetworkId) ?? localPreset;
-  const connectedOrigins = Array.isArray(value.connectedOrigins)
-    ? value.connectedOrigins.filter((entry): entry is string => typeof entry === "string")
-    : [];
+  const connectedOrigins = textList(value.connectedOrigins);
 
   return {
     publicKey: value.publicKey,
@@ -441,6 +443,7 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
     privateRevision: Number.isSafeInteger(value.privateRevision) ? Number(value.privateRevision) : 0,
     encryptedAccountVault: typeof value.encryptedAccountVault === "string" ? value.encryptedAccountVault : undefined,
     accountVaultRevision: typeof value.accountVaultRevision === "number" && Number.isSafeInteger(value.accountVaultRevision) ? value.accountVaultRevision : 0,
+    searchedChainIds: textList(value.searchedChainIds),
     seedSource: value.seedSource === "mnemonic" ? "mnemonic" : "privateKey",
     mnemonicWordCount:
       typeof value.mnemonicWordCount === "number" ? value.mnemonicWordCount : undefined,

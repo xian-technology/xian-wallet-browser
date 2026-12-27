@@ -271,6 +271,28 @@ export interface WalletExportRuntimeMessage {
   password: string;
 }
 
+/** The active account on its way to new keys, see `WalletUpgrade`. */
+export interface WalletGetUpgradeRuntimeMessage {
+  type: "wallet_get_upgrade";
+}
+
+export interface WalletSaveUpgradeBackupRuntimeMessage {
+  type: "wallet_save_upgrade_backup";
+  password: string;
+}
+
+export interface WalletConfirmUpgradeBackupRuntimeMessage {
+  type: "wallet_confirm_upgrade_backup";
+  backup: WalletBackup;
+  password: string;
+}
+
+export interface WalletSendUpgradeRuntimeMessage {
+  type: "wallet_send_upgrade";
+  /** In XIAN, as the holder saw it. */
+  cost: string;
+}
+
 export interface WalletImportBackupRuntimeMessage {
   type: "wallet_import_backup";
   backup: WalletBackup;
@@ -373,6 +395,10 @@ export type RuntimeMessage =
   | WalletRemoveAccountRuntimeMessage
   | {type:"wallet_private_payments";input:import("@xian-tech/client/matrict-product").PrivateWalletCommand}
   | WalletAccountSecurityMessage
+  | WalletGetUpgradeRuntimeMessage
+  | WalletSaveUpgradeBackupRuntimeMessage
+  | WalletConfirmUpgradeBackupRuntimeMessage
+  | WalletSendUpgradeRuntimeMessage
   | WalletExportRuntimeMessage
   | WalletImportBackupRuntimeMessage
   | WalletRevealMnemonicRuntimeMessage

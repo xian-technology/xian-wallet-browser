@@ -30,6 +30,10 @@ const CONTROLLER_METHODS = [
   "getNameStanding",
   "getNamePictures",
   "getNamePicture",
+  "getUpgrade",
+  "saveUpgradeBackup",
+  "confirmUpgradeBackup",
+  "sendUpgrade",
   "getContractMethods",
   "getDetectedAssets",
   "getDexSnapshot",
@@ -316,6 +320,14 @@ const CONTROLLER_PASSTHROUGH = {
   wallet_remove_asset: [{ type: "wallet_remove_asset", contract: "con_token" }, "removeWatchedAsset", ["con_token"]],
   wallet_private_payments: [{type:"wallet_private_payments",input:{action:"status"}},"privatePayments",[{action:"status"}]],
   wallet_account_security: [{ type: "wallet_account_security", input: { action: "status" } }, "accountSecurity", [{ action: "status" }]],
+  wallet_get_upgrade: [{ type: "wallet_get_upgrade" }, "getUpgrade", []],
+  wallet_save_upgrade_backup: [{ type: "wallet_save_upgrade_backup", password: "pw" }, "saveUpgradeBackup", ["pw"]],
+  wallet_confirm_upgrade_backup: [
+    { type: "wallet_confirm_upgrade_backup", backup: { version: 3 } as never, password: "pw" },
+    "confirmUpgradeBackup",
+    [{ version: 3 }, "pw"]
+  ],
+  wallet_send_upgrade: [{ type: "wallet_send_upgrade", cost: "8.192" }, "sendUpgrade", ["8.192"]],
   wallet_add_account: [{ type: "wallet_add_account" }, "addAccount", []],
   wallet_switch_account: [{ type: "wallet_switch_account", index: 2 }, "switchAccount", [2]],
   wallet_rename_account: [
@@ -362,7 +374,7 @@ describe("background runtime message listener", () => {
     expect(everyTypePinned).toBe(true);
     const passthrough = Object.keys(CONTROLLER_PASSTHROUGH);
     expect(passthrough.filter((type) => (DEDICATED as readonly string[]).includes(type))).toEqual([]);
-    expect(passthrough.length + DEDICATED.length).toBe(51);
+    expect(passthrough.length + DEDICATED.length).toBe(55);
   });
 
   it.each(Object.entries(CONTROLLER_PASSTHROUGH))(

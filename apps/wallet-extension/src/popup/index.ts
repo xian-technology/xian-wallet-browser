@@ -1,5 +1,5 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { fixed, normalizeXianRecipient, typeCommasAsPoints, xianName, XianClient, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
+import { fixed, normalizeXianRecipient, typeCommasAsPoints, upgradeNotice, xianName, XianClient, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
 import {
   assertRpcTransportAllowed,
   formatChiWithXianCost,
@@ -7,10 +7,10 @@ import {
   signingContextForPopup,
   popupSigningContextChanged,
   type ApprovalContext,
-  type WalletBackup,
   type WalletDexTokenInfo,
   type PopupState,
-  type WalletDetectedAsset
+  type WalletDetectedAsset,
+  type WalletUpgrade
 } from "@xian-tech/wallet-core";
 
 import {
@@ -97,6 +97,7 @@ import {
   safeOriginLabel,
   truncateHash
 } from "../shared/format";
+import { downloadJsonText, parseWalletBackupJson } from "../shared/backup-file";
 import { ICONS } from "../shared/icons";
 import { keepForm } from "../shared/keep-form";
 import { loadTheme, saveTheme, type Theme } from "../shared/theme";
@@ -128,7 +129,7 @@ import {
   visibleDetectedAssets,
   visibleWatchedAssets
 } from "./assets";
-import { renderAddress, renderHome, renderManageAssets, renderReceive } from "./home-view";
+import { renderAddress, renderHome, renderManageAssets, renderNeedsUpgrade, renderReceive } from "./home-view";
 import { NamesPage } from "./names-page";
 import { renderNames, type NamesStep } from "./names-view";
 import {
@@ -1098,6 +1099,7 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
   const contextChanged = popupSigningContextChanged(currentState, state);
   if (contextChanged) {
     accountProfile = null;
+    upgrade = null;
     showReceive = false;
     resetSendState();
     resetTradeForm();
@@ -1153,6 +1155,7 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
   void refreshDetectedAssets();
   void refreshBalances();
   void refreshAccountProfile();
+  void refreshUpgrade();
 }
 
 const MAX_AUTO_LOCK_REFRESH_DELAY_MS = 2_147_483_647;
@@ -1260,6 +1263,25 @@ async function refreshBalances(): Promise<void> {
   }
   balancesLoading = false;
   renderPassiveWalletDataUpdate();
+}
+
+/** Where the account in use stands on its way to new keys; null until the network answered. */
+let upgrade: WalletUpgrade | null = null;
+let upgradeTimer: ReturnType<typeof setTimeout> | undefined;
+/** The page "Protect your account" and the network change it, and this page may stay open. */
+const UPGRADE_REFRESH_MS = 5_000;
+
+async function refreshUpgrade(): Promise<void> {
+  const key = openAccountKey();
+  if (!key) return;
+  const next = await sendRuntimeMessage<WalletUpgrade>({ type: "wallet_get_upgrade" }).catch(() => upgrade);
+  if (openAccountKey() !== key) return;
+  if (JSON.stringify(next) !== JSON.stringify(upgrade)) {
+    upgrade = next;
+    renderPassiveWalletDataUpdate();
+  }
+  clearTimeout(upgradeTimer);
+  if (upgrade && upgradeNotice(upgrade)) upgradeTimer = setTimeout(() => void refreshUpgrade(), UPGRADE_REFRESH_MS);
 }
 
 /** The name and picture of the account in use, as far as the network knows them. */
@@ -1746,9 +1768,9 @@ function renderTabPanel(state: PopupRuntimeState): string {
     case "home":
       return renderHomeTab(state);
     case "send":
-      return renderSendTab(state);
+      return renderNeedsUpgrade("Send", { "data-back-home": true }, upgrade) ?? renderSendTab(state);
     case "trade":
-      return renderTradeTab(state);
+      return renderNeedsUpgrade("Swap", { "data-back-home": true }, upgrade) ?? renderTradeTab(state);
     case "activity":
       return renderActivityTab(state);
     case "apps":
@@ -1784,6 +1806,7 @@ function renderHomeTab(state: PopupRuntimeState): string {
     balancesLoading,
     balanceChanged,
     phraseUnsaved: state.hasRecoveryPhrase && isPhraseUnsaved(),
+    upgrade,
     profile: accountProfile,
     swap: { status: dexAvailabilityStatus, reason: dexAvailabilityError }
   });
@@ -1801,34 +1824,6 @@ function bindImageFallbacks(): void {
       settle();
     }
   }
-}
-
-function parseWalletBackupJson(text: string): WalletBackup {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    throw new Error("Paste backup JSON first.");
-  }
-
-  let backup: unknown;
-  try {
-    backup = JSON.parse(trimmed);
-  } catch {
-    throw new Error("Invalid backup JSON.");
-  }
-
-  if (!backup || typeof backup !== "object") {
-    throw new Error("Invalid backup JSON.");
-  }
-
-  const candidate = backup as {
-    version?: unknown;
-    kind?: unknown;
-  };
-  if (![2, 3].includes(candidate.version as number) || candidate.kind !== "xian-wallet-backup") {
-    throw new Error("Invalid backup JSON.");
-  }
-
-  return backup as WalletBackup;
 }
 
 async function loadBackupFileIntoTextarea(
@@ -3050,7 +3045,7 @@ function renderSettings(state: PopupRuntimeState): string {
     case "accounts":
       return renderAccountsPage(state, renamingAccountIndex);
     case "names":
-      return renderNames(names.model());
+      return renderNeedsUpgrade("Names", { "data-settings-back": true }, upgrade) ?? renderNames(names.model());
     case "contacts":
       return renderContactsPage(contacts);
     case "phrase":
@@ -4081,18 +4076,6 @@ function setPhraseUnsaved(unsaved: boolean): void {
 }
 
 /* ── DOM helpers ───────────────────────────────────────────── */
-
-function downloadJsonText(text: string, filename: string): void {
-  const blob = new Blob([text], {
-    type: "application/json",
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
 
 function value(selector: string): string {
   const element =

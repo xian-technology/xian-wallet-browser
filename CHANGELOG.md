@@ -6,6 +6,16 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+### Added
+
+- **Protect your account**: an account from the old network gets new keys in three
+  steps. The wallet saves a backup file, checks that it opens and then sends the
+  change for the cost it shows. You can stop at any point and go on later.
+- The wallet finds the accounts of a recovery phrase that older wallets made in
+  another way.
+- Before an old account has its new keys, sending, swapping, names, private XIAN
+  and requests of sites say so and lead to this step.
+
 ## 0.7.0 - 2026-12-25
 
 ### Added

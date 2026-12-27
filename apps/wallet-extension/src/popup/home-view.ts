@@ -1,12 +1,12 @@
-import type { NamedAccount } from "@xian-tech/client";
-import type { ApprovalView } from "@xian-tech/wallet-core";
+import { upgradeNotice, type NamedAccount } from "@xian-tech/client";
+import type { ApprovalView, WalletUpgrade } from "@xian-tech/wallet-core";
 import { truncateAddress } from "@xian-tech/wallet-core";
 
 import { MARK } from "../shared/brand";
 import { escapeAttribute, escapeHtml, formatBalance, generateQrSvg, safeOriginLabel } from "../shared/format";
 import { ICONS } from "../shared/icons";
 import type { PopupRuntimeState } from "../shared/messages";
-import { renderEmpty, renderGroup, renderPageHeader, renderRow, rowIcon } from "../shared/ui";
+import { renderEmpty, renderGroup, renderPageHeader, renderRow, rowIcon, type Attributes } from "../shared/ui";
 import {
   assetRawBalance,
   assetSubline,
@@ -20,12 +20,16 @@ import {
   type DisplayedAsset
 } from "./assets";
 
+const PROTECT_PAGE = "protect.html";
+
 export interface HomeModel {
   state: PopupRuntimeState;
   balancesLoading: boolean;
   /** Whether the balance moved since the page was last drawn. */
   balanceChanged: boolean;
   phraseUnsaved: boolean;
+  /** Where an old account stands on its way to new keys; null until the network answered. */
+  upgrade: WalletUpgrade | null;
   /** The name on the chain of an account, if one was looked up. */
   profile?: NamedAccount | null;
   swap: { status: "unknown" | "checking" | "available" | "unavailable"; reason: string | null };
@@ -92,9 +96,52 @@ const NETWORK_NOTICES: Record<PopupRuntimeState["networkStatus"], { title: strin
   mismatch: { title: "This node runs a different chain", note: "Check the network before you approve anything." }
 };
 
-function renderNotices({ state, phraseUnsaved }: HomeModel): string {
+/** The short form of `upgradeNotice` for the list; the page behind it says the rest. */
+function upgradeNote(upgrade: WalletUpgrade): string {
+  switch (upgrade.state) {
+    case "open":
+      return upgrade.missing === null ? "It can't send before that. You do it once." : `${upgrade.missing} XIAN are missing for it.`;
+    case "sent":
+      return "The network is working on it.";
+    case "closed":
+      return "The time to protect it is over.";
+    case "elsewhere":
+      return "Open the backup file from there.";
+    default:
+      return "It is not on the list of old accounts.";
+  }
+}
+
+function renderUpgradeNotice(upgrade: WalletUpgrade): string {
+  const notice = upgradeNotice(upgrade);
+  return notice ? renderRow({
+    title: notice.title,
+    note: upgradeNote(upgrade),
+    tag: "a",
+    className: upgrade.state === "open" ? "row-seal" : "",
+    leadHtml: rowIcon(ICONS.shieldCheck),
+    endHtml: ICONS.chevronRight,
+    attributes: { href: PROTECT_PAGE }
+  }) : "";
+}
+
+/** In place of a page whose purpose needs the new keys: why, and the one way on. */
+export function renderNeedsUpgrade(title: string, back: Attributes, upgrade: WalletUpgrade | null): string | null {
+  const notice = upgrade && upgradeNotice(upgrade);
+  return notice && `
+    <div class="page">
+      ${renderPageHeader(title, back)}
+      ${renderEmpty(ICONS.shieldCheck, notice.title, notice.text, upgrade.state === "open"
+        ? `<a class="button" href="${PROTECT_PAGE}" target="_blank" rel="noopener">Protect your account</a>`
+        : "")}
+    </div>
+  `;
+}
+
+function renderNotices({ state, phraseUnsaved, upgrade }: HomeModel): string {
   const network = NETWORK_NOTICES[state.networkStatus];
   const rows = [
+    upgrade && renderUpgradeNotice(upgrade),
     network && renderRow({
       ...network,
       leadHtml: rowIcon(ICONS.alertTriangle),

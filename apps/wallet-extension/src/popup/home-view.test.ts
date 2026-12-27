@@ -1,8 +1,8 @@
-import type { ApprovalView } from "@xian-tech/wallet-core";
+import type { ApprovalView, WalletUpgrade } from "@xian-tech/wallet-core";
 import { describe, expect, it } from "vitest";
 
 import type { PopupRuntimeState } from "../shared/messages";
-import { renderHome, renderManageAssets, renderReceive, type HomeModel } from "./home-view";
+import { renderHome, renderManageAssets, renderNeedsUpgrade, renderReceive, type HomeModel } from "./home-view";
 
 const state = {
   publicKey: "ab".repeat(32),
@@ -25,9 +25,43 @@ const model: HomeModel = {
   balancesLoading: false,
   balanceChanged: false,
   phraseUnsaved: false,
+  upgrade: null,
   swap: { status: "available", reason: null }
 };
 const html = (change: Partial<HomeModel> = {}) => renderHome({ ...model, ...change });
+
+const account = { publicKey: "ab".repeat(32), others: [] };
+const open: WalletUpgrade = { ...account, state: "open", cost: "8.192", balance: "100", missing: null, left: "91.808", keys: "none" };
+
+describe("an account from the old network", () => {
+  it("finds one clear step on the home page", () => {
+    expect(html({ upgrade: open })).toContain('href="protect.html"');
+    expect(html({ upgrade: open })).toContain("Protect your account");
+    expect(html({ upgrade: { ...open, missing: "5.192", left: null } })).toContain("5.192 XIAN are missing");
+    expect(html({ upgrade: { ...account, state: "sent" } })).toContain("working on it");
+    expect(html({ upgrade: { ...account, state: "closed" } })).toContain("over");
+    expect(html({ upgrade: { ...account, state: "unlisted" } })).toContain("not on the list");
+    expect(html({ upgrade: { ...account, state: "elsewhere" } })).toContain("backup file");
+  });
+
+  it("changes nothing for accounts that need no new keys", () => {
+    for (const state of ["none", "done"] as const) {
+      expect(html({ upgrade: { ...account, state } })).toBe(html());
+      expect(renderNeedsUpgrade("Send", { "data-back-home": true }, { ...account, state })).toBeNull();
+    }
+    expect(renderNeedsUpgrade("Send", { "data-back-home": true }, null)).toBeNull();
+  });
+
+  it("says in place of sending why it is not possible yet, and offers the step only while it can be done", () => {
+    const send = (upgrade: WalletUpgrade) => renderNeedsUpgrade("Send", { "data-back-home": true }, upgrade)!;
+    expect(send(open)).toContain('href="protect.html"');
+    expect(send(open)).toContain("data-back-home");
+    for (const state of ["closed", "unlisted", "elsewhere", "sent"] as const) {
+      expect(send({ ...account, state })).toContain('class="empty"');
+      expect(send({ ...account, state })).not.toContain("protect.html");
+    }
+  });
+});
 
 describe("renderHome", () => {
   it("leads with the XIAN balance, whole coins before the fraction", () => {

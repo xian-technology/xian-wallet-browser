@@ -7,11 +7,23 @@ export interface MessageSender {
   tab?: { id?: number };
 }
 
+/** What the page "Protect your account" needs from the wallet. */
+const PROTECT_MESSAGES = new Set<RuntimeMessage["type"]>([
+  "wallet_get_popup_state",
+  "wallet_unlock",
+  "wallet_get_upgrade",
+  "wallet_save_upgrade_backup",
+  "wallet_confirm_upgrade_backup",
+  "wallet_send_upgrade"
+]);
+
 export function authorizeRuntimeMessage(message: RuntimeMessage, sender: MessageSender, extensionId: string): RuntimeMessage {
   if (!sender || sender.id !== extensionId) throw new Error("untrusted runtime sender");
   const url = new URL(sender.url ?? "");
   if (url.protocol==="chrome-extension:" && url.hostname===extensionId &&
       url.pathname==="/private-payments.html" && message.type==="wallet_private_payments") return message;
+  if (url.protocol === "chrome-extension:" && url.hostname === extensionId &&
+      url.pathname === "/protect.html" && PROTECT_MESSAGES.has(message.type)) return message;
   if (isWalletPage(url, extensionId)) return message;
   if (message.type !== "provider_request" && message.type !== "provider_request_status") {
     throw new Error("wallet commands require a packaged wallet page");

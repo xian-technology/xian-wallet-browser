@@ -111,6 +111,18 @@ async function openApprovalWindow(approvalId: string): Promise<number> {
   return created.id;
 }
 
+/** One tab, however often a site asks. */
+async function showProtectPage(): Promise<void> {
+  const url = chrome.runtime.getURL("protect.html");
+  const [open] = await chrome.tabs.query({ url });
+  if (typeof open?.id !== "number") {
+    await chrome.tabs.create({ url });
+    return;
+  }
+  await chrome.tabs.update(open.id, { active: true });
+  await chrome.windows.update(open.windowId, { focused: true });
+}
+
 async function broadcastProviderEvent(
   event: string,
   args: unknown[],
@@ -177,6 +189,7 @@ const controller = new WalletController({
     }
     await openTrackedApprovalWindow(approvalId);
   },
+  onUpgradeNeeded: showProtectPage,
   onProviderEvent: broadcastProviderEvent
 });
 
