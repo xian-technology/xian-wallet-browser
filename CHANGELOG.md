@@ -35,6 +35,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - A comma typed into an amount shows as a point at once, and a pasted amount
   with a comma is refused. The wallet read "1,000" as 1, while it shows a
   thousand the same way.
+- A site gets its answer also when the browser stops the wallet in the
+  background meanwhile. It was told of a failure while the question stayed
+  open or the transaction was already sent, so you could have paid twice.
 - A transaction that gets lost on its way no longer blocks the account forever:
   after ten minutes the wallet can send again.
 - A private payment that the node refuses no longer blocks private XIAN.
