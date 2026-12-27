@@ -318,6 +318,34 @@ describe("when something goes wrong", () => {
     expect(said.at(-1)).toBe("The node does not answer.");
   });
 
+  it("sends once when a button is pressed twice", async () => {
+    const { chain, page } = network();
+    await page.open();
+    page.openValidator(BERLIN);
+    page.openAmount("stake");
+    await page.enter("100");
+    await Promise.all([page.allow(), page.allow()]);
+    expect(chain.sent.map((call: { function: string }) => call.function)).toEqual(["approve"]);
+    await Promise.all([page.send(), page.send()]);
+    expect(chain.sent.map((call: { function: string }) => call.function)).toEqual(["approve", "delegate"]);
+  });
+
+  it("drops an error of a page that was left", async () => {
+    const { page, hold, answers, said } = network();
+    hold("50");
+    await page.open();
+    page.openValidator(BERLIN);
+    let fail!: (error: Error) => void;
+    answers.wallet_estimate_transaction = () => new Promise((_, reject) => { fail = reject; });
+    const reviewing = page.review({ kind: "takeOut", validator: BERLIN, amount: "50" });
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    page.back();
+    fail(new Error("The node does not answer."));
+    await reviewing;
+    expect(page.step).toEqual({ at: "list" });
+    expect(said).toEqual([]);
+  });
+
   it("sends nothing from a locked wallet", async () => {
     const { chain, page, hold, host } = network();
     hold("50");
