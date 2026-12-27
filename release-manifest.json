@@ -3,7 +3,7 @@
   "components": {
     "xian-js": {
       "repository": "xian-technology/xian-js",
-      "ref": "c28bf82d5c56aa12df1e6e3c36430b24cf260b6f",
+      "ref": "13e51a1ea2f0cb30b451fc27777388e98bbd66e9",
       "packages": {
         "@xian-tech/client": {
           "version": "0.7.0",
