@@ -1903,14 +1903,14 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(assetNetworkStates["local-node"]).toMatchObject({ con_plain: { status: "available" }, con_nope: { status: "not_found" } });
   });
 
-  it("falls back to on-chain SVG metadata when no logo URL exists", async () => {
+  it("prefers a logo on the chain to one on a server that would see who is looking", async () => {
     const store = createStore();
     const client = createClient();
     client.getTokenMetadata = vi.fn(async (contract: string) => ({
       contract,
       name: "Example",
       symbol: "EXP",
-      logoUrl: null,
+      logoUrl: "https://x.example/logo.png",
       logoSvg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'></svg>"
     }));
 
@@ -1934,7 +1934,7 @@ describe("@xian-tech/wallet-core controller", () => {
       contract: "con_token",
       name: "Example",
       symbol: "EXP",
-      logoUrl: null,
+      logoUrl: "https://x.example/logo.png",
       logoSvg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'></svg>"
     });
 
@@ -1952,6 +1952,10 @@ describe("@xian-tech/wallet-core controller", () => {
         })
       ])
     );
+
+    expect(await controller.getPopupState()).toMatchObject({
+      watchedAssets: expect.arrayContaining([expect.objectContaining({ contract: "currency", icon: expect.stringContaining("<svg") })])
+    });
   });
 
   it("detects DEX deployment and returns trade snapshot state", async () => {

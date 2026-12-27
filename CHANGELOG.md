@@ -24,6 +24,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- A token logo on the chain comes before one on a server, whose owner would see
+  who opens the wallet.
 - A balance that cannot be read shows as unknown, not as 0, and no longer says
   that you have too little for a swap.
 - A swap no longer takes a route through a token that charges a fee on

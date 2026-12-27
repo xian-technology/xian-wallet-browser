@@ -1327,7 +1327,7 @@ async function addTokenToWallet(
       contract,
       name: metadata?.name ?? undefined,
       symbol: metadata?.symbol ?? undefined,
-      icon: metadata?.logoUrl ?? metadata?.logoSvg ?? undefined
+      icon: metadata?.logoSvg ?? metadata?.logoUrl ?? undefined
     }
   });
   setFlash(

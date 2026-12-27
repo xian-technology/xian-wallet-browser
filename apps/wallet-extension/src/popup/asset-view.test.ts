@@ -14,7 +14,7 @@ const model: AssetModel = {
   asset: state.watchedAssets[0]!,
   tracked: true,
   balancesLoading: false,
-  metadata: { status: "loaded", name: "<b>Gold</b>", symbol: "GLD", logoUrl: null, logoSvg: "<svg/>" }
+  metadata: { status: "loaded", name: "<b>Gold</b>", symbol: "GLD", logoUrl: null, logoSvg: "<svg></svg>" }
 };
 
 describe("renderAssetDetail", () => {
@@ -28,6 +28,12 @@ describe("renderAssetDetail", () => {
     expect(renderAssetDetail(model)).toContain("data-remove-selected-asset");
     const xian = { contract: "currency", name: "Xian", symbol: "XIAN" };
     expect(renderAssetDetail({ ...model, asset: xian })).not.toContain("data-remove-selected-asset");
+  });
+
+  it("draws the logo on the chain rather than one on a server that would see who is looking", () => {
+    const html = renderAssetDetail({ ...model, metadata: { ...model.metadata, logoUrl: "https://x.example/logo.png" } as AssetModel["metadata"] });
+    expect(html).toContain('src="data:image/svg+xml');
+    expect(html).not.toContain('src="https://');
   });
 
   it("shows what the contract says about itself, escaped", () => {

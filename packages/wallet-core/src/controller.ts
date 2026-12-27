@@ -1706,7 +1706,7 @@ export class WalletController {
             state,
             asset.contract
           );
-          const icon = metadata.logoUrl ?? metadata.logoSvg ?? undefined;
+          const icon = metadata.logoSvg ?? metadata.logoUrl ?? undefined;
           if (icon) {
             icons.set(asset.contract, icon);
           }
@@ -3343,8 +3343,7 @@ export class WalletController {
         );
         if (meta.name && !normalized.name) normalized.name = meta.name;
         if (meta.symbol && !normalized.symbol) normalized.symbol = meta.symbol;
-        if (meta.logoUrl && !normalized.icon) normalized.icon = meta.logoUrl;
-        if (meta.logoSvg && !normalized.icon) normalized.icon = meta.logoSvg;
+        normalized.icon ||= meta.logoSvg ?? meta.logoUrl ?? undefined;
       } catch (error) {
         networkState = {
           status: isMissingContractError(error) ? "not_found" : "unknown",
