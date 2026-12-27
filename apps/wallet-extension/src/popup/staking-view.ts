@@ -215,16 +215,20 @@ function renderChoice({ limit }: StakingModel, { validators }: StakingOverview):
   `;
 }
 
+function renderValidatorActions(validator: StakingValidator, position: StakePosition | undefined, days: number, busy: boolean): string {
+  const action = (title: string, note: string, icon: string, attribute: string, disabled = false) =>
+    renderRow({ title, note, leadHtml: rowIcon(icon), endHtml: ICONS.chevronRight, attributes: { [attribute]: validator.account, disabled: disabled || busy } });
+  return [
+    validator.open ? action(position ? "Stake more" : "Stake here", "XIAN from your wallet", ICONS.plus, "data-stake-add") : "",
+    position && position.rewards !== "0" ? action("Collect rewards", xian(position.rewards), ICONS.sparkles, "data-stake-collect") : "",
+    position ? action("Take out", `Free after ${daysText(days)}`, ICONS.arrowDown, "data-stake-out", validator.penalty) : ""
+  ].join("");
+}
+
 function renderValidator({ busy }: StakingModel, overview: StakingOverview, validator: StakingValidator): string {
   const position = stakePositionWith(overview, validator.account);
   const { label, text } = validatorStatus(validator);
-  const action = (title: string, note: string, icon: string, attribute: string, disabled = false) =>
-    renderRow({ title, note, leadHtml: rowIcon(icon), endHtml: ICONS.chevronRight, attributes: { [attribute]: validator.account, disabled: disabled || busy } });
-  const actions = [
-    validator.open ? action(position ? "Stake more" : "Stake here", "XIAN from your wallet", ICONS.plus, "data-stake-add") : "",
-    position && position.rewards !== "0" ? action("Collect rewards", xian(position.rewards), ICONS.sparkles, "data-stake-collect") : "",
-    position ? action("Take out", `Free after ${daysText(overview.terms.days)}`, ICONS.arrowDown, "data-stake-out", validator.penalty) : ""
-  ].join("");
+  const actions = renderValidatorActions(validator, position, overview.terms.days, busy);
   return `
     <div class="statement">
       ${renderAccountSeal(validator.account)}
