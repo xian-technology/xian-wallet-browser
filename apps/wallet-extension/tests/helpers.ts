@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { chromium, expect, type BrowserContext, type Page } from "@playwright/test";
+import type { mockStaking } from "./mock-staking";
 import { decodeSubmittedTransaction, type XianSignedTransaction } from "@xian-tech/client";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -259,6 +260,9 @@ function applyNameTransaction(names: MockNames, state: { approved: string }, { p
   }
 }
 
+/** A contract that answers calls and state reads, and changes with every transaction. */
+type MockChain = Pick<ReturnType<typeof mockStaking>, "simulate" | "state" | "apply">;
+
 /** The mock simulator's answer: a balance_of from `balances`, else the estimate (or failure). */
 function simulationValue(
   payloadHex: string,
@@ -267,6 +271,7 @@ function simulationValue(
     balances?: Record<string, string>;
     simulationFailure?: string;
     names?: MockNames;
+    staking?: MockChain;
   }
 ): string | null {
   const call = JSON.parse(Buffer.from(payloadHex, "hex").toString("utf8")) as {
@@ -284,6 +289,8 @@ function simulationValue(
     };
     return base64(JSON.stringify({ status: 0, chi_used: 1, result: answers[call.function ?? ""] }));
   }
+  const answer = options?.staking?.simulate(call);
+  if (answer !== undefined) return base64(JSON.stringify({ status: 0, chi_used: 1, result: answer }));
   const balance = call.function === "balance_of" ? options?.balances?.[call.contract ?? ""] : undefined;
   if (balance !== undefined) {
     return base64(JSON.stringify({ status: 0, chi_used: 0, result: { __fixed__: balance } }));
@@ -315,6 +322,8 @@ export async function startMockRpcServer(options?: {
   chiEstimate?: number | null;
   /** The network's name registry; without it, the network has none. */
   names?: MockNames;
+  /** The staking of the account; without it, the network has none. */
+  staking?: MockChain;
   /** Committed XIAN and simulated token balances (decimal text). */
   balances?: Record<string, string>;
   /** Fails every simulated call except balance_of with this result. */
@@ -350,6 +359,7 @@ export async function startMockRpcServer(options?: {
           const hash = createHash("sha256").update(wire).digest("hex").toUpperCase();
           broadcastHashes.push(hash);
           broadcastTransactions.push(transaction);
+          options?.staking?.apply(transaction);
           if (options?.names) applyNameTransaction(options.names, allowance, transaction);
           requests.push(`JSON-RPC ${rpc.method}`);
           if (options?.loseBroadcastAndReceipt) return json(response, 502, {});
@@ -449,6 +459,11 @@ export async function startMockRpcServer(options?: {
         const term = options?.names && queryPath.startsWith("/get/con_nameservice.") ? NAME_TERMS[queryPath.slice("/get/con_nameservice.".length)] : undefined;
         if (term !== undefined) {
           json(response, 200, { result: { response: { code: 0, info: term === "True" ? "bool" : "int", value: base64(term) } } });
+          return;
+        }
+        const stored = options?.staking?.state(queryPath.replace(/^\/get\//, ""));
+        if (stored !== undefined) {
+          json(response, 200, { result: { response: { code: 0, info: "decimal", value: base64(stored) } } });
           return;
         }
         if (queryPath.startsWith("/get/currency.approvals:")) {

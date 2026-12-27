@@ -41,6 +41,7 @@ browser transport, the popup, the approval pages and storage.
 | Swap tokens | `wallet-core`, popup | uses the DEX contract `con_dex`, with slippage, deadline and automatic approval |
 | Pay and receive privately | private pages | native XIAN with one-time invoices; see [Private XIAN](#private-xian) |
 | Names and pictures | popup | register, renew and show XSC-006 names |
+| Staking | popup | stake with a validator, collect rewards, take out |
 | Connect a site | content and inpage bridge, approval page | `window.xian`, as `xian-js` defines it |
 | Sign a message | provider bridge, approval page | bound to the chain and account; the site gets only the signature |
 | Prepare, sign and send for a site | provider bridge, `@xian-tech/client` | automatic sends use ordered nonces; prebuilt transactions with the same nonce cannot run at the same time |

@@ -8,6 +8,10 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Added
 
+- **Staking**, under Settings and on the page of XIAN: choose a validator, stake, collect
+  rewards, take stake out and move it to the wallet when it is free. The wallet shows
+  what a stake is worth now, says before each step what it does and costs, keeps enough
+  XIAN for the fees of taking everything out, and reminds you of stake that is free.
 - **Protect your account**: an account from the old network gets new keys in three
   steps. The wallet saves a backup file, checks that it opens and then sends the
   change for the cost it shows. You can stop at any point and go on later.
