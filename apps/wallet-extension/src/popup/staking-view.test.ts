@@ -1,8 +1,8 @@
-import type { LeavingStake, StakePosition, StakingOverview, StakingValidator } from "@xian-tech/client";
+import type { LeavingStake, StakePosition, StakingAction, StakingOverview, StakingValidator } from "@xian-tech/client";
 import type { ApprovalContext } from "@xian-tech/wallet-core";
 import { describe, expect, it } from "vitest";
 
-import { renderStaking, type StakingAction, type StakingModel, type StakingStep } from "./staking-view";
+import { renderStaking, type StakingModel, type StakingStep } from "./staking-view";
 
 const BERLIN = "b".repeat(64);
 const DAY = 86_400_000;

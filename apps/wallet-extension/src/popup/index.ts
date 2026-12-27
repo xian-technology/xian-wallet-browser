@@ -3882,7 +3882,7 @@ function bindStaking(): void {
   onClick("[data-stake-most]", (button) => {
     root.querySelector<HTMLInputElement>("#stake-amount")!.value = button.dataset.stakeMost!;
   });
-  onClick("[data-stake-everything]", () => void staking.takeOutAll());
+  onClick("[data-stake-everything]", () => void staking.enter(null));
   onClick("[data-stake-allow]", () => void staking.allow());
   onClick("[data-stake-send]", () => void staking.send());
   onSubmit("#stake-form", () => staking.enter(value("#stake-amount")));

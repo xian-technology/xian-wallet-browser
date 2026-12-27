@@ -157,7 +157,7 @@ describe("taking out", () => {
     await page.enter("999.12345678");
     expect(page.step).toMatchObject({ at: "review", action: { kind: "takeOut", amount: "999.123456789" } });
     page.back();
-    await page.takeOutAll();
+    await page.enter(null);
     expect(page.step).toMatchObject({ at: "review", action: { kind: "takeOut", amount: "999.123456789" } });
     await page.send();
     expect(chain.sent).toEqual([{ ...stakingCalls.takeOut(BERLIN, "999.123456789"), chi: 3_002 }]);

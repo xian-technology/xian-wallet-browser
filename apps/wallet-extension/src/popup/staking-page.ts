@@ -1,12 +1,11 @@
-import { amountToTakeOut, readStakeAmount, stakeAmountText, stakingCalls, stakingRefusal, type StakingOverview } from "@xian-tech/client";
-import { fixedUnits } from "@xian-tech/dex";
+import {
+  STAKING_TEXT, chooseStakeAmount, isStakeAllowed, requireStakingRoom, stakeAmountText, stakingActionCall, stakingCalls, stakingRefusal,
+  type StakeAmountAction, type StakingAction, type StakingOverview
+} from "@xian-tech/client";
 import { signingContextForPopup } from "@xian-tech/wallet-core";
 
 import { NATIVE_TOKEN_CONTRACT, nativeSpendShortfall } from "./native-fee";
-import {
-  ACTION_TEXT, ROWS_AT_ONCE, callOf, positionWith, roomFor,
-  type AmountAction, type StakingAction, type StakingModel, type StakingStep
-} from "./staking-view";
+import { ROWS_AT_ONCE, type StakingModel, type StakingStep } from "./staking-view";
 import { StepPage, type PageHost } from "./step-page";
 import { shouldCloseReview, type TransactionFlashLabels } from "./transaction-status";
 
@@ -120,7 +119,7 @@ export class StakingPage extends StepPage<StakingStep> {
     this.go({ at: "validator", account });
   }
 
-  openAmount(kind: AmountAction["kind"]): void {
+  openAmount(kind: StakeAmountAction["kind"]): void {
     if (this.step.at === "validator") this.go({ at: "amount", kind, account: this.step.account });
   }
 
@@ -129,55 +128,23 @@ export class StakingPage extends StepPage<StakingStep> {
     this.host.draw();
   }
 
-  /** Goes on with a typed amount if it is possible. */
-  async enter(text: string): Promise<void> {
+  /** Goes on with a typed amount if it is possible, or with everything there is to take out. */
+  async enter(typed: string | null): Promise<void> {
     const { step } = this;
     if (step.at !== "amount") return;
-    let amount: string;
+    let action: StakeAmountAction;
     try {
-      amount = readStakeAmount(text);
+      action = chooseStakeAmount(this.model(), step.kind, step.account, typed);
     } catch (error) {
       this.host.say(messageOf(error));
       return;
     }
-    await (step.kind === "stake" ? this.enterStake(step.account, amount) : this.enterTakeOut(step.account, amount));
-  }
-
-  private async enterStake(validator: string, amount: string): Promise<void> {
-    if (!this.fits(validator, amount)) return;
-    const action: AmountAction = { kind: "stake", validator, amount };
-    if (this.isAllowed(amount)) await this.review(action);
-    else this.go({ at: "allow", action, from: this.step });
+    if (action.kind === "takeOut" || this.isAllowed(action.amount)) await this.review(action);
+    else this.go({ at: "allow", action, from: step });
   }
 
   private isAllowed(amount: string): boolean {
-    return fixedUnits(this.overview?.approved ?? "0") >= fixedUnits(amount);
-  }
-
-  /** Whether the balance covers the stake, its fees, and those of taking it out again. */
-  private fits(validator: string, amount: string, chi?: number): boolean {
-    const room = roomFor(this.model(), validator, chi);
-    if (!room) {
-      this.host.say("Your balance or the network fee is unknown at the moment. Try again.");
-      return false;
-    }
-    if (fixedUnits(amount) <= fixedUnits(room.max)) return true;
-    this.host.say(`You can stake at most ${stakeAmountText(room.max)} XIAN. The rest has to stay for the fees of staking and of taking it out again.`);
-    return false;
-  }
-
-  private async enterTakeOut(validator: string, typed: string): Promise<void> {
-    const held = (this.overview && positionWith(this.overview, validator)?.amount) ?? "0";
-    const amount = amountToTakeOut(held, typed);
-    if (amount === null) this.host.say(`You have ${stakeAmountText(held)} XIAN here. Take out this much or less.`);
-    else await this.review({ kind: "takeOut", validator, amount });
-  }
-
-  async takeOutAll(): Promise<void> {
-    const { step } = this;
-    if (step.at !== "amount" || !this.overview) return;
-    const position = positionWith(this.overview, step.account);
-    if (position) await this.review({ kind: "takeOut", validator: step.account, amount: position.amount });
+    return !!this.overview && isStakeAllowed(this.overview, amount);
   }
 
   /** Lets the contract take exactly the amount that is shown, then goes on to the review. */
@@ -213,7 +180,7 @@ export class StakingPage extends StepPage<StakingStep> {
       const context = signingContextForPopup(this.host.state());
       let estimate: { estimated: number; supply: number };
       try {
-        estimate = await this.host.request({ type: "wallet_estimate_transaction", ...callOf(action) });
+        estimate = await this.host.request({ type: "wallet_estimate_transaction", ...stakingActionCall(action) });
       } catch (error) {
         const refusal = stakingRefusal(messageOf(error));
         if (!refusal) throw error;
@@ -222,31 +189,33 @@ export class StakingPage extends StepPage<StakingStep> {
         throw new Error(refusal);
       }
       if (!current()) return;
-      if (this.affordable(action, estimate.supply)) {
-        this.go({ at: "review", action, from, estimate, chiRate: this.chiRate, context });
-      }
+      this.requireBalance(action, estimate.supply);
+      this.go({ at: "review", action, from, estimate, chiRate: this.chiRate, context });
     });
   }
 
-  private affordable(action: StakingAction, chi: number): boolean {
-    if (action.kind === "stake") return this.fits(action.validator, action.amount, chi);
+  /** Refuses an action whose fee the balance does not cover. */
+  private requireBalance(action: StakingAction, chi: number): void {
+    if (action.kind === "stake") {
+      requireStakingRoom(this.model(), action, chi);
+      return;
+    }
     const shortfall = nativeSpendShortfall({ balance: this.model().balance, amount: "0", chi, chiRate: this.chiRate });
-    if (shortfall) this.host.say(`Your balance does not cover the network fee of ${shortfall.fee} XIAN.`);
-    return !shortfall;
+    if (shortfall) throw new Error(`Your balance does not cover the network fee of ${shortfall.fee} XIAN.`);
   }
 
   async send(): Promise<void> {
     const { step } = this;
     if (step.at !== "review") return;
     const { action, context, estimate, from } = step;
-    const text = ACTION_TEXT[action.kind];
+    const text = STAKING_TEXT[action.kind];
     await this.work(async (current) => {
       if (!(await this.host.unlocked()) || !current()) return;
       this.show({ at: "sending", label: text.sending });
       const labels = { finalized: text.done, accepted: text.done, failed: text.failed };
       let next: StakingStep = { at: "list" };
       try {
-        const result = await this.submit(callOf(action), context, labels, estimate.supply);
+        const result = await this.submit(stakingActionCall(action), context, labels, estimate.supply);
         if (!shouldCloseReview(result)) next = from;
       } catch (error) {
         // The transaction may have arrived all the same: show what the network has, never this review again.

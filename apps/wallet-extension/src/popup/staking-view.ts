@@ -1,19 +1,26 @@
 import {
+  STAKING_TEXT,
   awaitsPayout,
   costWarning,
   daysText,
+  leavingText,
+  roomToStake,
   stakeAmountText,
+  stakeDateText,
   stakeFacts,
-  stakingCalls,
-  stakingRoom,
-  takeOutFacts,
+  stakePositionWith,
+  stakingActionCall,
+  stakingReview,
+  validatorName,
   validatorStatus,
   type LeavingStake,
   type OwnStake,
+  type StakeAmountAction,
   type StakePosition,
-  type StakingCall,
+  type StakingAction,
+  type StakingFunds,
   type StakingOverview,
-  type StakingRoom,
+  type StakingReviewRow,
   type StakingValidator
 } from "@xian-tech/client";
 import { formatChiWithXianCost, truncateAddress, type ApprovalContext } from "@xian-tech/wallet-core";
@@ -27,22 +34,14 @@ import { renderCard, renderEmpty, renderFeeCard, renderGroup, renderPageHeader, 
 /** Rows of a long list that are drawn at once. */
 export const ROWS_AT_ONCE = 25;
 
-export interface AmountAction {
-  kind: "stake" | "takeOut";
-  validator: string;
-  amount: string;
-}
-
-export type StakingAction = AmountAction | { kind: "collect"; validator: string } | { kind: "fetch"; id: number };
-
 /** Where the user is on the staking page. */
 export type StakingStep =
   | { at: "list" }
   | { at: "choose" }
   | { at: "validator"; account: string }
-  | { at: "amount"; kind: AmountAction["kind"]; account: string }
+  | { at: "amount"; kind: StakeAmountAction["kind"]; account: string }
   /** The first of the two transactions of staking. */
-  | { at: "allow"; action: AmountAction; from: StakingStep }
+  | { at: "allow"; action: StakeAmountAction; from: StakingStep }
   | {
       at: "review";
       action: StakingAction;
@@ -53,50 +52,15 @@ export type StakingStep =
     }
   | { at: "sending"; label: string };
 
-export interface StakingModel {
-  /** In XIAN; null while it is unknown. */
-  balance: string | null;
-  chiRate: number | null;
+/** `overview` is null on a network without staking, undefined until it is known. */
+export interface StakingModel extends StakingFunds {
   step: StakingStep;
-  /** Null on a network without staking, undefined until it is known. */
-  overview: StakingOverview | null | undefined;
   /** Null if the node keeps no history, undefined until it is known. */
   received: string | null | undefined;
   /** How many rows of a list are shown. */
   limit: number;
   error: string | null;
   busy: boolean;
-}
-
-export const ACTION_TEXT: Record<StakingAction["kind"], { title: string; sending: string; done: string; failed: string }> = {
-  stake: { title: "Stake", sending: "Staking", done: "Staked.", failed: "Nothing was staked." },
-  takeOut: { title: "Take out", sending: "Taking out", done: "On its way out. Come back when it is free.", failed: "Nothing was taken out." },
-  collect: { title: "Collect rewards", sending: "Collecting the rewards", done: "Rewards collected.", failed: "The rewards were not collected." },
-  fetch: { title: "Move to wallet", sending: "Moving it to your wallet", done: "It is in your wallet.", failed: "It was not moved." }
-};
-
-export function callOf(action: StakingAction): StakingCall {
-  switch (action.kind) {
-    case "stake":
-      return stakingCalls.stake(action.validator, action.amount);
-    case "takeOut":
-      return stakingCalls.takeOut(action.validator, action.amount);
-    case "collect":
-      return stakingCalls.collect(action.validator);
-    case "fetch":
-      return stakingCalls.fetch(action.id);
-  }
-}
-
-export function positionWith(overview: StakingOverview, account: string): StakePosition | undefined {
-  return overview.positions.find(({ validator }) => validator.account === account);
-}
-
-/** How much can be staked with a validator, or null while balance or fees are unknown. `chi` is the exact cost, once known. */
-export function roomFor({ balance, chiRate, overview }: Pick<StakingModel, "balance" | "chiRate" | "overview">, account: string, chi?: number): StakingRoom | null {
-  if (balance === null || chiRate === null || !overview) return null;
-  const others = overview.positions.filter(({ validator, amount }) => validator.account !== account && amount !== "0");
-  return stakingRoom({ balance, chiRate, stakes: others.length + 1, chi });
 }
 
 export function renderStaking(model: StakingModel): string {
@@ -123,7 +87,7 @@ function renderStep(model: StakingModel, overview: StakingOverview, step: Exclud
       if (!validator) return null;
       if (step.at === "validator") return subPage("Validator", renderValidator(model, overview, validator));
       return step.at === "amount"
-        ? subPage(ACTION_TEXT[step.kind].title, renderAmountForm(model, overview, validator, step.kind))
+        ? subPage(STAKING_TEXT[step.kind].title, renderAmountForm(model, overview, validator, step.kind))
         : subPage("Stake", renderAllow(model, overview, validator, step.action));
     }
   }
@@ -134,8 +98,6 @@ const subPage = (title: string, bodyHtml: string) => page(renderPageHeader(title
 const xian = (amount: string) => `${stakeAmountText(amount)} XIAN`;
 /** For a list, where the fraction only takes the place of something useful. */
 const wholeXian = (amount: string) => xian(amount.split(".")[0]!);
-const moment = (time: number) => new Date(time).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-const nameOf = ({ name, account }: StakingValidator) => name ?? truncateAddress(account);
 const warning = (text: string | null) => (text ? `<div class="banner banner-warning">${escapeHtml(text)}</div>` : "");
 const renderFacts = (facts: string[]) => `<ul class="facts">${facts.map((fact) => `<li>${escapeHtml(fact)}</li>`).join("")}</ul>`;
 
@@ -192,7 +154,7 @@ function renderTotals({ received }: StakingModel, { totals }: StakingOverview): 
 function renderPosition({ validator, amount, rewards }: StakePosition): string {
   const { label, text } = validatorStatus(validator);
   return renderRow({
-    title: nameOf(validator),
+    title: validatorName(validator),
     note: `${xian(amount)} · Rewards ${stakeAmountText(rewards)}`,
     leadHtml: renderAccountSeal(validator.account),
     attention: text ? label : undefined,
@@ -203,25 +165,17 @@ function renderPosition({ validator, amount, rewards }: StakePosition): string {
 
 /** Taken out stake: when it is free, why it is not, or the button that fetches it. */
 function renderLeaving(entry: LeavingStake, busy: boolean): string {
-  const from = entry.own ? "your own stake" : nameOf(entry.validator);
+  const from = entry.own ? "your own stake" : validatorName(entry.validator);
   const row = { title: xian(entry.amount), leadHtml: rowIcon(ICONS.timer) };
   if (awaitsPayout(entry)) {
     return renderRow({
       ...row,
-      note: `Free. From ${from}`,
+      note: `${leavingText(entry)} From ${from}`,
       endHtml: `<span class="pill pill-seal">Move to wallet</span>`,
       attributes: { "data-stake-fetch": entry.id, disabled: busy }
     });
   }
-  return renderRow({ ...row, note: `${waitText(entry)} From ${from}`, tag: "div" });
-}
-
-function waitText({ amount, validator, free, days }: LeavingStake): string {
-  if (amount === "0") return "Penalties took all of it.";
-  if (free === null) return `Free in ${daysText(days)}, the date comes with the next block.`;
-  return validator.penalty && free <= Date.now()
-    ? "Held back until a penalty is decided."
-    : `Free on ${moment(free)}.`;
+  return renderRow({ ...row, note: `${leavingText(entry)} From ${from}`, tag: "div" });
 }
 
 function renderOwn({ validator, amount, bonus, bonusUntil }: OwnStake): string {
@@ -229,7 +183,7 @@ function renderOwn({ validator, amount, bonus, bonusUntil }: OwnStake): string {
   return renderCard(
     "Your own validator",
     renderSummaryRow("Own stake", xian(amount)) +
-      (bonus === "0" || bonusUntil === null ? "" : renderSummaryRow("Locked part", `${xian(bonus)} until ${moment(bonusUntil)}`)) +
+      (bonus === "0" || bonusUntil === null ? "" : renderSummaryRow("Locked part", `${xian(bonus)} until ${stakeDateText(bonusUntil)}`)) +
       renderSummaryRow("Stake of everybody", xian(validator.total)) +
       renderSummaryRow("State", label, text ? { tone: "warning" } : {})
   ) + `<p class="hint">This account is a validator itself. Its own stake is managed with the validator's tools, not here.</p>`;
@@ -241,7 +195,7 @@ function renderChoice({ limit }: StakingModel, { validators }: StakingOverview):
   const row = (validator: StakingValidator) => {
     const { label, text } = validatorStatus(validator);
     return renderRow({
-      title: nameOf(validator),
+      title: validatorName(validator),
       note: `Keeps ${validator.fee} % · ${wholeXian(validator.total)} staked${validator.name ? ` · ${truncateAddress(validator.account)}` : ""}`,
       leadHtml: renderAccountSeal(validator.account),
       attention: text ? label : undefined,
@@ -260,7 +214,7 @@ function renderChoice({ limit }: StakingModel, { validators }: StakingOverview):
 }
 
 function renderValidator({ busy }: StakingModel, overview: StakingOverview, validator: StakingValidator): string {
-  const position = positionWith(overview, validator.account);
+  const position = stakePositionWith(overview, validator.account);
   const { label, text } = validatorStatus(validator);
   const action = (title: string, note: string, icon: string, attribute: string, disabled = false) =>
     renderRow({ title, note, leadHtml: rowIcon(icon), endHtml: ICONS.chevronRight, attributes: { [attribute]: validator.account, disabled: disabled || busy } });
@@ -272,7 +226,7 @@ function renderValidator({ busy }: StakingModel, overview: StakingOverview, vali
   return `
     <div class="statement">
       ${renderAccountSeal(validator.account)}
-      <strong>${escapeHtml(nameOf(validator))}</strong>
+      <strong>${escapeHtml(validatorName(validator))}</strong>
       ${position ? `<span class="muted">You have ${escapeHtml(xian(position.amount))} here</span>` : ""}
     </div>
     ${warning(text)}
@@ -296,8 +250,8 @@ function renderPositionRows({ amount, rewards, rewardsTo }: StakePosition): stri
 
 /* ── One step at a time ────────────────────────────────────── */
 
-function renderAmountForm(model: StakingModel, overview: StakingOverview, validator: StakingValidator, kind: AmountAction["kind"]): string {
-  const position = positionWith(overview, validator.account);
+function renderAmountForm(model: StakingModel, overview: StakingOverview, validator: StakingValidator, kind: StakeAmountAction["kind"]): string {
+  const position = stakePositionWith(overview, validator.account);
   const { hint, all } = kind === "stake" ? stakeLimits(model, validator) : takeOutLimits(position);
   if (!all) return hint;
   return `
@@ -307,7 +261,7 @@ function renderAmountForm(model: StakingModel, overview: StakingOverview, valida
       ${all}
       <button type="submit" class="button" ${model.busy ? "disabled" : ""}>${model.busy ? `<span class="spinner"></span> Working out the fee` : "Next"}</button>
     </form>
-    ${renderCard("", renderSummaryRow(kind === "stake" ? "With" : "From", nameOf(validator)) + (position ? renderPositionRows(position) : ""))}
+    ${renderCard("", renderSummaryRow(kind === "stake" ? "With" : "From", validatorName(validator)) + (position ? renderPositionRows(position) : ""))}
     ${position && position.rewards !== "0" ? `<p class="hint">The open rewards are paid out as well.</p>` : ""}
   `;
 }
@@ -319,7 +273,7 @@ interface Limits {
 }
 
 function stakeLimits(model: StakingModel, { account }: StakingValidator): Limits {
-  const room = roomFor(model, account);
+  const room = roomToStake(model, account);
   if (!room) {
     const text = "Your balance or the network fee is unknown at the moment, so the wallet can't tell how much has to stay for fees.";
     return { hint: `${warning(text)}<button type="button" class="button secondary" data-staking-retry>Try again</button>`, all: "" };
@@ -340,10 +294,10 @@ function takeOutLimits(position: StakePosition | undefined): Limits {
     : { hint: warning("You have no stake here."), all: "" };
 }
 
-function renderAllow(model: StakingModel, overview: StakingOverview, validator: StakingValidator, { amount }: AmountAction): string {
-  const room = roomFor(model, validator.account);
+function renderAllow(model: StakingModel, overview: StakingOverview, validator: StakingValidator, { amount }: StakeAmountAction): string {
+  const room = roomToStake(model, validator.account);
   return `
-    ${renderStatement("You stake", xian(amount), `with ${nameOf(validator)}`)}
+    ${renderStatement("You stake", xian(amount), `with ${validatorName(validator)}`)}
     ${renderFacts(stakeFacts(overview.terms, validator))}
     ${warning(validatorStatus(validator).text)}
     ${warning(costWarning("stake", amount, 0, model.chiRate))}
@@ -355,84 +309,26 @@ function renderAllow(model: StakingModel, overview: StakingOverview, validator: 
 
 function renderReview(model: StakingModel, overview: StakingOverview, step: Extract<StakingStep, { at: "review" }>): string {
   const { action, estimate, chiRate } = step;
-  const about = subject(overview, action);
-  if (!about) return subPage("Review", warning("This has changed in the meantime. Go back and look again."));
-  const call = callOf(action);
+  const review = stakingReview(overview, action, { chi: estimate.supply, chiRate });
+  if (!review) return subPage("Review", warning("This has changed in the meantime. Go back and look again."));
+  const call = stakingActionCall(action);
   return subPage(
     "Review",
     `
-      ${renderStatement(...about.statement)}
-      ${renderFacts(about.facts)}
-      ${about.warnings.map(warning).join("")}
-      ${warning(costWarning(action.kind, about.amount, estimate.supply, chiRate))}
-      ${renderCard("Transaction summary", about.rows + renderSummaryRow("Contract", call.contract) + renderSummaryRow("Function", call.function))}
+      ${renderStatement(review.title, review.amount, review.note)}
+      ${renderFacts(review.facts)}
+      ${review.warnings.map(warning).join("")}
+      ${renderCard("Transaction summary", review.rows.map(renderReviewRow).join("") + renderSummaryRow("Contract", call.contract) + renderSummaryRow("Function", call.function))}
       ${renderFeeCard(formatChiWithXianCost(estimate.estimated, chiRate) ?? "Not available")}
       ${action.kind === "stake" ? `<p class="hint">Step 2 of 2: this stakes the amount.</p>` : ""}
-      ${renderActions(ACTION_TEXT[action.kind].title, "data-stake-send", model.busy)}
+      ${renderActions(STAKING_TEXT[action.kind].title, "data-stake-send", model.busy)}
     `
   );
 }
 
-interface Subject {
-  statement: [title: string, amount: string, note: string];
-  /** What the step moves, to compare it with the fee. */
-  amount: string;
-  facts: string[];
-  warnings: (string | null)[];
-  rows: string;
-}
+const renderReviewRow = ({ label, value, address }: StakingReviewRow) => renderSummaryRow(label, value, address ? { monospace: true, tone: "warning" } : {});
 
-/** What a review says about an action, or null if there is nothing to act on anymore. */
-function subject(overview: StakingOverview, action: StakingAction): Subject | null {
-  if (action.kind === "fetch") {
-    const entry = overview.leaving.find(({ id }) => id === action.id);
-    return entry ? {
-      statement: ["You move to your wallet", xian(entry.amount), ""],
-      amount: entry.amount,
-      facts: ["After this you can spend it like the rest of your balance."],
-      warnings: [],
-      rows: renderSummaryRow("From", entry.own ? "Your own stake" : nameOf(entry.validator))
-    } : null;
-  }
-  const validator = overview.validators.find(({ account }) => account === action.validator);
-  const position = positionWith(overview, action.validator);
-  if (!validator || (!position && action.kind !== "stake")) return null;
-  const rewards = position && position.rewards !== "0" ? position : null;
-  const paid = rewards
-    ? renderSummaryRow(action.kind === "collect" ? "Rewards" : "Rewards paid as well", `at least ${xian(rewards.rewards)}`) +
-      (rewards.rewardsTo ? renderSummaryRow("Rewards go to", rewards.rewardsTo, { monospace: true, tone: "warning" }) : "")
-    : "";
-  switch (action.kind) {
-    case "stake":
-      return {
-        statement: ["You stake", xian(action.amount), `with ${nameOf(validator)}`],
-        amount: action.amount,
-        facts: stakeFacts(overview.terms, validator),
-        warnings: [validatorStatus(validator).text],
-        rows: renderSummaryRow("With", nameOf(validator)) + paid
-      };
-    case "takeOut": {
-      const { facts, warning: harm } = takeOutFacts(overview, position!, action.amount);
-      return {
-        statement: ["You take out", xian(action.amount), `from ${nameOf(validator)}`],
-        amount: action.amount,
-        facts,
-        warnings: [harm],
-        rows: renderSummaryRow("From", nameOf(validator)) + paid
-      };
-    }
-    case "collect":
-      return {
-        statement: ["You collect", xian(position!.rewards), `from ${nameOf(validator)}`],
-        amount: position!.rewards,
-        facts: [position!.rewardsTo ? "The rewards go to the other address below, not to this account." : "The rewards go to your balance at once. Your stake stays where it is."],
-        warnings: [],
-        rows: renderSummaryRow("From", nameOf(validator)) + paid
-      };
-  }
-}
-
-function renderStatement(title: string, amount: string, note: string): string {
+function renderStatement(title: string, amount: string, note: string | null): string {
   return `
     <div class="statement">
       <span class="muted">${escapeHtml(title)}</span>
