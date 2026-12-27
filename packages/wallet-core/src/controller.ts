@@ -17,6 +17,7 @@ import {
   publicTransactionActivity,
   type TransactionActivity
 } from "./transaction-activity.js";
+import { parseWatchedAsset } from "./watched-asset.js";
 import {
   chiToSupply,
   createXianMessageSigningPayload,
@@ -2763,10 +2764,7 @@ export class WalletController {
       case "xian_watchAsset": {
         this.requireConnectedOrigin(state, origin);
         await this.requireUnlockedSigner();
-        const assetRequest = firstParamObject(
-          request.params
-        ) as unknown as XianWatchAssetRequest;
-        const asset = normalizeTrackedAsset(assetRequest.options);
+        const asset = parseWatchedAsset(firstParamObject(request.params));
         await this.updateWatchedAssets((assets) => {
           const next = assets.filter((entry) => entry.contract !== asset.contract);
           next.push(asset);
@@ -3156,6 +3154,10 @@ export class WalletController {
         const walletState = this.requireStoredWallet(state);
         this.requireConnectedOrigin(walletState, origin);
         await this.requireUnlockedSigner();
+        if (parseWatchedAsset(firstParamObject(request.params)).contract === "currency") {
+          // The native coin is in every wallet, and no site may rename it.
+          return { kind: "result", value: true };
+        }
         return {
           kind: "approval",
           context: await this.captureApprovalContext(walletState)

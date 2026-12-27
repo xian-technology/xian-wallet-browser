@@ -35,6 +35,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - A comma typed into an amount shows as a point at once, and a pasted amount
   with a comma is refused. The wallet read "1,000" as 1, while it shows a
   thousand the same way.
+- A site can no longer rename XIAN in your token list, or fill the wallet with a
+  token whose name or icon is too large to store.
 - A contact saved in one window is kept when another open window, such as the
   side panel, saves or removes one too.
 - A site gets its answer also when the browser stops the wallet in the

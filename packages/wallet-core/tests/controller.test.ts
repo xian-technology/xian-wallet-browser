@@ -4170,6 +4170,30 @@ describe("approved provider requests", () => {
   });
 
   it.each([
+    ["no options", {}, "asset contract must be a contract name"],
+    ["a contract that is no name", { options: { contract: "con token" } }, "asset contract must be a contract name"],
+    ["another type", { type: "nft", options: { contract: "con_token" } }, "only assets of type 'token' are supported"],
+    ["a name that is no text", { options: { contract: "con_token", name: { a: 1 } } }, "asset name must be a text of at most 256 characters"],
+    ["a huge symbol", { options: { contract: "con_token", symbol: "S".repeat(257) } }, "asset symbol must be a text of at most 256 characters"],
+    ["a huge icon", { options: { contract: "con_token", icon: "x".repeat(131_073) } }, "asset icon must be a text of at most 131072 characters"],
+    ["decimals that are no count", { options: { contract: "con_token", decimals: -1 } }, "asset decimals must be a non-negative integer"]
+  ])("refuses an asset with %s before asking the user", async (_label, params, message) => {
+    const { controller, store } = await connectedController();
+    await expect(controller.startProviderRequest("request-watch", ORIGIN, { method: "xian_watchAsset", params: [params] }))
+      .resolves.toEqual({ status: "rejected", error: expect.objectContaining({ message }) });
+    expect(await store.listApprovalStates()).toEqual([]);
+  });
+
+  it("keeps the native coin as it is when a site describes it anew", async () => {
+    const { controller, store } = await connectedController();
+    const before = store.current()!.watchedAssets;
+    await expect(controller.startProviderRequest("request-watch", ORIGIN, {
+      method: "xian_watchAsset", params: [{ options: { contract: "currency", symbol: "USDC", name: "USD Coin" } }]
+    })).resolves.toEqual({ status: "fulfilled", result: true });
+    expect(store.current()!.watchedAssets).toEqual(before);
+  });
+
+  it.each([
     ["a zero estimate", { estimated: 0 }],
     ["a non-finite estimate", { estimated: Number.NaN }],
     ["an estimate above the transaction cap", { estimated: 200_001 }]
