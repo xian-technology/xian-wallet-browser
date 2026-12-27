@@ -3820,15 +3820,14 @@ function bindNames(): void {
 }
 
 function bindContacts(state: PopupRuntimeState): void {
-  const save = async (next: Contact[], message: string) => {
-    await sendRuntimeMessage<null>({ type: "contacts_save", contacts: next });
-    contacts = next;
+  const change = async (request: Parameters<typeof sendRuntimeMessage>[0], message: string) => {
+    contacts = await sendRuntimeMessage<Contact[]>(request);
     overlay = null;
     setFlash(message, "success");
     render(state);
   };
   const add = (name: string, address: string) =>
-    save([...contacts, { id: crypto.randomUUID(), name, address }], "Contact saved.");
+    change({ type: "contacts_add", contact: { id: crypto.randomUUID(), name, address } }, "Contact saved.");
 
   onSubmit("#add-contact-form", async () => {
     const name = value("#contact-name");
@@ -3849,8 +3848,8 @@ function bindContacts(state: PopupRuntimeState): void {
   });
   onClick("[data-delete-contact]", (button) => openOverlay({ kind: "deleteContact", id: button.dataset.deleteContact! }));
   onClick("[data-confirm-delete-contact]", (button) => {
-    const id = button.dataset.confirmDeleteContact;
-    void withErrorFlash(() => save(contacts.filter((contact) => contact.id !== id), "Contact removed."));
+    const id = button.dataset.confirmDeleteContact!;
+    void withErrorFlash(() => change({ type: "contacts_remove", id }, "Contact removed."));
   });
 }
 

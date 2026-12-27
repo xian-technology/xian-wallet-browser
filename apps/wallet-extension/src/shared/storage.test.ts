@@ -15,6 +15,8 @@ import {
   loadUnlockedSession,
   loadWalletShellMode,
   loadApprovalState,
+  loadContacts,
+  updateContacts,
   loadLocalActivityTxs,
   loadRememberedNames,
   rememberName,
@@ -546,6 +548,20 @@ describe("wallet-extension storage", () => {
 
     expect(storage[AUTO_LOCK_STORAGE_KEY]).toBe(true);
     expect(await loadAutoLock()).toBe(true);
+  });
+
+  it("keeps the contacts and names two windows save at the same time", async () => {
+    const contact = (id: string) => ({ id, name: id, address: id.repeat(64) });
+    await updateContacts(() => [contact("a")]);
+    await Promise.all([
+      updateContacts((contacts) => [...contacts, contact("b")]),
+      updateContacts((contacts) => contacts.filter(({ id }) => id !== "a")),
+      updateContacts((contacts) => [...contacts, contact("c")]),
+      rememberName("network", "alice"),
+      rememberName("network", "bob")
+    ]);
+    expect(await loadContacts()).toEqual([contact("b"), contact("c")]);
+    expect(await loadRememberedNames("network")).toEqual(["alice", "bob"]);
   });
 
   it("clears only the wallet state while preserving request history", async () => {

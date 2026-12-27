@@ -84,7 +84,7 @@ const fakes = vi.hoisted(() => {
     "replaceWalletState",
     "saveApprovalState",
     "saveAutoLock",
-    "saveContacts",
+    "updateContacts",
     "upsertLocalActivityTx",
     "saveRequestState",
     "saveUnlockedSession",
@@ -344,7 +344,8 @@ const DEDICATED = [
   "wallet_get_auto_lock",
   "wallet_set_auto_lock",
   "contacts_get",
-  "contacts_save",
+  "contacts_add",
+  "contacts_remove",
   "approval_resolve",
   "provider_request",
   "provider_request_status",
@@ -361,7 +362,7 @@ describe("background runtime message listener", () => {
     expect(everyTypePinned).toBe(true);
     const passthrough = Object.keys(CONTROLLER_PASSTHROUGH);
     expect(passthrough.filter((type) => (DEDICATED as readonly string[]).includes(type))).toEqual([]);
-    expect(passthrough.length + DEDICATED.length).toBe(50);
+    expect(passthrough.length + DEDICATED.length).toBe(51);
   });
 
   it.each(Object.entries(CONTROLLER_PASSTHROUGH))(
@@ -450,13 +451,13 @@ describe("background runtime message listener", () => {
     expect(response).toEqual({ ok: true, result: contacts });
   });
 
-  it("contacts_save stores the contacts and answers null", async () => {
-    const contacts = [{ id: "1", name: "Ann", address: "pk_ann" }];
+  it("contacts_add and contacts_remove change the stored contacts, not a window's copy", async () => {
+    const ann = { id: "1", name: "Ann", address: "pk_ann" };
+    const bob = { id: "2", name: "Bob", address: "pk_bob" };
+    storage("updateContacts").mockImplementation(async (update) => update([ann]));
 
-    const { response } = await dispatch({ type: "contacts_save", contacts });
-
-    expect(storage("saveContacts").mock.calls).toEqual([[contacts]]);
-    expect(response).toEqual({ ok: true, result: null });
+    expect((await dispatch({ type: "contacts_add", contact: bob })).response).toEqual({ ok: true, result: [ann, bob] });
+    expect((await dispatch({ type: "contacts_remove", id: "1" })).response).toEqual({ ok: true, result: [] });
   });
 
   it("approval_resolve resolves with the trust scope and refreshes the badge", async () => {

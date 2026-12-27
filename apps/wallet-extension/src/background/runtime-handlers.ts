@@ -5,7 +5,7 @@ import type { WalletShellMode } from "../shared/preferences";
 import {
   loadAutoLock,
   loadContacts,
-  saveContacts
+  updateContacts
 } from "../shared/storage";
 import { setAutoLock } from "./auto-lock";
 import { disjointHandlerGroups, type RuntimeHandlerTable } from "./runtime-dispatch";
@@ -115,10 +115,8 @@ function preferenceHandlers({ getPopupRuntimeState, setShellMode }: RuntimeHandl
       return getPopupRuntimeState();
     },
     contacts_get: () => loadContacts(),
-    contacts_save: async (message) => {
-      await saveContacts(message.contacts);
-      return null;
-    }
+    contacts_add: ({ contact }) => updateContacts((contacts) => [...contacts, contact]),
+    contacts_remove: ({ id }) => updateContacts((contacts) => contacts.filter((contact) => contact.id !== id))
   } satisfies Partial<RuntimeHandlerTable>;
 }
 

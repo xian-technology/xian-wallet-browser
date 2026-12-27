@@ -305,9 +305,14 @@ export interface ContactsGetRuntimeMessage {
   type: "contacts_get";
 }
 
-export interface ContactsSaveRuntimeMessage {
-  type: "contacts_save";
-  contacts: Array<{ id: string; name: string; address: string }>;
+export interface ContactsAddRuntimeMessage {
+  type: "contacts_add";
+  contact: { id: string; name: string; address: string };
+}
+
+export interface ContactsRemoveRuntimeMessage {
+  type: "contacts_remove";
+  id: string;
 }
 
 export interface ApprovalGetRuntimeMessage {
@@ -376,7 +381,8 @@ export type RuntimeMessage =
   | WalletGetAutoLockRuntimeMessage
   | WalletSetAutoLockRuntimeMessage
   | ContactsGetRuntimeMessage
-  | ContactsSaveRuntimeMessage
+  | ContactsAddRuntimeMessage
+  | ContactsRemoveRuntimeMessage
   | ApprovalGetRuntimeMessage
   | ApprovalResolveRuntimeMessage
   | ProviderEventRuntimeMessage;

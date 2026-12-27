@@ -9,7 +9,7 @@ describe("wallet session activity", () => {
     "wallet_update_settings",
     "wallet_estimate_transaction",
     "approval_resolve",
-    "contacts_save"
+    "contacts_add"
   ])("treats %s as explicit wallet activity", (type) => {
     expect(countsAsWalletActivity(type)).toBe(true);
   });

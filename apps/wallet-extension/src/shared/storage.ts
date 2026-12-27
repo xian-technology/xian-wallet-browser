@@ -731,6 +731,15 @@ export async function listApprovalStates(): Promise<PersistedApproval[]> {
   return Object.values((await loadEnvelope()).approvals);
 }
 
+let writeTail: Promise<unknown> = Promise.resolve();
+
+/** Runs one read and write of a store after the other; only the background worker writes them. */
+function inTurn<T>(write: () => Promise<T>): Promise<T> {
+  const done = writeTail.then(write);
+  writeTail = done.catch(() => undefined);
+  return done;
+}
+
 /* ── Contacts ─────────────────────────────────────────────── */
 
 const CONTACTS_STORAGE_KEY = "xianWalletContacts";
@@ -742,13 +751,19 @@ export interface StoredContact {
 }
 
 export async function loadContacts(): Promise<StoredContact[]> {
-  const result = await chrome.storage.local.get(CONTACTS_STORAGE_KEY);
-  const raw = result[CONTACTS_STORAGE_KEY];
+  const raw = await storageGet<unknown>(CONTACTS_STORAGE_KEY);
   return Array.isArray(raw) ? raw : [];
 }
 
-export async function saveContacts(contacts: StoredContact[]): Promise<void> {
-  await chrome.storage.local.set({ [CONTACTS_STORAGE_KEY]: contacts });
+/** Changes the stored contacts, whatever another window did to them meanwhile. */
+export function updateContacts(
+  update: (contacts: StoredContact[]) => StoredContact[]
+): Promise<StoredContact[]> {
+  return inTurn(async () => {
+    const contacts = update(await loadContacts());
+    await storageSet({ [CONTACTS_STORAGE_KEY]: contacts });
+    return contacts;
+  });
 }
 
 /* ── Names ────────────────────────────────────────────────── */
@@ -766,10 +781,12 @@ export async function loadRememberedNames(networkKey: string): Promise<string[]>
   return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
 }
 
-export async function rememberName(networkKey: string, name: string): Promise<void> {
-  const others = (await loadRememberedNames(networkKey)).filter((known) => known !== name);
-  await storageSet({
-    [NAMES_STORAGE_KEY]: encodeStorageValue({ ...(await loadNamesStore()), [networkKey]: [...others, name] })
+export function rememberName(networkKey: string, name: string): Promise<void> {
+  return inTurn(async () => {
+    const others = (await loadRememberedNames(networkKey)).filter((known) => known !== name);
+    await storageSet({
+      [NAMES_STORAGE_KEY]: encodeStorageValue({ ...(await loadNamesStore()), [networkKey]: [...others, name] })
+    });
   });
 }
 
@@ -914,22 +931,19 @@ export async function loadLocalActivityTxs(
   return store[networkKey] ?? [];
 }
 
-let activityWriteTail = Promise.resolve();
-
 const LOCAL_ACTIVITY_ORDER = ["pending", "rejected", "accepted", "finalized"] as const;
 
 function localActivityRank(tx: StoredLocalActivityTx): number {
   return tx.block_height != null ? LOCAL_ACTIVITY_ORDER.length : LOCAL_ACTIVITY_ORDER.indexOf(tx.local_status ?? "pending");
 }
 
-/** Only the background worker can write the journal. Lookup and update share its write queue. */
 export function upsertLocalActivityTx(
   networkKey: string,
   txHash: string,
   entry: (previous: StoredLocalActivityTx | undefined) => StoredLocalActivityTx | undefined
 ): Promise<void> {
   const hash = normalizedActivityTxHash(txHash);
-  const write = activityWriteTail.then(async () => {
+  return inTurn(async () => {
     const store = await loadLocalActivityStore();
     const current = store[networkKey] ?? [];
     const matches = (item: StoredLocalActivityTx) => normalizedActivityTxHash(item.tx_hash) === hash;
@@ -939,8 +953,6 @@ export function upsertLocalActivityTx(
     store[networkKey] = [next, ...current.filter(item => !matches(item))].slice(0, MAX_LOCAL_ACTIVITY_PER_NETWORK);
     await saveLocalActivityStore(store);
   });
-  activityWriteTail = write.catch(() => undefined);
-  return write;
 }
 
 export async function claimApprovalExecution(approvalId: string, startedAt: number): Promise<{
