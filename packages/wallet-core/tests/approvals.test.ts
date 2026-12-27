@@ -76,6 +76,16 @@ describe("@xian-tech/wallet-core approvals", () => {
     }
   );
 
+  it("puts what a payout pays first, and first of all why it can't be shown", () => {
+    const payout = { title: "Pay from the treasury", description: "The treasury pays.", facts: [{ label: "Recipient", value: "x\u202ey" }], warning: null };
+    const record = makeRecord("sendCall", { method: "xian_sendCall", params: [{ intent: { contract: "dao", function: "pay", kwargs: { proposal_id: 7 }, chi: 100 } }] });
+    const view = buildApprovalView(record, { payout });
+    expect(view).toMatchObject({ title: payout.title, description: payout.description });
+    expect(view.details.slice(0, 2).map(({ label }) => label)).toEqual(["Site", "Recipient"]);
+    expect(view.details[1]!.value).not.toContain("\u202e");
+    expect(buildApprovalView(record, { payout: { ...payout, facts: [], warning: "Can't be read." } }).warnings![0]).toBe("Can't be read.");
+  });
+
   it("builds a structured connect approval view", () => {
     const view = buildApprovalView(
       makeRecord("connect", {

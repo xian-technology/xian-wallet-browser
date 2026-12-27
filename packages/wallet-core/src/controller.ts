@@ -35,6 +35,7 @@ import {
 import {
   assertExpectedSender,
   createXianDappPolicyForRequest,
+  describeTreasuryPayout,
   findMatchingXianDappPolicy,
   parseXianDappAction,
   ProviderChainMismatchError,
@@ -3128,7 +3129,9 @@ export class WalletController {
       chainId: context.network.chainId,
       targetChainId: context.targetNetwork?.chainId,
       chiRate,
-      estimatedChi: await this.estimateSiteChosenChi(request, context.account)
+      estimatedChi: await this.estimateSiteChosenChi(request, context.account),
+      payout: await describeTreasuryPayout(parseXianDappAction(request), async (contract, variable, keys) =>
+        this.currentClient(this.requireStoredWallet(await this.loadWalletState())).getState!(contract, variable, keys))
     });
     const approval: PersistedApproval = {
       id: record.id,

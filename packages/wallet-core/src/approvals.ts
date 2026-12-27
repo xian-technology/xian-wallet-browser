@@ -1,5 +1,5 @@
 import { chiEstimateMargin, encodeRuntime } from "@xian-tech/client";
-import type { XianProviderRequest } from "@xian-tech/provider";
+import { isTreasuryPayoutCall, type TreasuryPayoutView, type XianProviderRequest } from "@xian-tech/provider";
 
 import type {
   ApprovalDetail,
@@ -277,6 +277,8 @@ export interface ApprovalViewOptions {
   chiRate?: number | null;
   /** The simulated chi of a transaction whose chi limit the site chose. */
   estimatedChi?: number | null;
+  /** What a call about a payout of the treasury pays: its arguments only have the number. */
+  payout?: TreasuryPayoutView | null;
 }
 
 // Every builder lists its details and highlights, even when empty.
@@ -457,7 +459,8 @@ function targetTrustSuggestion(
   requestLabel: string
 ): ApprovalTrustSuggestion | undefined {
   return typeof target.contract === "string" &&
-    typeof target.function === "string"
+    typeof target.function === "string" &&
+    !isTreasuryPayoutCall({ contract: target.contract, function: target.function })
     ? trustedDappSuggestion(target.contract, target.function, requestLabel)
     : undefined;
 }
@@ -667,14 +670,27 @@ function revealHiddenText(body: ApprovalViewBody): ApprovalViewBody {
   };
 }
 
+function withPayout(body: ApprovalViewBody, payout: TreasuryPayoutView | null | undefined): ApprovalViewBody {
+  if (!payout) {
+    return body;
+  }
+  const [site, ...rest] = body.details;
+  return {
+    ...body,
+    title: payout.title,
+    description: payout.description,
+    details: [site!, ...payout.facts, ...rest],
+    warnings: [...(payout.warning ? [payout.warning] : []), ...(body.warnings ?? [])]
+  };
+}
+
 export function buildApprovalView(
   approval: PendingApprovalRecord,
   options?: ApprovalViewOptions
 ): ApprovalView {
-  const body = APPROVAL_VIEW_BUILDERS[approval.kind](
-    approval,
-    payloadForRequest(approval.request),
-    options
+  const body = withPayout(
+    APPROVAL_VIEW_BUILDERS[approval.kind](approval, payloadForRequest(approval.request), options),
+    options?.payout
   );
   return {
     id: approval.id,

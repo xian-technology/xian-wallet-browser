@@ -16,6 +16,11 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - Before an old account has its new keys, sending, swapping, names, private XIAN
   and requests of sites say so and lead to this step.
 
+### Changed
+
+- Paying or cancelling a payout of the treasury shows the amount, the token and the
+  recipient. These calls are asked every time, whatever was approved for a site before.
+
 ## 0.7.0 - 2026-12-25
 
 ### Added

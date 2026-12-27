@@ -1332,6 +1332,39 @@ describe("@xian-tech/wallet-core controller", () => {
     });
   });
 
+  it.each(["pay", "cancel_payout"])("shows what dao.%s is about and asks every time, also with an old broad rule", async (fn) => {
+    const store = createStore(), client = createClient(), recipient = "cd".repeat(32);
+    client.getState = vi.fn(async (contract, variable) => contract === "dao" && variable === "payouts"
+      ? { status: "waiting", contract_name: "con_paper", amount: { __fixed__: "1234.5" }, to: recipient }
+      : null);
+    const shown = vi.fn(async (_id: string, _view: ApprovalView) => undefined);
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" }, version: "0.1.0", store,
+      createClient: () => client, onApprovalRequested: shown
+    });
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+    await controller.startProviderRequest("connect", ORIGIN, { method: "xian_requestAccounts" });
+    await controller.resolveApproval(shown.mock.lastCall![0], true);
+    await store.saveState({ ...store.current()!, trustedDappPolicies: [{
+      id: "old", origin: ORIGIN, account: store.current()!.publicKey, chainId: "xian-local", methods: ["xian_sendCall"],
+      contract: "dao", function: fn, maxChi: 10_000, argumentScope: "any", createdAt: 1
+    }] });
+
+    const request = { method: "xian_sendCall", params: [{ intent: { contract: "dao", function: fn, kwargs: { proposal_id: 7 }, chi: 500 } }] };
+    const started = await controller.startProviderRequest("payout", ORIGIN, request);
+    expect(started.status).toBe("pending");
+    const view = shown.mock.lastCall![1];
+    expect(view.title).toMatch(/treasury/);
+    expect(view.details).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: "Payout", value: "Proposal 7" }),
+      expect.objectContaining({ label: "Amount", value: "1,234.5 of the token con_paper" }),
+      expect.objectContaining({ label: "Recipient", value: recipient })
+    ]));
+    expect(view.trustSuggestion).toBeUndefined();
+    await controller.resolveApproval((started as { approvalId: string }).approvalId, true, { trust: "any" });
+    expect(store.current()!.trustedDappPolicies).toHaveLength(1);
+  });
+
   describe("exact trust rule for a transfer to bob", () => {
     const transfer = (to: string, amount: string) => ({
       contract: "currency", function: "transfer", kwargs: { to, amount }, chi: 500
