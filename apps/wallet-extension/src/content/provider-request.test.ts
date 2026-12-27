@@ -54,6 +54,15 @@ describe("a request of a site", () => {
     expect(send.mock.calls.filter(([message]) => message.type === "provider_request")).toHaveLength(1);
   });
 
+  it("waits for a user who takes long, however often the browser stops the worker meanwhile", async () => {
+    const { send } = wallet(PENDING, PENDING, Array.from({ length: 40 }, (_, i) => 2 * i + 2));
+    let waited = 0;
+    const slowly = async () => {
+      if (++waited === 90) send.mockResolvedValue({ status: "fulfilled", result: "sent" });
+    };
+    await expect(askWallet(REQUEST, send, slowly)).resolves.toBe("sent");
+  });
+
   it("fails when the wallet stays away, as after an update of the extension", async () => {
     const gone = new Error("Extension context invalidated.");
     const send = vi.fn().mockResolvedValueOnce(PENDING).mockRejectedValue(gone);
