@@ -1,3 +1,4 @@
+import { stakeAmountText } from "@xian-tech/client";
 import type { PopupState } from "@xian-tech/wallet-core";
 
 import { renderSeal } from "../shared/brand";
@@ -10,6 +11,7 @@ import { renderGroup, renderRow, rowIcon } from "../shared/ui";
 export const SETTINGS_PAGES = [
   "accounts",
   "names",
+  "staking",
   "contacts",
   "phrase",
   "privateKey",
@@ -25,6 +27,7 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 export const SETTINGS_TITLES: Record<SettingsPage, string> = {
   accounts: "Accounts",
   names: "Names",
+  staking: "Staking",
   contacts: "Contacts",
   phrase: "Recovery phrase",
   privateKey: "Private key",
@@ -52,6 +55,8 @@ export interface SettingsModel {
   contactCount: number;
   /** The primary name of the account in use. */
   accountName: string | null;
+  /** Stake that is free and not in the wallet yet, in XIAN. */
+  stakeToFetch: string | null;
   hasRecoveryPhrase: boolean;
   phraseUnsaved: boolean;
   autoLock: boolean;
@@ -93,6 +98,7 @@ export function settingsGroups(model: SettingsModel): SettingsGroup[] {
           ? [pageRow("accounts", ICONS.layers, { value: String(model.accountCount) })]
           : []),
         pageRow("names", ICONS.tag, { value: model.accountName ?? undefined }),
+        pageRow("staking", ICONS.zap, { attention: model.stakeToFetch ? `${stakeAmountText(model.stakeToFetch)} XIAN free` : undefined }),
         pageRow("contacts", ICONS.contacts, { value: model.contactCount ? String(model.contactCount) : undefined }),
         { title: "Private XIAN", icon: ICONS.veil, target: { href: "private-payments.html#manage" } }
       ]

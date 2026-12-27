@@ -132,6 +132,8 @@ import {
 import { renderAddress, renderHome, renderManageAssets, renderNeedsUpgrade, renderReceive } from "./home-view";
 import { NamesPage } from "./names-page";
 import { renderNames, type NamesStep } from "./names-view";
+import { StakingPage } from "./staking-page";
+import { renderStaking, type StakingStep } from "./staking-view";
 import {
   renderChoices,
   renderSettingsRoot,
@@ -697,7 +699,7 @@ function applyVisibleBalanceUpdate(contract: string, value: unknown): void {
 
 /** Balances arrive while the user types: only pages that show them are redrawn, with the input kept. */
 function renderPassiveWalletDataUpdate(): void {
-  const shown = activeTab === "home" || settingsPage === "names" ||
+  const shown = activeTab === "home" || openStepPage() !== null ||
     (activeTab === "send" && sendMode === "simple" && sendStep === "draft");
   if (currentState && shown && !root.querySelector(".dragging")) {
     renderKeepingInput();
@@ -1028,7 +1030,7 @@ function setActiveTab(tab: PopupTab): void {
   showReceive = false;
   managingAssets = false;
   settingsPage = null;
-  names.close();
+  closeStepPages();
   networkDraft = null;
   activeApprovalId = null;
   revealedSecret = null;
@@ -1100,6 +1102,7 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
   if (contextChanged) {
     accountProfile = null;
     upgrade = null;
+    stakeToFetch = null;
     showReceive = false;
     resetSendState();
     resetTradeForm();
@@ -1124,7 +1127,7 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
   }
   if (!state.unlocked) {
     balanceGeneration++;
-    names.close();
+    closeStepPages();
     overlay = null;
     settingsPage = null;
     networkDraft = null;
@@ -1142,9 +1145,9 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
     (state.watchedAssets.length > 0 ||
       visibleDetectedAssets(state).length > 0);
   if (contextChanged) {
-    names.close();
+    closeStepPages();
     render(state);
-    if (settingsPage === "names") void names.open();
+    void openStepPage()?.open();
   } else {
     renderKeepingInput(state);
   }
@@ -1156,6 +1159,7 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
   void refreshBalances();
   void refreshAccountProfile();
   void refreshUpgrade();
+  void refreshStakeToFetch();
 }
 
 const MAX_AUTO_LOCK_REFRESH_DELAY_MS = 2_147_483_647;
@@ -1284,6 +1288,18 @@ async function refreshUpgrade(): Promise<void> {
   if (!upgrade || upgradeNotice(upgrade)) upgradeTimer = setTimeout(() => void refreshUpgrade(), UPGRADE_REFRESH_MS);
 }
 
+/** Stake that is free and not in the wallet yet. The second transaction is easily forgotten. */
+let stakeToFetch: string | null = null;
+
+async function refreshStakeToFetch(): Promise<void> {
+  const key = openAccountKey();
+  if (!key) return;
+  const next = await sendRuntimeMessage<string | null>({ type: "wallet_get_stake_to_fetch" }).catch(() => stakeToFetch);
+  if (openAccountKey() !== key || next === stakeToFetch) return;
+  stakeToFetch = next;
+  renderPassiveWalletDataUpdate();
+}
+
 /** The name and picture of the account in use, as far as the network knows them. */
 let accountProfile: NamedAccount | null = null;
 
@@ -1369,29 +1385,53 @@ async function addTokenToWallet(
   await refresh(null);
 }
 
-/* ── Names ─────────────────────────────────────────────────── */
+/* ── Names and staking ─────────────────────────────────────── */
 
-const names = new NamesPage({
+const pageHost = {
   request: sendRuntimeMessage,
   state: () => currentState!,
   unlocked: async () => !(await reconcileLockedState()),
   draw: () => {
-    if (settingsPage === "names") renderKeepingInput();
+    if (openStepPage()) renderKeepingInput();
   },
-  say: (message) => setFlash(message, "warning"),
-  fail: async (error) => {
+  say: (message: string) => setFlash(message, "warning"),
+  fail: async (error: unknown) => {
     if (!(await reconcileLockedState())) setFlash(formatError(error), "danger");
   },
-  announce: (result, labels) => {
+  announce: (result: SendTransactionResult, labels: TransactionFlashLabels) => {
     const { generation, sentFlashShown } = showSubmittedTransactionFlash(currentState!, result, labels);
     scheduleTransactionStatusFlash(currentState!, result, generation, sentFlashShown ? 1600 : 0, labels);
   },
-  changed: () => void refresh(),
+  changed: () => void refresh()
+};
+
+const names = new NamesPage({
+  ...pageHost,
   remembered: async () => loadRememberedNames(openAccountKey()!),
   remember: async (name) => rememberName(openAccountKey()!, name)
 });
 
+const staking = new StakingPage(pageHost);
+
+/** The settings page that leads through steps, if one is open. */
+function openStepPage(): NamesPage | StakingPage | null {
+  switch (settingsPage) {
+    case "names":
+      return names;
+    case "staking":
+      return staking;
+    default:
+      return null;
+  }
+}
+
+function closeStepPages(): void {
+  names.close();
+  staking.close();
+}
+
 const NAMES_DEPTH: Record<NamesStep["at"], number> = { list: 1, name: 2, offer: 3, pictures: 3, review: 4, sending: 5 };
+const STAKING_DEPTH: Record<StakingStep["at"], number> = { list: 1, choose: 2, validator: 3, amount: 4, allow: 5, review: 6, sending: 7 };
 
 /* ── Overlays ──────────────────────────────────────────────── */
 
@@ -1601,6 +1641,7 @@ const TRADE_DEPTH: Record<TradeStep, number> = { form: 1, review: 2, approving: 
 function settingsView(): View {
   if (!settingsPage) return { key: "settings", depth: 0 };
   if (settingsPage === "names") return { key: `settings:names:${names.step.at}`, depth: NAMES_DEPTH[names.step.at] };
+  if (settingsPage === "staking") return { key: `settings:staking:${staking.step.at}`, depth: STAKING_DEPTH[staking.step.at] };
   return networkDraft ? { key: "settings:network", depth: 2 } : { key: `settings:${settingsPage}`, depth: 1 };
 }
 
@@ -1806,6 +1847,7 @@ function renderHomeTab(state: PopupRuntimeState): string {
     balancesLoading,
     balanceChanged,
     phraseUnsaved: state.hasRecoveryPhrase && isPhraseUnsaved(),
+    stakeToFetch,
     upgrade,
     profile: accountProfile,
     swap: { status: dexAvailabilityStatus, reason: dexAvailabilityError }
@@ -2065,7 +2107,7 @@ function handleWalletActivityChanged(message: WalletActivityChangedRuntimeMessag
 
   applyReceiptStateWrites(message.execution);
   void refresh(null);
-  if (settingsPage === "names") void names.load();
+  void openStepPage()?.load();
 
   refreshActivityAfterTransaction(message.networkKey, message.txHash);
 }
@@ -3036,6 +3078,7 @@ function renderSettings(state: PopupRuntimeState): string {
         accountsSwitchable: canSwitchAccounts(state),
         contactCount: contacts.length,
         accountName: accountProfile?.name ?? null,
+        stakeToFetch,
         hasRecoveryPhrase: state.hasRecoveryPhrase,
         phraseUnsaved: isPhraseUnsaved(),
         autoLock: autoLockEnabled,
@@ -3050,6 +3093,8 @@ function renderSettings(state: PopupRuntimeState): string {
       return renderAccountsPage(state, renamingAccountIndex);
     case "names":
       return renderNeedsUpgrade("Names", { "data-settings-back": true }, upgrade) ?? renderNames(names.model());
+    case "staking":
+      return renderNeedsUpgrade("Staking", { "data-settings-back": true }, upgrade) ?? renderStaking(staking.model());
     case "contacts":
       return renderContactsPage(contacts);
     case "phrase":
@@ -3082,12 +3127,12 @@ function openSettingsPage(page: SettingsPage): void {
   overlay = null;
   clearFlash();
   render(currentState);
-  if (page === "names") void names.open();
+  void openStepPage()?.open();
 }
 
 function closeSettingsPage(): void {
   settingsPage = null;
-  names.close();
+  closeStepPages();
   revealedSecret = null;
   renamingAccountIndex = null;
   networkDraft = null;
@@ -3232,6 +3277,7 @@ function bindUnlockedEvents(state: PopupRuntimeState): void {
   bindApproval();
   bindAccounts();
   bindNames();
+  bindStaking();
   bindContacts(state);
   bindNetworks(state);
   bindSecrets(state);
@@ -3821,6 +3867,25 @@ function bindNames(): void {
   onClick("[data-name-send]", () => void names.send());
   onSubmit("#name-form", () => names.lookUp(value("#name-text")));
   onSubmit("#picture-form", () => names.lookUpPicture(value("#picture-text")));
+}
+
+function bindStaking(): void {
+  onClick("[data-staking-retry]", () => void staking.load());
+  onClick("[data-staking-back]", () => staking.back());
+  onClick("[data-staking-more]", () => staking.showMore());
+  onClick("[data-stake-choose]", () => staking.openChoice());
+  onClick("[data-stake-validator]", (row) => staking.openValidator(row.dataset.stakeValidator!));
+  onClick("[data-stake-add]", () => staking.openAmount("stake"));
+  onClick("[data-stake-out]", () => staking.openAmount("takeOut"));
+  onClick("[data-stake-collect]", (row) => void staking.review({ kind: "collect", validator: row.dataset.stakeCollect! }));
+  onClick("[data-stake-fetch]", (row) => void staking.review({ kind: "fetch", id: Number(row.dataset.stakeFetch) }));
+  onClick("[data-stake-most]", (button) => {
+    root.querySelector<HTMLInputElement>("#stake-amount")!.value = button.dataset.stakeMost!;
+  });
+  onClick("[data-stake-everything]", () => void staking.takeOutAll());
+  onClick("[data-stake-allow]", () => void staking.allow());
+  onClick("[data-stake-send]", () => void staking.send());
+  onSubmit("#stake-form", () => staking.enter(value("#stake-amount")));
 }
 
 function bindContacts(state: PopupRuntimeState): void {

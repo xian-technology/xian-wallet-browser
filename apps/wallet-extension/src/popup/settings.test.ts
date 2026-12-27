@@ -7,6 +7,7 @@ const model: SettingsModel = {
   accountsSwitchable: true,
   contactCount: 3,
   accountName: "alice",
+  stakeToFetch: null,
   hasRecoveryPhrase: true,
   phraseUnsaved: false,
   autoLock: true,
@@ -32,6 +33,11 @@ describe("settingsGroups", () => {
   it("files every settings page under exactly one category", () => {
     const pages = rows().flatMap((item) => ("page" in item.target ? [item.target.page] : []));
     expect([...pages].sort()).toEqual([...SETTINGS_PAGES].filter((page) => page !== "remove").sort());
+  });
+
+  it("leads to the staking of the account", () => {
+    expect(row("Staking")).toMatchObject({ target: { page: "staking" } });
+    expect(row("Staking", { stakeToFetch: "5.5" })?.attention).toBe("5.5 XIAN free");
   });
 
   it("shows the current choice beside each option", () => {

@@ -154,6 +154,16 @@ pre {
   gap: 12px;
 }
 
+/* What to know before a step, one short line each. */
+.facts {
+  display: grid;
+  gap: 7px;
+  padding-left: 18px;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

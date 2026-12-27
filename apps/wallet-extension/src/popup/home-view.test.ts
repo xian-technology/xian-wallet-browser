@@ -25,6 +25,7 @@ const model: HomeModel = {
   balancesLoading: false,
   balanceChanged: false,
   phraseUnsaved: false,
+  stakeToFetch: null,
   upgrade: null,
   swap: { status: "available", reason: null }
 };
@@ -103,6 +104,14 @@ describe("renderHome", () => {
     expect(html()).not.toContain('data-settings-page="phrase"');
     expect(html({ state: { ...state, networkStatus: "unreachable" } })).toContain("cannot be reached");
     expect(html({ state: { ...state, networkStatus: "mismatch" } })).toContain("different chain");
+  });
+
+  it("reminds of stake that waits to be moved, first of all", () => {
+    const reminder = html({ stakeToFetch: "1234.123456789", phraseUnsaved: true });
+    expect(reminder).toContain("1,234.12345678 XIAN are free");
+    expect(reminder.indexOf('data-settings-page="staking"')).toBeGreaterThan(-1);
+    expect(reminder.indexOf('data-settings-page="staking"')).toBeLessThan(reminder.indexOf('data-settings-page="phrase"'));
+    expect(html()).not.toContain('data-settings-page="staking"');
   });
 
   it("announces found tokens instead of mixing them with the user's own", () => {

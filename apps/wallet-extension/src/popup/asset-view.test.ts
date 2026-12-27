@@ -30,6 +30,12 @@ describe("renderAssetDetail", () => {
     expect(renderAssetDetail({ ...model, asset: xian })).not.toContain("data-remove-selected-asset");
   });
 
+  it("offers to stake XIAN, and only XIAN", () => {
+    const xian = { contract: "currency", name: "Xian", symbol: "XIAN" };
+    expect(renderAssetDetail({ ...model, asset: xian })).toContain('data-settings-page="staking"');
+    expect(renderAssetDetail(model)).not.toContain('data-settings-page="staking"');
+  });
+
   it("draws the logo on the chain rather than one on a server that would see who is looking", () => {
     const html = renderAssetDetail({ ...model, metadata: { ...model.metadata, logoUrl: "https://x.example/logo.png" } as AssetModel["metadata"] });
     expect(html).toContain('src="data:image/svg+xml');

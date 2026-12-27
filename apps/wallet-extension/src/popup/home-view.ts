@@ -1,4 +1,4 @@
-import { upgradeNotice, type NamedAccount } from "@xian-tech/client";
+import { stakeAmountText, upgradeNotice, type NamedAccount } from "@xian-tech/client";
 import type { ApprovalView, WalletUpgrade } from "@xian-tech/wallet-core";
 import { truncateAddress } from "@xian-tech/wallet-core";
 
@@ -28,6 +28,8 @@ export interface HomeModel {
   /** Whether the balance moved since the page was last drawn. */
   balanceChanged: boolean;
   phraseUnsaved: boolean;
+  /** Stake that is free and not in the wallet yet, in XIAN; null for none, or while it is unknown. */
+  stakeToFetch: string | null;
   /** Where an old account stands on its way to new keys; null until the network answered. */
   upgrade: WalletUpgrade | null;
   /** The name on the chain of an account, if one was looked up. */
@@ -122,7 +124,7 @@ export function renderNeedsUpgrade(title: string, back: Attributes, upgrade: Wal
   `;
 }
 
-function renderNotices({ state, phraseUnsaved, upgrade }: HomeModel): string {
+function renderNotices({ state, phraseUnsaved, stakeToFetch, upgrade }: HomeModel): string {
   const network = NETWORK_NOTICES[state.networkStatus];
   const rows = [
     upgrade && renderUpgradeNotice(upgrade),
@@ -131,6 +133,14 @@ function renderNotices({ state, phraseUnsaved, upgrade }: HomeModel): string {
       leadHtml: rowIcon(ICONS.alertTriangle),
       endHtml: ICONS.chevronRight,
       attributes: { "data-open-networks": true }
+    }),
+    stakeToFetch && renderRow({
+      title: `${stakeAmountText(stakeToFetch)} XIAN are free`,
+      note: "You took this stake out. Move it to your wallet.",
+      className: "row-seal",
+      leadHtml: rowIcon(ICONS.zap),
+      endHtml: ICONS.chevronRight,
+      attributes: { "data-settings-page": "staking" }
     }),
     phraseUnsaved && renderRow({
       title: "Save your recovery phrase",

@@ -1,7 +1,7 @@
 import type { PopupRuntimeState } from "../shared/messages";
 import { escapeAttribute, escapeHtml } from "../shared/format";
 import { ICONS } from "../shared/icons";
-import { renderCard, renderPageHeader, renderSummaryRow } from "../shared/ui";
+import { renderCard, renderGroup, renderPageHeader, renderRow, renderSummaryRow, rowIcon } from "../shared/ui";
 import { assetSubline, assetSymbol, renderTokenIcon, type DisplayedAsset } from "./assets";
 import { renderBalance } from "./home-view";
 
@@ -47,7 +47,13 @@ function renderManagement({ asset, tracked }: AssetModel): string {
       <button type="submit" class="button secondary">Save</button>
     </form>
     ${asset.contract === "currency"
-      ? ""
+      ? renderGroup(renderRow({
+          title: "Staking",
+          note: "Stake XIAN and get a part of the network's fees",
+          leadHtml: rowIcon(ICONS.zap),
+          endHtml: ICONS.chevronRight,
+          attributes: { "data-settings-page": "staking" }
+        }))
       : `<button type="button" class="button quiet danger-text" data-remove-selected-asset>Remove from wallet</button>`}
   `;
 }
