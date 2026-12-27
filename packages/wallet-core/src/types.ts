@@ -33,6 +33,8 @@ export interface StoredWalletState {
   privateContextRevision?: number;
   encryptedAccountVault?: string;
   accountVaultRevision?: number;
+  /** Networks whose list of old addresses was compared with the recovery phrase. */
+  searchedChainIds?: string[];
   publicKey: string;
   encryptedPrivateKey: string;
   encryptedMnemonic?: string;
@@ -181,6 +183,15 @@ export interface PopupState {
   activeAccountIndex: number;
   version: string;
 }
+
+/** The active account on its way to new keys, see `AccountUpgradeStatus`. */
+export type WalletUpgrade = import("@xian-tech/client").AccountUpgradeStatus & {
+  publicKey: string;
+  /** The names of the other accounts of this wallet that still need theirs. */
+  others: string[];
+  /** Why the network did not take it, once. */
+  error?: string;
+};
 
 export interface WalletConnectedDappMetadata {
   name?: string;

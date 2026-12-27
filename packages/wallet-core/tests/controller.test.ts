@@ -4737,6 +4737,22 @@ describe("private payment fee policy", () => {
     }));
   });
 
+  it("says that an account from the old network needs new keys before anything private is prepared", async () => {
+    const { client, controller, execute, sender } = await setup();
+    client.getState = vi.fn(async (contract, variable, keys = []) => {
+      switch (`${contract}.${variable}`) {
+        case "_accounts.policy": return { version: 2, transition_chi: 4096, enrollment_open: true };
+        case "_accounts.legacy": return keys[0] === sender ? true : null;
+        case "currency.balances": return { __fixed__: "80" };
+        case "chi_cost.S": return 500;
+        default: return null;
+      }
+    });
+    await expect(controller.privatePayments({ action: "prepare", password: "", intent: { op: "allowance", amount: "100000000", recipient: "", chi: 2000 } }))
+      .rejects.toThrow(/needs new keys before it can send/);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it("tells the fee in XIAN, reads the pool allowance and says when the public account is short", async () => {
     const { client, controller, execute, sender } = await setup();
     client.getChiRate = vi.fn(async () => 100);

@@ -1,6 +1,6 @@
 import { generateMnemonic, mnemonicToSeed, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { decodeRuntime, Ed25519Signer, isValidEd25519Key } from "@xian-tech/client";
+import { decodeRuntime, Ed25519Signer, isValidEd25519Key, oldPhraseKeys, oldPrivateKey } from "@xian-tech/client";
 
 import type {
   EncryptedWalletBackup,
@@ -251,11 +251,11 @@ export function normalizePrivateKeyInput(value?: string): string | undefined {
   if (!value) {
     return undefined;
   }
-  const normalized = value.trim().replace(/^0x/, "").toLowerCase();
-  if (!isValidEd25519Key(normalized)) {
+  const key = oldPrivateKey(value);
+  if (!key) {
     throw new Error(INVALID_PRIVATE_KEY);
   }
-  return normalized;
+  return key;
 }
 
 export function normalizeMnemonicInput(value?: string): string | undefined {
@@ -289,23 +289,15 @@ export async function derivePrivateKeyFromMnemonic(
   if (!Number.isInteger(accountIndex) || accountIndex < 0 || accountIndex > 0xffffffff) {
     throw new Error("account index must be an integer between 0 and 4294967295");
   }
+  return oldPhraseKeys(await mnemonicSeed(mnemonic), accountIndex)[0]!;
+}
+
+export async function mnemonicSeed(mnemonic: string): Promise<Uint8Array> {
   const normalized = normalizeMnemonicInput(mnemonic);
   if (!normalized) {
     throw new Error(INVALID_PHRASE);
   }
-  const seed = await mnemonicToSeed(normalized);
-  const context = ENCODER.encode("xian-wallet-seed-v2");
-  const indexBytes = new Uint8Array(4);
-  new DataView(indexBytes.buffer).setUint32(0, accountIndex, false);
-  const buffer = new Uint8Array(seed.length + context.length + 4);
-  buffer.set(seed, 0);
-  buffer.set(context, seed.length);
-  buffer.set(indexBytes, seed.length + context.length);
-  const digest = await getWebCrypto().subtle.digest(
-    "SHA-256",
-    toArrayBuffer(buffer)
-  );
-  return bytesToHex(new Uint8Array(digest));
+  return mnemonicToSeed(normalized);
 }
 
 export async function createWalletSecret(input?: {
