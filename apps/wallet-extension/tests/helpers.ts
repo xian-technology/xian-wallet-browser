@@ -347,6 +347,8 @@ export async function startMockRpcServer(options?: {
   loseBroadcastAndReceipt?: boolean;
   /** Takes transactions and never answers. */
   holdBroadcast?: boolean;
+  /** Where to listen, to come back at the address of a node that was closed. */
+  port?: number;
 }) {
   const chainId = options?.chainId ?? "xian-local";
   const nextNonce = options?.nextNonce ?? 7;
@@ -582,7 +584,7 @@ export async function startMockRpcServer(options?: {
   });
 
   await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve);
+    server.listen(options?.port ?? 0, "127.0.0.1", resolve);
   });
   const address = server.address() as AddressInfo;
 

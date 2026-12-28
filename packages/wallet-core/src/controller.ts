@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { ACCOUNT_TEXT, AccountUpgradeVault, FiatProblem, MasterAccountTransitionDraft, UpgradeError, XianAccount, accountWith, askNetwork, canonicalAccountJson, exportAccountMaster, freePlace, loadDollarRate, loadXianDollars, missingAddressText, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, upgradeNotice, withNetworkFacts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type FiatCurrency, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
+import { ACCOUNT_TEXT, AccountUpgradeVault, FiatProblem, MasterAccountTransitionDraft, UpgradeError, XianAccount, accountWith, askNetwork, canonicalAccountJson, exportAccountMaster, freePlace, loadDollarRate, loadXianDollars, missingAddressText, missingNewAccounts, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, uncheckedAddressText, upgradeNotice, withNetworkFacts, withNewAccounts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type FiatCurrency, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -1420,7 +1420,10 @@ export class WalletController {
   private async meetNetwork(): Promise<{ state: StoredWalletState; chainId?: string }> {
     const sessionKey = await this.requireUnlockedSessionKey();
     return this.runAutomaticSendExclusive("network", async () => {
-      const state = this.requireStoredWallet(await this.loadWalletState()), key = this.contactKey(state);
+      const phraseSeed = async (wallet: StoredWalletState) => wallet.encryptedMnemonic
+        ? mnemonicSeed(await decryptMnemonicWithSessionKey(wallet.encryptedMnemonic, sessionKey)) : null;
+      const encrypt = (secret: string) => encryptPrivateKeyWithSessionKey(secret, sessionKey);
+      const state = await this.withAllNewAccounts(phraseSeed, encrypt), key = this.contactKey(state);
       const client = this.currentClient(state, { fresh: true });
       const chainId = await this.withTimeout(client.getChainId(), SAFE_CHAIN_ID_LOOKUP_TIMEOUT_MS).catch(() => undefined);
       const configured = this.activeNetworkPreset(state).chainId;
@@ -1428,13 +1431,9 @@ export class WalletController {
       if (asked || !chainId || (configured && configured !== chainId) || !client.getState) return { state, chainId };
       const facts = await this.withTimeout(askNetwork({
         client: client as OldAccountClient, chainId, wallet: state,
-        phraseSeed: async () => {
-          if (!state.encryptedMnemonic) return null;
-          return mnemonicSeed(await decryptMnemonicWithSessionKey(state.encryptedMnemonic, sessionKey));
-        },
-        encrypt: (secret) => encryptPrivateKeyWithSessionKey(secret, sessionKey),
+        phraseSeed: () => phraseSeed(state), encrypt,
         vault: await this.storedVault(state, sessionKey)
-      }), state.publicKey ? NEXT_CONTACT_TIMEOUT_MS : FIRST_CONTACT_TIMEOUT_MS).catch(() => null);
+      }), uncheckedAddressText(state) === null ? NEXT_CONTACT_TIMEOUT_MS : FIRST_CONTACT_TIMEOUT_MS).catch(() => null);
       if (!facts) return { state, chainId };
       const next = await this.updateAccounts((current) => {
         if (this.contactKey(current) !== key) throw new Error("wallet changed while looking for its accounts");
@@ -1448,19 +1447,28 @@ export class WalletController {
     });
   }
 
+  /** The wallet with the new accounts that an earlier version did not store. It needs no network. */
+  private async withAllNewAccounts(
+    phraseSeed: (wallet: StoredWalletState) => Promise<Uint8Array | null>, encrypt: (secret: string) => Promise<string>
+  ): Promise<StoredWalletState> {
+    const wallet = this.requireStoredWallet(await this.loadWalletState());
+    const missing = await missingNewAccounts({ wallet, phraseSeed: () => phraseSeed(wallet), encrypt });
+    return Object.keys(missing).length === 0 ? wallet : this.updateAccounts((current) => withNewAccounts(current, missing));
+  }
+
   /** The wallet for a request that needs the address in use. The first contact may still be ahead. */
   private async walletWithAddress(state: StoredWalletState | null): Promise<StoredWalletState> {
     const wallet = this.requireStoredWallet(state);
-    if (wallet.publicKey || !(await this.restoreUnlockedSession())) return wallet;
+    if (uncheckedAddressText(wallet) === null || !(await this.restoreUnlockedSession())) return wallet;
     const { state: next, chainId } = await this.meetNetwork();
     // Says so if the node belongs to another network.
-    if (chainId && !next.publicKey) await this.signingChainId(next, this.currentClient(next, { fresh: true }));
+    if (chainId && uncheckedAddressText(next)) await this.signingChainId(next, this.currentClient(next, { fresh: true }));
     await this.emitAccountChange(wallet, next);
     return next;
   }
 
   private requireAddress(state: StoredWalletState): string {
-    const missing = missingAddressText(state);
+    const missing = uncheckedAddressText(state);
     if (missing) throw new ProviderUnauthorizedError(missing);
     return state.publicKey;
   }
@@ -1556,10 +1564,11 @@ export class WalletController {
     throw new Error("unsupported account action");
   }
 
-  /** The address to show to a payer: only one whose XIAN this wallet can move again. */
+  /** The address to show to a payer: only one whose XIAN this wallet can move again, as far as the network can be asked. */
   private async receiveAddress(): Promise<string> {
     const { state, chainId } = await this.meetNetwork();
     if (chainId) await this.signingChainId(state, this.currentClient(state, { fresh: true }));
+    if (uncheckedAddressText(state) === ACCOUNT_TEXT.unmet && state.publicKey) return state.publicKey;
     const address = this.requireAddress(state);
     // What was learned holds, also without the node and against one that says something else.
     if (this.nodeContradicts(state)) return address;
@@ -2199,7 +2208,7 @@ export class WalletController {
   /** Changes the networks. The account in use may have another address after that. */
   private async changeNetwork(before: StoredWalletState, previousChainId: string | undefined, update: (state: StoredWalletState) => StoredWalletState): Promise<void> {
     // Until the new network has answered there may be no address, which is nothing to tell yet.
-    this.toldAddress ??= before.publicKey;
+    this.toldAddress ??= this.accountsOf(before)[0];
     let next = await this.updateAccounts(update);
     if (await this.restoreUnlockedSession()) ({ state: next } = await this.meetNetwork());
     await this.emitChainChangedForConnectedOrigins(next, previousChainId);
@@ -2582,10 +2591,10 @@ export class WalletController {
   private async emitConnectionLifecycle(
     origin: string,
     chainId: string,
-    publicKey: string
+    state: StoredWalletState
   ): Promise<void> {
     await this.broadcastProviderEvent("connect", [{ chainId }], origin);
-    await this.broadcastProviderEvent("accountsChanged", [publicKey ? [publicKey] : []], origin);
+    await this.broadcastProviderEvent("accountsChanged", [this.accountsOf(state)], origin);
     await this.broadcastProviderEvent("chainChanged", [chainId], origin);
   }
 
@@ -2611,22 +2620,22 @@ export class WalletController {
 
     await Promise.allSettled(
       state.connectedOrigins.map((origin) =>
-        this.emitConnectionLifecycle(origin, chainId, state.publicKey)
+        this.emitConnectionLifecycle(origin, chainId, state)
       )
     );
   }
 
   private accountsOf(state: StoredWalletState): string[] {
-    return state.publicKey ? [state.publicKey] : [];
+    return uncheckedAddressText(state) === null ? [state.publicKey] : [];
   }
 
   /** The address that connected sites heard of last. Several looks at the network can notice one change. */
   private toldAddress: string | undefined;
   /** Tells connected sites when another address is in use, also when only the network changed. */
   private async emitAccountChange(before: StoredWalletState | null, next: StoredWalletState): Promise<void> {
-    const told = this.toldAddress ?? before?.publicKey;
-    this.toldAddress = next.publicKey;
-    if (told !== next.publicKey) await this.emitSelectedAccountChangedForConnectedOrigins(next);
+    const told = this.toldAddress ?? (before ? this.accountsOf(before)[0] : undefined);
+    this.toldAddress = this.accountsOf(next)[0] ?? "";
+    if ((told ?? "") !== this.toldAddress) await this.emitSelectedAccountChangedForConnectedOrigins(next);
   }
 
   private async emitSelectedAccountChangedForConnectedOrigins(
@@ -2997,7 +3006,7 @@ export class WalletController {
         await this.emitConnectionLifecycle(
           origin,
           chainId ?? "unknown",
-          nextState.publicKey
+          nextState
         );
         return [nextState.publicKey];
       }
@@ -3512,6 +3521,7 @@ export class WalletController {
         : undefined,
       publicKey: state?.publicKey || undefined,
       missingAddress: (state && missingAddressText(state)) ?? undefined,
+      addressUnchecked: state !== null && Boolean(state.publicKey) && uncheckedAddressText(state) !== null,
       nodeWarning: state && this.nodeContradicts(state) ? ACCOUNT_TEXT.contradiction : undefined,
       hasPrivateKey: state !== null && privateKeyAccount(state) !== null,
       rpcUrl: state?.rpcUrl ?? DEFAULT_RPC_URL,

@@ -6,6 +6,17 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+### Changed
+
+- **You can share your address without a network.** The new address of an account is on Home and
+  under Receive at once, and can be copied, also if the wallet has never reached the network. A
+  note says so until the network has confirmed it. XIAN that somebody sends there is yours as soon
+  as you are online. Connected sites get the address only after that.
+
+### Fixed
+
+- After an update from version 0.6, the address could not be copied as long as the network was away.
+
 ## 0.7.0 - 2026-12-28
 
 ### Added

@@ -280,13 +280,17 @@ export function renderManageAssets(state: PopupRuntimeState): string {
   `;
 }
 
+/** What to know before sharing the address, if anything. */
+export const addressNote = ({ addressUnchecked, networkStatus }: Pick<PopupRuntimeState, "addressUnchecked" | "networkStatus">): string | null =>
+  addressUnchecked ? ACCOUNT_TEXT.unchecked : networkStatus === "unreachable" ? ACCOUNT_TEXT.unreachable : null;
+
 /** The address in groups of four, so it can be compared by eye. */
 export function renderAddress(address: string): string {
   const groups = address.match(/.{1,4}/g) ?? [];
   return `<div class="address mono">${groups.map((group) => `<span>${escapeHtml(group)}</span>`).join("")}</div>`;
 }
 
-export function renderReceive(address: string, profile: NamedAccount | null): string {
+export function renderReceive(address: string, profile: NamedAccount | null, note: string | null): string {
   const name = profile?.account === address ? profile.name : null;
   return `
     <div class="page">
@@ -296,6 +300,7 @@ export function renderReceive(address: string, profile: NamedAccount | null): st
         <h2>Your Xian address</h2>
         ${renderAddress(address)}
       </div>
+      ${note ? `<div class="banner banner-warning">${escapeHtml(note)}</div>` : ""}
       ${renderGroup(
         renderRow({
           title: name ?? "Get paid by name",

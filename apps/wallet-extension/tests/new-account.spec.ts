@@ -54,3 +54,47 @@ test("a new wallet has its address on a strict network at once, and sends like a
     await old.close();
   }
 });
+
+test("an address made without a network can be shared, gets paid and pays", async () => {
+  test.slow();
+  const network = { accountRegistry: "strict", chainId: "strict-test", chiRate: 500, chiEstimate: 50, nextNonce: 0 } as const;
+  const gone = await startMockRpcServer(network);
+  await gone.close();
+  const { context, extensionId, userDataDir } = await launchExtension();
+  let node: Awaited<ReturnType<typeof startMockRpcServer>> | undefined;
+  try {
+    const popup = await openExtensionPage(context, extensionId, "popup.html");
+    await createWalletInPopup(popup, PASSWORD, { url: gone.url, chainId: gone.chainId });
+    const mnemonic = await sendRuntimeMessage<string>(popup, { type: "wallet_reveal_mnemonic", password: PASSWORD });
+    const address = XianAccount.fromPhrase(mnemonic, 0).address;
+
+    // The clipboard belongs to the person at this computer, so only what goes there is checked.
+    const copied: string[] = [];
+    await popup.exposeFunction("copied", (text: string) => { copied.push(text); });
+    await popup.evaluate(() => { navigator.clipboard.writeText = (window as unknown as { copied(text: string): Promise<void> }).copied; });
+    await popup.locator("[data-copy-address]").click();
+    await expect(popup.locator(".flash-toast")).toContainText("Address copied.");
+    expect(copied).toEqual([address]);
+    await popup.locator("[data-show-receive]").click();
+    await expect(popup.getByText("You can share it.")).toBeVisible();
+    await expect(popup.locator(".address")).toHaveText(address);
+
+    // Somebody paid it. The network hears of the account with its first transaction only.
+    node = await startMockRpcServer({ ...network, balances: { currency: "100" }, port: Number(new URL(gone.url).port) });
+    await popup.reload();
+    await expect(popup.locator("[data-copy-address]")).toBeVisible();
+    expect(await addressOnPage(popup)).toBe(address);
+    await popup.locator("[data-go-send]").click();
+    await popup.locator("#simple-to").fill("ab".repeat(32));
+    await popup.locator("#simple-amount").fill("1");
+    await popup.getByRole("button", { name: "Review" }).click();
+    await popup.getByRole("button", { name: "Send Transaction" }).click();
+    await expect(popup.locator(".flash-toast")).toContainText("Transaction finalized.");
+    expect(node.broadcastTransactions[0]).toMatchObject({
+      payload: { sender: address }, metadata: { auth: { scheme: "xian_account_opening_v1" } }
+    });
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await node?.close();
+  }
+});

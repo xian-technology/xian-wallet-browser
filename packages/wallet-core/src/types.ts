@@ -185,6 +185,8 @@ export interface PopupState {
   activeAccountIndex: number;
   /** Why the account in use has no address on the active network. */
   missingAddress?: string;
+  /** Whether the network has not confirmed the address yet. The holder may share it, sites don't get it. */
+  addressUnchecked: boolean;
   /** What is odd about the answers of the node, if anything. */
   nodeWarning?: string;
   /** Whether there is a private key to show. New accounts come back with the recovery phrase. */

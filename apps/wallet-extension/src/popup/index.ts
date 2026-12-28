@@ -131,7 +131,7 @@ import {
   visibleDetectedAssets,
   visibleWatchedAssets
 } from "./assets";
-import { renderAddress, renderHome, renderManageAssets, renderNotReady, renderReceive } from "./home-view";
+import { addressNote, renderAddress, renderHome, renderManageAssets, renderNotReady, renderReceive } from "./home-view";
 import { NamesPage } from "./names-page";
 import { renderNames, type NamesStep } from "./names-view";
 import { StakingPage } from "./staking-page";
@@ -1296,9 +1296,9 @@ const UPGRADE_REFRESH_MS = 5_000;
 async function refreshUpgrade(): Promise<void> {
   const key = openAccountKey();
   clearTimeout(upgradeTimer);
-  if (!key) {
-    // The address appears by itself as soon as the network can be reached.
-    if (currentState?.missingAddress === ACCOUNT_TEXT.waiting) upgradeTimer = setTimeout(() => void refresh(null), UPGRADE_REFRESH_MS);
+  if (!key || currentState?.addressUnchecked) {
+    // The network confirms the address, or gives one, as soon as it can be reached.
+    if (currentState?.addressUnchecked || currentState?.missingAddress === ACCOUNT_TEXT.waiting) upgradeTimer = setTimeout(() => void refresh(null), UPGRADE_REFRESH_MS);
     return;
   }
   const next = await sendRuntimeMessage<WalletUpgrade>({ type: "wallet_get_upgrade" }).catch(() => upgrade);
@@ -1890,7 +1890,7 @@ function renderHomeTab(state: PopupRuntimeState): string {
   }
   selectedAsset = null;
   if (showReceive) {
-    return renderNotReady("Receive", { "data-close-receive": true }, state, null) ?? renderReceive(state.publicKey ?? "", accountProfile);
+    return renderNotReady("Receive", { "data-close-receive": true }, state, null) ?? renderReceive(state.publicKey ?? "", accountProfile, addressNote(state));
   }
   if (managingAssets) {
     return renderManageAssets(state);

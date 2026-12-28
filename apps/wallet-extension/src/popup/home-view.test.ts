@@ -3,7 +3,7 @@ import { ACCOUNT_TEXT } from "@xian-tech/client";
 import { describe, expect, it } from "vitest";
 
 import type { PopupRuntimeState } from "../shared/messages";
-import { renderHome, renderManageAssets, renderNotReady, renderReceive, type HomeModel } from "./home-view";
+import { addressNote, renderHome, renderManageAssets, renderNotReady, renderReceive, type HomeModel } from "./home-view";
 
 const state = {
   publicKey: "ab".repeat(32),
@@ -84,6 +84,18 @@ describe("an account without an address on this network", () => {
     const page = renderNotReady("Receive", { "data-close-receive": true }, without(ACCOUNT_TEXT.waiting), null)!;
     expect(page).toContain(ACCOUNT_TEXT.waiting);
     expect(page).toContain("data-close-receive");
+  });
+
+  it("shows an address that the network has not confirmed, to copy with a note", () => {
+    const address = "ab".repeat(32);
+    expect(html({ state: { ...state, publicKey: address, addressUnchecked: true, networkStatus: "unreachable" } })).toContain("data-copy-address");
+    const note = (addressUnchecked: boolean, networkStatus: PopupRuntimeState["networkStatus"]) => addressNote({ addressUnchecked, networkStatus });
+    expect([note(true, "unreachable"), note(true, "ready"), note(false, "unreachable"), note(false, "ready")])
+      .toEqual([ACCOUNT_TEXT.unchecked, ACCOUNT_TEXT.unchecked, ACCOUNT_TEXT.unreachable, null]);
+    const page = renderReceive(address, null, ACCOUNT_TEXT.unchecked);
+    expect(page).toContain(ACCOUNT_TEXT.unchecked);
+    expect(page).toContain("data-copy-address");
+    expect(renderReceive(address, null, null)).not.toContain("banner");
   });
 
   it("names a node with odd answers, and leads to the networks", () => {
@@ -176,8 +188,8 @@ describe("renderManageAssets", () => {
 it("offers a name where the address is given away, and shows the one there is", () => {
   const address = "ab".repeat(32);
   const profile = { account: address, name: "alice", image: null };
-  expect(renderReceive(address, null)).toMatch(/data-settings-page="names"[\s\S]*Get paid by name/);
-  expect(renderReceive(address, profile)).toMatch(/data-settings-page="names"[\s\S]*alice[\s\S]*Others can pay you by this name/);
+  expect(renderReceive(address, null, null)).toMatch(/data-settings-page="names"[\s\S]*Get paid by name/);
+  expect(renderReceive(address, profile, null)).toMatch(/data-settings-page="names"[\s\S]*alice[\s\S]*Others can pay you by this name/);
   // The answer for another account may still be on the page after a switch.
-  expect(renderReceive("cd".repeat(32), profile)).toContain("Get paid by name");
+  expect(renderReceive("cd".repeat(32), profile, null)).toContain("Get paid by name");
 });
