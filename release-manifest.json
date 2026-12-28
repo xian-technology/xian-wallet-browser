@@ -3,18 +3,18 @@
   "components": {
     "xian-js": {
       "repository": "xian-technology/xian-js",
-      "ref": "f2c0b49474eade212ed9a5083bb705693a62c9a1",
+      "ref": "b7327eca05107179115869f799b9f02e2283492f",
       "packages": {
         "@xian-tech/client": {
-          "version": "0.7.0",
+          "version": "0.7.1",
           "path": "packages/client/package.json"
         },
         "@xian-tech/dex": {
-          "version": "0.7.0",
+          "version": "0.7.1",
           "path": "packages/dex/package.json"
         },
         "@xian-tech/provider": {
-          "version": "0.7.0",
+          "version": "0.7.1",
           "path": "packages/provider/package.json"
         }
       }
