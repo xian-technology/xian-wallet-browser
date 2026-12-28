@@ -1230,6 +1230,9 @@ async function refreshDetectedAssets(): Promise<void> {
   }
 }
 
+/** Catches what the dashboard cannot tell: there may be none, and a lost connection misses transfers. */
+const READ_BALANCES_EVERY_MS = 30_000;
+
 async function refreshBalances(): Promise<void> {
   if (
     !currentState?.unlocked ||
@@ -1244,6 +1247,11 @@ async function refreshBalances(): Promise<void> {
     return;
   }
   const gen = ++balanceGeneration;
+  const shown = () => JSON.stringify(
+    [balancesLoading, currentState?.assetBalances, currentState?.assetNetworkStates],
+    (key, value) => key === "lastCheckedAt" ? undefined : value
+  );
+  const before = shown();
   try {
     const snapshot = await sendRuntimeMessage<WalletAssetBalanceRuntimeResult>({
       type: "wallet_get_asset_balances"
@@ -1265,7 +1273,8 @@ async function refreshBalances(): Promise<void> {
     }
   }
   balancesLoading = false;
-  renderPassiveWalletDataUpdate();
+  // Drawing the page for nothing could swallow a click or the focus.
+  if (shown() !== before) renderPassiveWalletDataUpdate();
 }
 
 /** Where the account in use stands on its way to new keys; null until the network answered. */
@@ -4259,3 +4268,4 @@ async function initializePopup(): Promise<void> {
 }
 
 void initializePopup();
+setInterval(() => { if (!document.hidden) void refreshBalances(); }, READ_BALANCES_EVERY_MS);

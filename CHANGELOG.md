@@ -55,6 +55,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- A wallet that stays open, for example in the side panel, reads the balances every 30
+  seconds. Before, a network without a dashboard address never showed what came in.
 - The wallet no longer calls the recovery phrase the only way back. An account with new
   keys opens only with its backup file, and the page with the words says so.
 - A clock that was set back no longer blocks sending after a lost transaction for
