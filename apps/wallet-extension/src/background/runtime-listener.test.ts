@@ -33,6 +33,7 @@ const CONTROLLER_METHODS = [
   "getStaking",
   "getStakingRewards",
   "getStakeToFetch",
+  "getXianPrice",
   "getUpgrade",
   "getKeyChange",
   "saveKeyChangeBackup",
@@ -277,6 +278,7 @@ const CONTROLLER_PASSTHROUGH = {
   wallet_get_staking: [{ type: "wallet_get_staking" }, "getStaking", []],
   wallet_get_staking_rewards: [{ type: "wallet_get_staking_rewards" }, "getStakingRewards", []],
   wallet_get_stake_to_fetch: [{ type: "wallet_get_stake_to_fetch" }, "getStakeToFetch", []],
+  wallet_get_xian_price: [{ type: "wallet_get_xian_price", currency: "EUR" }, "getXianPrice", ["EUR"]],
   wallet_send_direct_transaction: [
     {
       type: "wallet_send_direct_transaction",
@@ -390,7 +392,7 @@ describe("background runtime message listener", () => {
     expect(everyTypePinned).toBe(true);
     const passthrough = Object.keys(CONTROLLER_PASSTHROUGH);
     expect(passthrough.filter((type) => (DEDICATED as readonly string[]).includes(type))).toEqual([]);
-    expect(passthrough.length + DEDICATED.length).toBe(63);
+    expect(passthrough.length + DEDICATED.length).toBe(64);
   });
 
   it.each(Object.entries(CONTROLLER_PASSTHROUGH))(

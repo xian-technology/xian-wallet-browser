@@ -47,6 +47,7 @@ browser transport, the popup, the approval pages and storage.
 | Prepare, sign and send for a site | provider bridge, `@xian-tech/client` | automatic sends use ordered nonces; prebuilt transactions with the same nonce cannot run at the same time |
 | Track a token | provider bridge, token list | a site can ask for it |
 | Switch networks | popup | connected sites are told about the change |
+| Balance in another currency | popup | click the XIAN balance; the price comes from the DEX pool with the network's dollar token, other currencies from `api.frankfurter.dev` |
 | Activity | popup | indexed history where the node has it, and what this wallet sent |
 
 ## Quick Start

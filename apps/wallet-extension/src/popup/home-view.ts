@@ -1,4 +1,4 @@
-import { ACCOUNT_TEXT, stakeAmountText, upgradeNotice, type NamedAccount } from "@xian-tech/client";
+import { ACCOUNT_TEXT, stakeAmountText, upgradeNotice, type FiatCurrency, type NamedAccount } from "@xian-tech/client";
 import type { ApprovalView, WalletUpgrade } from "@xian-tech/wallet-core";
 import { truncateAddress } from "@xian-tech/wallet-core";
 
@@ -35,6 +35,9 @@ export interface HomeModel {
   upgrade: WalletUpgrade | null;
   /** The name on the chain of an account, if one was looked up. */
   profile?: NamedAccount | null;
+  /** What the balance can be shown in, and the amount while it is; null shows XIAN. */
+  currency: FiatCurrency;
+  fiat: string | null;
   swap: { status: "unknown" | "checking" | "available" | "unavailable"; reason: string | null };
 }
 
@@ -50,18 +53,16 @@ export function renderBalance(asset: DisplayedAsset, state: PopupRuntimeState, l
     : renderAmount(formatBalance(assetRawBalance(asset, state), asset.decimals));
 }
 
-function renderHero({ state, balancesLoading, balanceChanged, profile }: HomeModel): string {
+function renderHero({ state, balancesLoading, balanceChanged, profile, fiat, currency }: HomeModel): string {
   const xian = state.watchedAssets.find((asset) => asset.contract === "currency") ?? { contract: "currency", decimals: 8 };
   const raw = assetRawBalance(xian, state);
   const look = [balanceChanged && "is-changed", !raw && !balancesLoading && "is-unknown"].filter(Boolean);
-  const length = formatBalance(raw, xian.decimals).length;
-  const fiat = state.assetFiatValues.currency;
+  const text = fiat ?? formatBalance(raw, xian.decimals);
   const accountName = profile?.account === state.publicKey ? profile?.name : null;
   return `
     <section class="hero">
       <span class="watermark" aria-hidden="true">${MARK}</span>
-      <p class="${["hero-balance", ...look].join(" ")}" style="--length: ${balancesLoading ? 8 : length}">${renderBalance(xian, state, balancesLoading)}<span class="hero-unit">XIAN</span></p>
-      ${fiat && !balancesLoading ? `<p class="hero-fiat">${escapeHtml(fiat)}</p>` : ""}
+      <button type="button" class="${["hero-balance", ...look].join(" ")}" style="--length: ${balancesLoading ? 8 : text.length}" data-toggle-currency title="Show it in ${fiat ? "XIAN" : currency}">${balancesLoading ? renderBalance(xian, state, true) : renderAmount(text)}<span class="hero-unit">${fiat ? currency : "XIAN"}</span></button>
       ${state.publicKey ? `<button type="button" class="chip" data-copy-address title="Copy address">${accountName ? `<strong>${escapeHtml(accountName)}</strong>` : ""}<span class="mono">${escapeHtml(truncateAddress(state.publicKey))}</span>${ICONS.copy}</button>` : ""}
     </section>
   `;
@@ -177,7 +178,6 @@ function renderNotices({ state, phraseUnsaved, stakeToFetch, upgrade }: HomeMode
 
 export function renderAssetRow(asset: DisplayedAsset, state: PopupRuntimeState, loading: boolean): string {
   const symbol = assetSymbol(asset);
-  const fiat = state.assetFiatValues[asset.contract];
   return renderRow({
     title: symbol,
     note: assetSubline(asset),
@@ -185,7 +185,6 @@ export function renderAssetRow(asset: DisplayedAsset, state: PopupRuntimeState, 
     endHtml: `
       <span class="row-amount">
         <span class="row-amount-main">${renderBalance(asset, state, loading)}</span>
-        ${fiat && !loading ? `<span class="row-note">${escapeHtml(fiat)}</span>` : ""}
       </span>`,
     attributes: { "data-select-token": asset.contract }
   });

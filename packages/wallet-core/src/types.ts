@@ -16,6 +16,8 @@ export interface WalletNetworkPreset {
   chainId?: string;
   rpcUrl: string;
   dashboardUrl?: string;
+  /** The contract of a token worth one US dollar. Its DEX pool gives the price of XIAN. */
+  dollarToken?: string;
   allowInsecureHttp?: boolean;
   builtin?: boolean;
   /** Stated by whoever adds the network: only new accounts work there, whatever a node says. */
@@ -170,8 +172,6 @@ export interface PopupState {
   detectedAssets: WalletDetectedAsset[];
   /** Maps contract address to raw balance (number as string), or null if fetch failed. */
   assetBalances: Record<string, string | null>;
-  /** Maps contract address to fiat display string (e.g. "$12.34"), or null if unavailable. */
-  assetFiatValues: Record<string, string | null>;
   connectedOrigins: string[];
   trustedDappPolicies: XianDappPolicy[];
   connectedDappMetadata: Record<string, WalletConnectedDappMetadata>;
@@ -415,6 +415,7 @@ export interface WalletNetworkPresetInput {
   chainId?: string;
   rpcUrl: string;
   dashboardUrl?: string;
+  dollarToken?: string;
   allowInsecureHttp?: boolean;
   makeActive?: boolean;
 }

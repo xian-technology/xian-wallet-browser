@@ -14,6 +14,7 @@ const model: SettingsModel = {
   networkName: "Local node",
   networkStatus: "ready",
   explorerUrl: "http://127.0.0.1:8080/explorer",
+  currency: "EUR",
   theme: "system",
   shellMode: "popup",
   version: "1.2.3"
@@ -48,6 +49,7 @@ describe("settingsGroups", () => {
     expect(row("Networks")?.value).toBe("Local node");
     expect(row("Appearance")?.value).toBe("System");
     expect(row("Appearance", { theme: "dark" })?.value).toBe("Dark");
+    expect(row("Currency")?.value).toBe("EUR");
     expect(row("Open wallet in")?.value).toBe("Popup");
     expect(row("Open wallet in", { shellMode: "sidePanel" })?.value).toBe("Side panel");
     expect(row("Contacts", { contactCount: 0 })?.value).toBeUndefined();

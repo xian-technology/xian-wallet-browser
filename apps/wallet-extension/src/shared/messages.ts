@@ -1,3 +1,4 @@
+import type { FiatCurrency } from "@xian-tech/client";
 import type {
   XianDappPolicyArgumentScope,
   XianProviderRequest
@@ -115,6 +116,7 @@ export interface WalletSaveNetworkPresetRuntimeMessage {
   chainId?: string;
   rpcUrl: string;
   dashboardUrl?: string;
+  dollarToken?: string;
   allowInsecureHttp?: boolean;
   makeActive?: boolean;
 }
@@ -186,6 +188,11 @@ export interface WalletGetNamePicturesRuntimeMessage {
 
 export interface WalletGetStakingRuntimeMessage {
   type: "wallet_get_staking" | "wallet_get_staking_rewards" | "wallet_get_stake_to_fetch";
+}
+
+export interface WalletGetXianPriceRuntimeMessage {
+  type: "wallet_get_xian_price";
+  currency: FiatCurrency;
 }
 
 export interface WalletGetNamePictureRuntimeMessage {
@@ -411,6 +418,7 @@ export type RuntimeMessage =
   | WalletGetNamePicturesRuntimeMessage
   | WalletGetNamePictureRuntimeMessage
   | WalletGetStakingRuntimeMessage
+  | WalletGetXianPriceRuntimeMessage
   | WalletTrackAssetRuntimeMessage
   | WalletUpdateAssetsRuntimeMessage
   | WalletUpdateAssetDecimalsRuntimeMessage

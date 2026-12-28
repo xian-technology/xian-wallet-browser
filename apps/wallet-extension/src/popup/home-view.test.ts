@@ -17,7 +17,6 @@ const state = {
   ],
   detectedAssets: [{ contract: "con_drop", name: "Xian", symbol: "XIAN", balance: "5", tracked: false }],
   assetBalances: { currency: "1234567.25", con_gold: "3" },
-  assetFiatValues: { currency: "$12.34" },
   pendingApprovals: [] as ApprovalView[]
 } as unknown as PopupRuntimeState;
 
@@ -28,6 +27,8 @@ const model: HomeModel = {
   phraseUnsaved: false,
   stakeToFetch: null,
   upgrade: null,
+  currency: "EUR",
+  fiat: null,
   swap: { status: "available", reason: null }
 };
 const html = (change: Partial<HomeModel> = {}) => renderHome({ ...model, ...change });
@@ -96,7 +97,15 @@ describe("an account without an address on this network", () => {
 describe("renderHome", () => {
   it("leads with the XIAN balance, whole coins before the fraction", () => {
     expect(html()).toContain('1,234,567<span class="amount-fraction">.25</span>');
-    expect(html()).toContain("$12.34");
+    expect(html()).toContain('title="Show it in EUR"');
+  });
+
+  it("leads with the amount in the user's currency instead, once they want that", () => {
+    const fiat = html({ fiat: "≈ 308.63" });
+    expect(fiat).toContain('≈ 308<span class="amount-fraction">.63</span><span class="hero-unit">EUR</span>');
+    expect(fiat).toContain('title="Show it in XIAN"');
+    expect(fiat.split('class="hero"')[1]!.split("</section>")[0]).not.toContain("1,234,567");
+    expect(html({ fiat: "≈ 308.63", balancesLoading: true })).not.toContain("308");
   });
 
   it("covers balances that are still loading", () => {

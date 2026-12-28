@@ -62,14 +62,13 @@ export function renderAssetDetail(model: AssetModel): string {
   const { state, asset, tracked, metadata, balancesLoading } = model;
   const symbol = assetSymbol(asset);
   const logo = metadata.status === "loaded" ? metadata.logoSvg ?? metadata.logoUrl : null;
-  const fiat = state.assetFiatValues[asset.contract];
   return `
     <div class="page">
       ${renderPageHeader(symbol, { "data-back-to-list": true })}
       <div class="statement">
         ${renderTokenIcon({ contract: asset.contract, symbol, icon: asset.icon ?? logo, tracked, size: 52 })}
         <strong>${renderBalance(asset, state, balancesLoading)} ${escapeHtml(symbol)}</strong>
-        <span class="muted">${escapeHtml(fiat ?? assetSubline(asset))}</span>
+        <span class="muted">${escapeHtml(assetSubline(asset))}</span>
       </div>
       ${renderCard(
         "Contract",

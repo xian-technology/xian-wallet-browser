@@ -334,6 +334,8 @@ export async function startMockRpcServer(options?: {
   names?: MockNames;
   /** The staking of the account; without it, the network has none. */
   staking?: MockChain;
+  /** Type and text of values in the state by their whole key; they may change while the test runs. */
+  values?: Record<string, ["int" | "decimal", string]>;
   /** Committed XIAN and simulated token balances (decimal text). */
   balances?: Record<string, string>;
   /** Fails every simulated call except balance_of with this result. */
@@ -476,9 +478,11 @@ export async function startMockRpcServer(options?: {
           json(response, 200, { result: { response: { code: 0, info: term === "True" ? "bool" : "int", value: base64(term) } } });
           return;
         }
-        const stored = options?.staking?.state(queryPath.replace(/^\/get\//, ""));
+        const key = queryPath.replace(/^\/get\//, "");
+        const staked = options?.staking?.state(key);
+        const stored = options?.values?.[key] ?? (staked === undefined ? undefined : ["decimal", staked]);
         if (stored !== undefined) {
-          json(response, 200, { result: { response: { code: 0, info: "decimal", value: base64(stored) } } });
+          json(response, 200, { result: { response: { code: 0, info: stored[0], value: base64(stored[1]!) } } });
           return;
         }
         if (queryPath.startsWith("/get/currency.approvals:")) {

@@ -33,6 +33,7 @@ describe("wallet session activity", () => {
     "wallet_get_staking",
     "wallet_get_staking_rewards",
     "wallet_get_stake_to_fetch",
+    "wallet_get_xian_price",
     "wallet_get_contract_methods",
     "wallet_get_dex_snapshot",
     "wallet_get_auto_lock",

@@ -1593,11 +1593,6 @@ button.header-account:hover {
   letter-spacing: 0;
 }
 
-.hero-fiat {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
 .hero .chip {
   margin-top: 6px;
 }

@@ -18,6 +18,7 @@ export const SETTINGS_PAGES = [
   "backup",
   "hybrid",
   "networks",
+  "currency",
   "appearance",
   "window",
   "remove"
@@ -34,6 +35,7 @@ export const SETTINGS_TITLES: Record<SettingsPage, string> = {
   backup: "Encrypted backup",
   hybrid: "Hybrid account keys",
   networks: "Networks",
+  currency: "Currency",
   appearance: "Appearance",
   window: "Open wallet in",
   remove: "Remove wallet"
@@ -64,6 +66,7 @@ export interface SettingsModel {
   networkName: string;
   networkStatus: PopupState["networkStatus"];
   explorerUrl: string | null;
+  currency: string;
   theme: Theme;
   shellMode: WalletShellMode;
   version: string;
@@ -142,6 +145,7 @@ export function settingsGroups(model: SettingsModel): SettingsGroup[] {
     {
       title: "Preferences",
       rows: [
+        pageRow("currency", ICONS.coins, { value: model.currency }),
         pageRow("appearance", ICONS.palette, { value: THEME_LABELS[model.theme] }),
         pageRow("window", ICONS.panel, { value: SHELL_MODE_LABELS[model.shellMode] })
       ]

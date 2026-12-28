@@ -413,6 +413,7 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
               typeof entry.dashboardUrl === "string" ? entry.dashboardUrl : undefined,
             allowInsecureHttp: entry.allowInsecureHttp === true,
             builtin: entry.builtin === true,
+            dollarToken: typeof entry.dollarToken === "string" ? entry.dollarToken : undefined,
             ...(entry.strictAccounts === true ? { strictAccounts: true } : {})
           }
         ];

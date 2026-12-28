@@ -6,7 +6,6 @@ import { renderAssetDetail, type AssetModel } from "./asset-view";
 const state = {
   watchedAssets: [{ contract: "con_gold", name: "Gold", symbol: "GLD", decimals: 2 }],
   assetBalances: { con_gold: "3.5" },
-  assetFiatValues: {},
   detectedAssets: []
 } as unknown as PopupRuntimeState;
 const model: AssetModel = {

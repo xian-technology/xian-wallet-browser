@@ -5,6 +5,7 @@ import {
   renderAccountsPage,
   renderBackupPage,
   renderContactsPage,
+  renderCurrencyPage,
   renderHybridPage,
   renderNetworkForm,
   renderNetworksPage,
@@ -80,12 +81,21 @@ describe("networks page", () => {
   });
 
   it("deletes only a network that was saved before", () => {
-    const draft = { name: "Mine", chainId: "", rpcUrl: "", dashboardUrl: "", allowInsecureHttp: true, makeActive: false };
+    const draft = { name: "Mine", chainId: "", rpcUrl: "", dashboardUrl: "", dollarToken: "con_usd", allowInsecureHttp: true, makeActive: false };
     expect(renderNetworkForm(draft)).not.toContain("data-delete-network");
     expect(renderNetworkForm({ ...draft, id: "mine" })).toContain('data-delete-network="mine"');
     expect(renderNetworkForm(draft)).toMatch(/id="network-allow-insecure-http"[^>]*checked/);
     expect(renderNetworkForm(draft)).not.toMatch(/id="network-make-active"[^>]*checked/);
+    expect(renderNetworkForm(draft)).toMatch(/id="network-dollar-token"[^>]*value="con_usd"/);
   });
+});
+
+it("offers every currency, marks the one in use, and names who gives the rates", () => {
+  const html = renderCurrencyPage("EUR");
+  expect(html).toMatch(/data-currency-choice="EUR"[^>]*aria-pressed="true"/);
+  expect(html).toMatch(/data-currency-choice="JPY"[^>]*aria-pressed="false"/);
+  expect(html).toContain("Japanese yen");
+  expect(html).toContain("frankfurter.dev");
 });
 
 describe("secret pages", () => {

@@ -101,7 +101,8 @@ function nameHandlers({ controller }: RuntimeHandlerContext) {
     wallet_get_name_picture: (message) => controller.getNamePicture(message.text),
     wallet_get_staking: () => controller.getStaking(),
     wallet_get_staking_rewards: () => controller.getStakingRewards(),
-    wallet_get_stake_to_fetch: () => controller.getStakeToFetch()
+    wallet_get_stake_to_fetch: () => controller.getStakeToFetch(),
+    wallet_get_xian_price: (message) => controller.getXianPrice(message.currency)
   } satisfies Partial<RuntimeHandlerTable>;
 }
 

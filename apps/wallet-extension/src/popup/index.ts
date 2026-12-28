@@ -1,5 +1,5 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { ACCOUNT_TEXT, fixed, normalizeXianRecipient, typeCommasAsPoints, upgradeNotice, xianName, XianClient, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
+import { ACCOUNT_TEXT, fixed, formatFiat, normalizeXianRecipient, typeCommasAsPoints, upgradeNotice, xianName, XianClient, type FiatCurrency, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
 import {
   assertRpcTransportAllowed,
   formatChiWithXianCost,
@@ -23,6 +23,7 @@ import {
   type WalletDexSnapshotRuntimeResult,
   type WalletActivityChangedRuntimeMessage
 } from "../shared/messages";
+import { loadCurrency, saveCurrency } from "../shared/currency";
 import {
   DEFAULT_AUTO_LOCK,
   type WalletShellMode
@@ -146,6 +147,7 @@ import {
   renderAccountsPage,
   renderBackupPage,
   renderContactsPage,
+  renderCurrencyPage,
   renderHybridPage,
   renderNetworkForm,
   renderNetworksPage,
@@ -1055,6 +1057,7 @@ function draftFromPreset(
     chainId: preset.chainId ?? "",
     rpcUrl: preset.rpcUrl,
     dashboardUrl: preset.dashboardUrl ?? "",
+    dollarToken: preset.dollarToken ?? "",
     allowInsecureHttp: preset.allowInsecureHttp === true,
     makeActive: true
   };
@@ -1066,6 +1069,7 @@ function defaultNetworkDraft(state: PopupRuntimeState): NetworkDraft {
     chainId: "",
     rpcUrl: state.rpcUrl,
     dashboardUrl: state.dashboardUrl ?? "",
+    dollarToken: "",
     allowInsecureHttp: false,
     makeActive: true
   };
@@ -1251,6 +1255,7 @@ async function refreshBalances(): Promise<void> {
     balancesLoading = false;
     return;
   }
+  void refreshXianPrice();
   const gen = ++balanceGeneration;
   const shown = () => JSON.stringify(
     [balancesLoading, currentState?.assetBalances, currentState?.assetNetworkStates],
@@ -1316,6 +1321,39 @@ async function refreshStakeToFetch(): Promise<void> {
   if (openAccountKey() !== key || next === stakeToFetch) return;
   stakeToFetch = next;
   renderPassiveWalletDataUpdate();
+}
+
+/** What one XIAN costs, and on which network in which currency; null could not be loaded. */
+let xianPrice: { key: string; price: number | null } | null = null;
+
+function priceKey(): string {
+  const preset = currentState?.networkPresets.find(({ id }) => id === currentState?.activeNetworkId);
+  return JSON.stringify([preset?.id, preset?.rpcUrl, preset?.dollarToken, loadCurrency().currency]);
+}
+
+async function loadXianPrice(): Promise<void> {
+  const key = priceKey();
+  const price = await sendRuntimeMessage<number>({ type: "wallet_get_xian_price", currency: loadCurrency().currency });
+  if (priceKey() === key) xianPrice = { key, price };
+}
+
+/** Follows the price while the user wants to see it. Without one, the balance goes back to XIAN. */
+async function refreshXianPrice(): Promise<void> {
+  if (!loadCurrency().shown) return;
+  const key = priceKey();
+  const before = JSON.stringify(xianPrice);
+  await loadXianPrice().catch(() => {
+    if (priceKey() === key) xianPrice = { key, price: null };
+  });
+  if (JSON.stringify(xianPrice) !== before) renderPassiveWalletDataUpdate();
+}
+
+/** The balance in the user's currency while they want to see it so; null shows XIAN. */
+function fiatBalance(balance: string | null): string | null {
+  const { currency, shown } = loadCurrency();
+  if (!shown) return null;
+  if (xianPrice?.key !== priceKey()) return "…";
+  return xianPrice.price === null ? null : `≈ ${formatFiat(balance, xianPrice.price, currency)}`;
 }
 
 /** The name and picture of the account in use, as far as the network knows them. */
@@ -1868,6 +1906,8 @@ function renderHomeTab(state: PopupRuntimeState): string {
     stakeToFetch,
     upgrade,
     profile: accountProfile,
+    currency: loadCurrency().currency,
+    fiat: fiatBalance(balance),
     swap: { status: dexAvailabilityStatus, reason: dexAvailabilityError }
   });
 }
@@ -3102,6 +3142,7 @@ function renderSettings(state: PopupRuntimeState): string {
         networkName: state.activeNetworkName ?? "Unknown",
         networkStatus: state.networkStatus,
         explorerUrl: state.dashboardUrl ? `${state.dashboardUrl.replace(/\/+$/, "")}/explorer` : null,
+        currency: loadCurrency().currency,
         theme: loadTheme(),
         shellMode: state.shellMode,
         version: chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version
@@ -3123,6 +3164,8 @@ function renderSettings(state: PopupRuntimeState): string {
       return renderHybridPage(state.publicKey ?? "");
     case "networks":
       return networkDraft ? renderNetworkForm(networkDraft) : renderNetworksPage(state);
+    case "currency":
+      return renderCurrencyPage(loadCurrency().currency);
     case "appearance":
       return renderSettingsPage("appearance", renderChoices(THEME_LABELS, loadTheme(), "data-theme-choice", THEME_ICONS));
     case "window":
@@ -3338,6 +3381,18 @@ function bindHome(state: PopupRuntimeState): void {
     void withErrorFlash(async () => {
       await navigator.clipboard.writeText(await checkedReceiveAddress());
       setFlash("Address copied.", "success");
+    });
+  });
+  onClick("[data-toggle-currency]", () => {
+    void withErrorFlash(async () => {
+      if (fiatBalance(null) !== null) {
+        saveCurrency({ shown: false });
+      } else {
+        await loadXianPrice();
+        saveCurrency({ shown: true });
+      }
+      clearFlash();
+      render(currentState);
     });
   });
   onClick("[data-show-receive]", () => {
@@ -3998,6 +4053,7 @@ function bindNetworks(state: PopupRuntimeState): void {
       chainId: value("#network-chain-id") || undefined,
       rpcUrl: value("#network-rpc-url"),
       dashboardUrl: value("#network-dashboard-url") || undefined,
+      dollarToken: value("#network-dollar-token") || undefined,
       allowInsecureHttp: checked("#network-allow-insecure-http"),
       makeActive: checked("#network-make-active")
     });
@@ -4047,6 +4103,11 @@ function bindPreferences(state: PopupRuntimeState): void {
       autoLockEnabled = enabled;
       render(currentState);
     });
+  });
+  onClick("[data-currency-choice]", (row) => {
+    saveCurrency({ currency: row.dataset.currencyChoice as FiatCurrency });
+    render(state);
+    void refreshXianPrice();
   });
   onClick("[data-theme-choice]", (row) => {
     saveTheme(row.dataset.themeChoice as Theme);

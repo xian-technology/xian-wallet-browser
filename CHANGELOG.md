@@ -40,6 +40,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
   the safer way, because all other accounts of the same words stay open.
 - If the keys of an account were changed in another wallet, the page that says so opens the
   backup file at once. The account keeps its name and its place.
+- Click the XIAN balance to see it in dollars, euros or one of 12 other currencies, as in the
+  phone wallet. Choose the currency under **Settings, Currency** and set the dollar token
+  under **Settings, Networks**. Until you do, the wallet asks nobody for a price.
 
 ### Changed
 
@@ -55,6 +58,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- Editing a network keeps the mark that it only takes new accounts, and restoring a backup
+  of the phone wallet keeps the dollar token of its networks.
 - When the browser stopped the wallet in the middle of a send or a swap, the page showed a
   technical message and the same button again. It now opens Activity, where the payment is
   listed from the moment it goes out.

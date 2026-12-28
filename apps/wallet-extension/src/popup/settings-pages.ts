@@ -1,3 +1,4 @@
+import { FIAT_CURRENCIES, type FiatCurrency } from "@xian-tech/client";
 import { MIN_WALLET_PASSWORD_LENGTH, type PopupState } from "@xian-tech/wallet-core";
 
 import { renderAccountSeal } from "../shared/account-seal";
@@ -30,6 +31,7 @@ export interface NetworkDraft {
   chainId: string;
   rpcUrl: string;
   dashboardUrl: string;
+  dollarToken: string;
   allowInsecureHttp: boolean;
   makeActive: boolean;
 }
@@ -173,6 +175,11 @@ export function renderNetworkForm(draft: NetworkDraft): string {
         Dashboard URL
         <input id="network-dashboard-url" class="mono" value="${escapeAttribute(draft.dashboardUrl)}" placeholder="Optional, for the block explorer" spellcheck="false" />
       </label>
+      <label>
+        Dollar token
+        <input id="network-dollar-token" class="mono" value="${escapeAttribute(draft.dollarToken)}" placeholder="Optional, e.g. con_usd" spellcheck="false" />
+        <span class="hint">The contract of a token worth one US dollar. Its DEX pool with XIAN gives the price of your balance, so only use a token you trust.</span>
+      </label>
       <label class="check">
         <input id="network-allow-insecure-http" type="checkbox" ${draft.allowInsecureHttp ? "checked" : ""} />
         <span>Allow HTTP data transfers</span>
@@ -188,6 +195,24 @@ export function renderNetworkForm(draft: NetworkDraft): string {
       </footer>
     </form>
   `;
+}
+
+export function renderCurrencyPage(current: FiatCurrency): string {
+  const rows = (Object.keys(FIAT_CURRENCIES) as FiatCurrency[]).map((currency) =>
+    renderRow({
+      title: FIAT_CURRENCIES[currency].name,
+      note: currency,
+      endHtml: currency === current ? `<span class="row-check">${ICONS.check}</span>` : "",
+      attributes: { "data-currency-choice": currency, "aria-pressed": String(currency === current) }
+    })
+  );
+  return renderSettingsPage(
+    "currency",
+    `
+      <p class="lead">Click your balance on the home page to see it in this currency. The price comes from the DEX of your network, exchange rates from frankfurter.dev.</p>
+      ${renderGroup(rows.join(""))}
+    `
+  );
 }
 
 const SECRET_TEXT = {

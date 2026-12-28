@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { ACCOUNT_TEXT, AccountUpgradeVault, MasterAccountTransitionDraft, UpgradeError, XianAccount, accountWith, askNetwork, canonicalAccountJson, exportAccountMaster, freePlace, missingAddressText, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, upgradeNotice, withNetworkFacts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
+import { ACCOUNT_TEXT, AccountUpgradeVault, FiatProblem, MasterAccountTransitionDraft, UpgradeError, XianAccount, accountWith, askNetwork, canonicalAccountJson, exportAccountMaster, freePlace, loadDollarRate, loadXianDollars, missingAddressText, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, upgradeNotice, withNetworkFacts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type FiatCurrency, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -918,6 +918,7 @@ function normalizePresetInputValue(
       trimOptionalString(fallback.dashboardUrl),
     allowInsecureHttp,
     builtin: preset.builtin ?? fallback.builtin,
+    dollarToken: trimOptionalString(preset.dollarToken),
     ...(preset.strictAccounts === true ? { strictAccounts: true } : {})
   };
 }
@@ -2536,8 +2537,10 @@ export class WalletController {
         chainId: sanitized.chainId,
         rpcUrl: sanitized.rpcUrl,
         dashboardUrl: sanitized.dashboardUrl,
+        dollarToken: sanitized.dollarToken,
         allowInsecureHttp: sanitized.allowInsecureHttp,
-        builtin: false
+        builtin: false,
+        strictAccounts: existingPreset?.strictAccounts
       },
       {
         id: presetId,
@@ -3528,7 +3531,6 @@ export class WalletController {
       assetNetworkStates: state?.assetNetworkStates ?? {},
       detectedAssets: [],
       assetBalances: {},
-      assetFiatValues: {},
       connectedOrigins: state?.connectedOrigins ?? [],
       trustedDappPolicies: state?.trustedDappPolicies ?? [],
       connectedDappMetadata: state?.connectedDappMetadata ?? {},
@@ -3759,6 +3761,25 @@ export class WalletController {
   async getStakeToFetch(): Promise<string | null> {
     const { client, account } = await this.accountReader();
     return stakeToFetch(client, account);
+  }
+
+  /** What one XIAN costs in the currency, by the DEX of the network. */
+  async getXianPrice(currency: FiatCurrency): Promise<number> {
+    const state = this.requireStoredWallet(await this.loadWalletState());
+    const { dollarToken, builtin } = this.activeNetworkPreset(state);
+    if (!dollarToken) {
+      throw new FiatProblem(builtin
+        ? `This network has no dollar token. To see ${currency}, add a network with one in Settings → Networks.`
+        : `To see ${currency}, set a dollar token for this network in Settings → Networks.`);
+    }
+    const client = this.currentClient(state);
+    const node = { getState: (contract: string, variable: string, keys?: string[]) => client.getState!(contract, variable, keys) };
+    try {
+      const [dollars, rate] = await Promise.all([loadXianDollars(node, dollarToken), loadDollarRate(currency)]);
+      return dollars * rate;
+    } catch (error) {
+      throw error instanceof FiatProblem ? error : new FiatProblem("The price of XIAN could not be loaded.");
+    }
   }
 
   /** The active account and a client that reads names, stakes and past events. */
@@ -4515,6 +4536,7 @@ export class WalletController {
         trimOptionalString(input.expectedChainId) ?? activePreset.chainId,
       rpcUrl: input.rpcUrl.trim() || DEFAULT_RPC_URL,
       dashboardUrl: input.dashboardUrl?.trim() || DEFAULT_DASHBOARD_URL,
+      dollarToken: activePreset.dollarToken,
       allowInsecureHttp: input.allowInsecureHttp === true,
       makeActive: true
     }));

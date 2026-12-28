@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { prepareTransaction, TokenNotFoundError, TransportError, TxTimeoutError, verifyXianMessage, XianClient } from "@xian-tech/client";
 
@@ -1941,6 +1941,72 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(JSON.parse(JSON.stringify(staking))).toEqual(staking);
     await expect(controller.getStakingRewards()).resolves.toBe("3");
     await expect(controller.getStakeToFetch()).resolves.toBe("2.5");
+  });
+
+  describe("the price of XIAN", () => {
+    const EVERY_STATE: Record<string, unknown> = {
+      "toks_to_pair:con_usd:currency": 7, "pairs:7:reserve0": { __fixed__: "500" }, "pairs:7:reserve1": { __fixed__: "2000" }
+    };
+    const priced = async (states: Record<string, unknown> | "offline", dollarToken?: string) => {
+      const client = Object.assign(createClient(), {
+        getState: vi.fn(async (_contract: string, variable: string, keys: string[]): Promise<unknown> => {
+          if (states === "offline") throw new Error("fetch failed");
+          return states[[variable, ...keys].join(":")] ?? null;
+        })
+      });
+      const controller = new WalletController({
+        wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+        version: "0.1.0-test",
+        store: createStore(),
+        createClient: () => client as unknown as WalletNetworkClient
+      });
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+      await controller.saveNetworkPreset({ name: "mine", rpcUrl: "http://127.0.0.1:1", dollarToken, makeActive: true });
+      return controller;
+    };
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("comes from the pool with the dollar token of the network, times the exchange rate", async () => {
+      const fetchRate = vi.fn(async () => ({ ok: true, json: async () => ({ rates: { EUR: 0.5 } }) }));
+      vi.stubGlobal("fetch", fetchRate);
+      const controller = await priced(EVERY_STATE, " con_usd ");
+      await expect(controller.getXianPrice("USD")).resolves.toBe(0.25);
+      expect(fetchRate).not.toHaveBeenCalled();
+      await expect(controller.getXianPrice("EUR")).resolves.toBe(0.125);
+    });
+
+    it.each([
+      ["no dollar token", EVERY_STATE, undefined, "To see USD, set a dollar token for this network in Settings → Networks."],
+      ["no pool", {}, "con_usd", "There is no price for XIAN on this network yet."],
+      ["no answer", "offline" as const, "con_usd", "The price of XIAN could not be loaded."]
+    ])("says what is missing: %s", async (_, states, dollarToken, message) => {
+      await expect((await priced(states, dollarToken)).getXianPrice("USD")).rejects.toThrow(message);
+    });
+
+    it("sends the user of the built-in network, which can't be edited, to a new one", async () => {
+      const controller = await priced(EVERY_STATE, "con_usd");
+      await controller.switchNetwork("local-node");
+      await expect(controller.getXianPrice("USD")).rejects.toThrow("add a network with one in Settings → Networks.");
+    });
+  });
+
+  it("keeps what a network says about accounts when it is edited", async () => {
+    const store = createStore();
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "0.1.0-test",
+      store,
+      createClient: () => createClient() as unknown as WalletNetworkClient
+    });
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+    await controller.saveNetworkPreset({ id: "mine", name: "mine", rpcUrl: "http://127.0.0.1:1", dollarToken: "con_usd" });
+    const saved = async () => (await store.loadState())!.networkPresets.find(({ id }) => id === "mine")!;
+    const state = (await store.loadState())!;
+    await store.saveState({ ...state, networkPresets: state.networkPresets.map((preset) => preset.id === "mine" ? { ...preset, strictAccounts: true } : preset) });
+
+    await controller.saveNetworkPreset({ id: "mine", name: "ours", rpcUrl: "http://127.0.0.1:1", dollarToken: "" });
+    expect(await saved()).toMatchObject({ name: "ours", strictAccounts: true });
+    expect((await saved()).dollarToken).toBeUndefined();
   });
 
   it("reads what the owner of a name needs", async () => {
