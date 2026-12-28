@@ -6,6 +6,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+## 0.7.2 - 2026-12-28
+
 ### Fixed
 
 - Home no longer jumps every few seconds while the network cannot be reached.
