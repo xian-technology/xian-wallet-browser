@@ -55,6 +55,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- Staking on a slow node stopped after its first step with "Your balance or the network fee
+  is unknown". The wallet forgot the balance it had while it read it again.
 - A wallet that stays open, for example in the side panel, reads the balances every 30
   seconds. Before, a network without a dashboard address never showed what came in.
 - The wallet no longer calls the recovery phrase the only way back. An account with new

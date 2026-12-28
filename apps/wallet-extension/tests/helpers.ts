@@ -275,6 +275,8 @@ function simulationValue(
   options?: {
     chiEstimate?: number | null;
     balances?: Record<string, string>;
+  /** How long the node takes for a balance of XIAN. */
+  balanceDelayMs?: number;
     simulationFailure?: string;
     names?: MockNames;
     staking?: MockChain;
@@ -463,7 +465,7 @@ export async function startMockRpcServer(options?: {
           const old = options?.oldAddresses, holds = !old || old.includes(queryPath.slice("/get/currency.balances:".length));
           const balance = holds ? options?.balances?.currency : undefined;
           const value = balance === undefined ? "AA==" : base64(balance);
-          json(response, 200, { result: { response: { code: 0, info: "decimal", value } } });
+          setTimeout(() => json(response, 200, { result: { response: { code: 0, info: "decimal", value } } }), options?.balanceDelayMs ?? 0);
           return;
         }
         const term = options?.names && queryPath.startsWith("/get/con_nameservice.") ? NAME_TERMS[queryPath.slice("/get/con_nameservice.".length)] : undefined;

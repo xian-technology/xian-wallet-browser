@@ -1115,6 +1115,10 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
   if (activityContextChanged) {
     resetActivityState();
   }
+  // The state comes without balances. What is known stays until they are read again: a page may be in the middle of a step.
+  if (currentState && !contextChanged && currentState.publicKey === state.publicKey) {
+    state.assetBalances = currentState.assetBalances;
+  }
   currentState = state;
   if (state.unlocked && !contactsLoaded) {
     contacts = await sendRuntimeMessage<Contact[]>({ type: "contacts_get" });

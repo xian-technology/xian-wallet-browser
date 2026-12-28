@@ -86,6 +86,25 @@ test("stakes, collects, takes out, and is reminded to move it to the wallet", as
   }
 });
 
+test("goes on to the second step while the balances are read again", async () => {
+  const wallet = await open({ balanceDelayMs: 2_000 });
+  const { popup, node } = wallet;
+  try {
+    await openSettings(popup, "Staking");
+    await click(popup, "Stake XIAN");
+    await click(popup, /^Berlin/);
+    await click(popup, /^Stake here/);
+    await expect(popup.locator("#stake-form")).toContainText("You can stake up to 971 XIAN");
+    await popup.locator("#stake-amount").fill("100");
+    await click(popup, "Next");
+    await click(popup, "Allow this amount");
+    await expect(popup.locator(".page")).toContainText("Step 2 of 2");
+    expect(functions(node)).toEqual(["approve"]);
+  } finally {
+    await wallet.close();
+  }
+});
+
 test("a popup that closes while it sends does not send twice", async () => {
   const wallet = await open();
   const { popup, node, chain, context, extensionId } = wallet;
