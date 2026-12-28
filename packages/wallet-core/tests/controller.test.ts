@@ -3656,10 +3656,9 @@ describe("approval execution recovery", () => {
       if (request.waitForTx) throw new TxTimeoutError("receipt not yet available");
       return send(request);
     });
+    let recorded: unknown[] = [];
     const wait = vi.fn(async () => {
-      expect(options.recordTransactionActivity).toHaveBeenCalledWith(expect.objectContaining({
-        txHash: "TX", status: "accepted"
-      }));
+      recorded = options.recordTransactionActivity.mock.calls.flat();
       throw new TxTimeoutError("receipt not yet available");
     });
     client.waitForTx = wait;
@@ -3670,6 +3669,7 @@ describe("approval execution recovery", () => {
       status: "fulfilled", result: { txHash: "TX", admission: "accepted", finalized: false }
     });
     expect(wait).toHaveBeenCalledExactlyOnceWith("TX", { timeoutMs: 200, pollIntervalMs: 50 });
+    expect(recorded).toContainEqual(expect.objectContaining({ txHash: "TX", status: "accepted" }));
   });
 
   it.each(["approve", "reject", "dismiss"])("claims once when approve races with %s", async (action) => {
@@ -3685,15 +3685,17 @@ describe("approval execution recovery", () => {
   it("persists prepared identity before submission and returns the pending hash after a lost reply", async () => {
     const { controller, client, store, options } = await pendingSendApproval();
     const secondController = new WalletController(options);
+    // An error in here counts as a lost answer, also one of an expectation: so they come afterwards.
+    let execution: unknown, meanwhile: unknown;
     client.sendTx = vi.fn(async (request) => {
       await request.onPreparedTransaction!({ txHash: "KNOWN-HASH", json: "signed-json", rpcHex: "hex" });
-      expect((await store.loadRequestState("send-request"))?.execution).toMatchObject({
-        txHash: "KNOWN-HASH"
-      });
-      expect(await secondController.getProviderRequestStatus("send-request")).toMatchObject({ status: "pending" });
+      execution = (await store.loadRequestState("send-request"))?.execution;
+      meanwhile = await secondController.getProviderRequestStatus("send-request");
       throw new TransportError("response lost");
     });
     await controller.resolveApproval("send", true);
+    expect(execution).toMatchObject({ txHash: "KNOWN-HASH" });
+    expect(meanwhile).toMatchObject({ status: "pending" });
     expect(await controller.getProviderRequestStatus("send-request")).toMatchObject({
       status: "fulfilled", result: { status: "pending", txHash: "KNOWN-HASH", admission: "unknown", finalized: false }
     });
@@ -4152,10 +4154,9 @@ describe("wallet session cancellation", () => {
     it("keeps a direct wallet send's admitted hash when the receipt wait expires", async () => {
       const base = createClient();
       const recordActivity = vi.fn(async () => undefined);
+      let recorded: unknown[] = [];
       const waitForTx = vi.fn(async () => {
-        expect(recordActivity).toHaveBeenCalledWith(expect.objectContaining({
-          txHash: expect.stringMatching(/^[a-f0-9]{64}$/i), status: "accepted"
-        }));
+        recorded = recordActivity.mock.calls.flat();
         throw new TxTimeoutError("receipt not yet available");
       });
       const client = {
@@ -4177,6 +4178,9 @@ describe("wallet session cancellation", () => {
       expect(waitForTx).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[a-f0-9]{64}$/i), {
         timeoutMs: undefined, pollIntervalMs: undefined
       });
+      expect(recorded).toContainEqual(expect.objectContaining({
+        txHash: expect.stringMatching(/^[a-f0-9]{64}$/i), status: "accepted"
+      }));
     });
 
     // The simulator answers a failing call with status 1 and its chi; sending

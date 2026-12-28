@@ -102,6 +102,13 @@ describe("wallet-extension storage", () => {
     await expect(reserveSendNonce(otherChain, "REPLACEMENT")).resolves.toBe(false);
   });
 
+  it("frees the nonce of a refused send at once", async () => {
+    const key = JSON.stringify(["local", "alice", "7"]);
+    await reserveSendNonce(key, "REFUSED");
+    await releaseSendNonce(key, "REFUSED");
+    await expect(reserveSendNonce(key, "AGAIN")).resolves.toBe(true);
+  });
+
   it("frees the nonce of a send that no node can still hold", async () => {
     vi.useFakeTimers();
     try {
