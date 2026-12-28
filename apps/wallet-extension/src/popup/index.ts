@@ -1754,11 +1754,30 @@ function render(state: PopupRuntimeState | null): void {
 
 /** Draws the page again without losing what the user typed into it. */
 function renderKeepingInput(state = currentState): void {
+  if (press) {
+    press.redraw = true;
+    return;
+  }
   const restore = keepForm(root);
   render(state);
   restore();
   // Details that are open again make the page long enough to scroll to where it was.
   restoreScroll();
+}
+
+/** A held button. The page keeps its elements until it is released: a new one under the pointer gets no click. */
+let press: { redraw: boolean } | null = null;
+
+function watchPress(): void {
+  const release = (): void => {
+    const redraw = press?.redraw;
+    press = null;
+    // The click comes first.
+    if (redraw) setTimeout(() => renderKeepingInput());
+  };
+  window.addEventListener("pointerdown", (event) => { if (event.button === 0) press = { redraw: false }; }, true);
+  // A menu or another window can take the release.
+  for (const type of ["pointerup", "pointercancel", "contextmenu", "blur"]) window.addEventListener(type, release, true);
 }
 
 /** The pages without the wallet's frame: first run, the new phrase, the lock. */
@@ -4327,6 +4346,7 @@ window.addEventListener("beforeunload", () => {
 
 root.innerHTML = renderLoadingScreen();
 bindOverlayDismissal();
+watchPress();
 
 async function initializePopup(): Promise<void> {
   try {

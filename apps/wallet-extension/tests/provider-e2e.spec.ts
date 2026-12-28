@@ -1229,6 +1229,40 @@ test("keeps what is typed while wallet data refreshes", async () => {
   }
 });
 
+test("a click works while wallet data refreshes", async () => {
+  const balances = { currency: "100" };
+  const rpc = await startMockRpcServer({ balances });
+  const { context, extensionId, userDataDir } = await launchExtension();
+
+  try {
+    const popup = await openExtensionPage(context, extensionId, "popup.html");
+    await createWalletInPopup(popup, "correct horse battery", rpc);
+    await expect(popup.locator(".hero-balance")).toContainText("100");
+
+    await popup.getByRole("button", { name: "Receive", exact: true }).hover();
+    await popup.mouse.down();
+    await popup.locator("[data-refresh]").evaluate((button: HTMLElement) => button.click());
+    await expect(popup.getByText("Data refreshed.")).toBeVisible();
+    await popup.mouse.up();
+    await expect(popup.getByRole("heading", { name: "Your Xian address" })).toBeVisible();
+
+    // What came in meanwhile is shown after the click.
+    balances.currency = "250";
+    await popup.getByRole("button", { name: "Back", exact: true }).click();
+    await popup.locator("[data-refresh]").hover();
+    await popup.mouse.down();
+    await popup.locator("[data-refresh]").evaluate((button: HTMLElement) => button.click());
+    await popup.waitForTimeout(500);
+    await expect(popup.locator(".hero-balance")).toContainText("100");
+    await popup.mouse.move(5, 300);
+    await popup.mouse.up();
+    await expect(popup.locator(".hero-balance")).toContainText("250");
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
 test("reminds of an unsaved recovery phrase until it is saved", async () => {
   const { context, extensionId, userDataDir } = await launchExtension();
 

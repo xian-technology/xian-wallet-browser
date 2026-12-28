@@ -6,6 +6,10 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+### Fixed
+
+- A click no longer gets lost when new data arrives while the mouse button is down.
+
 ## 0.7.1 - 2026-12-28
 
 ### Changed
