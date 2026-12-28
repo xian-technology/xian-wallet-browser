@@ -15,6 +15,7 @@ import {
 
 import {
   type PopupRuntimeState,
+  LostAnswerError,
   popupStateBanner,
   sendRuntimeMessage,
   type WalletAssetBalanceRuntimeResult,
@@ -3075,8 +3076,7 @@ async function handleTradeSend(state: PopupRuntimeState): Promise<void> {
     if (await reconcileLockedState()) {
       return;
     }
-    setFlash(formatError(error), "danger");
-    render(currentState?.unlocked ? currentState : notificationState);
+    reportFailedSend(currentState?.unlocked ? currentState : notificationState, error, resetTradeForm);
   }
 }
 
@@ -3685,6 +3685,18 @@ function bindSendReview(state: PopupRuntimeState): void {
   onClick("[data-send-tx]", () => void sendReviewedTransaction(state));
 }
 
+/** Without an answer the payment may have gone out: the user gets to see the activity, not the same button again. */
+function reportFailedSend(state: PopupRuntimeState, error: unknown, resetForm: () => void): void {
+  if (!(error instanceof LostAnswerError)) {
+    setFlash(formatError(error), "danger");
+    render(state);
+    return;
+  }
+  resetForm();
+  setFlash(error.message, "warning", { durationMs: 15_000 });
+  setActiveTab("activity");
+}
+
 async function sendReviewedTransaction(state: PopupRuntimeState): Promise<void> {
   if (!sendParsedKwargs || !sendReviewedContext) {
     return;
@@ -3723,8 +3735,7 @@ async function sendReviewedTransaction(state: PopupRuntimeState): Promise<void> 
     if (await reconcileLockedState()) {
       return;
     }
-    setFlash(formatError(error), "danger");
-    render(currentState?.unlocked ? currentState : state);
+    reportFailedSend(currentState?.unlocked ? currentState : state, error, resetSendState);
   }
 }
 

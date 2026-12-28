@@ -2930,7 +2930,15 @@ export class WalletController {
   ): Promise<TransactionSubmission> {
     const client = this.currentClient(state);
     const waitForReceipt = options.waitForTx && client.waitForTx?.bind(client);
-    const submission = await submit(waitForReceipt ? { ...options, waitForTx: false } : options);
+    const submission = await submit({
+      ...options,
+      ...(waitForReceipt ? { waitForTx: false } : {}),
+      onPreparedTransaction: async (prepared) => {
+        await options.onPreparedTransaction?.(prepared);
+        // Before it goes out: the browser can end the wallet before the answer comes.
+        await this.reportTransactionActivity(state, { txHash: prepared.txHash, status: "pending", success: false, call });
+      }
+    });
     await this.recordSubmissionActivity(state, call, submission);
     const { txHash } = submission;
     if (!waitForReceipt || rejectedSubmission(submission) || submission.finalized || !txHash) {

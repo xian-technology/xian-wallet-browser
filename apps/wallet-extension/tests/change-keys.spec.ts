@@ -1,7 +1,7 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { XianAccount, XianClient } from "@xian-tech/client";
 
-import { cleanupExtension, launchExtension, openExtensionPage, sendRuntimeMessage, startMockRpcServer } from "./helpers";
+import { cleanupExtension, launchExtension, openExtensionPage, sendRuntimeMessage, startMockRpcServer, stopBackground } from "./helpers";
 
 const PHRASE = "legal winner thank year wave sausage worth useful legal winner thank yellow";
 const PASSWORD = "wallet password", FILE_PASSWORD = "password of the file";
@@ -34,14 +34,6 @@ async function send(popup: Page): Promise<void> {
   await button(popup, "Review").click();
   await button(popup, "Send Transaction").click();
   await expect(popup.locator(".flash-toast")).toContainText("Transaction finalized.");
-}
-
-/** The browser ends the background of an extension whenever it is idle. */
-async function stopBackground(context: BrowserContext, page: Page): Promise<void> {
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("ServiceWorker.enable");
-  await cdp.send("ServiceWorker.stopAllWorkers");
-  await cdp.detach();
 }
 
 async function chooseFile(page: Page, file: string, password: string): Promise<void> {

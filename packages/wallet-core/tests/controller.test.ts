@@ -206,10 +206,10 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(store.current()).not.toBeNull();
   });
 
-  it("returns a pre-CheckTx refusal without recording a pending transaction for the echoed hash", async () => {
+  it("returns a pre-CheckTx refusal and does not leave its transaction pending in the journal", async () => {
     const store = createStore();
     const client = createClient();
-    const recordTransactionActivity = vi.fn(async () => undefined);
+    const recordTransactionActivity = vi.fn(async (_activity: WalletTransactionActivity) => undefined);
     const refusal = {
       submitted: false, admission: "unknown", finalized: false, txHash: "HASH", mode: "checktx",
       nonce: 7, chiSupplied: 500, response: {}, message: "mempool is full"
@@ -225,13 +225,15 @@ describe("@xian-tech/wallet-core controller", () => {
       reviewedContext: signingContextForPopup(await controller.getPopupState()),
       contract: "currency", function: "transfer", kwargs: { to: "bob", amount: 1 }, chi: 500
     })).resolves.toMatchObject({ ...refusal, txHash: expect.stringMatching(/^[a-f0-9]{64}$/i) });
-    expect(recordTransactionActivity).not.toHaveBeenCalled();
+    expect(recordTransactionActivity.mock.calls.map(([{ status, success, message }]) => [status, success, message])).toEqual([
+      ["pending", false, undefined], ["rejected", false, refusal.message]
+    ]);
   });
 
   it.each(["popup", "provider"])("keeps the original account and network for a %s send that finishes after a switch", async (source) => {
     const store = createStore();
     const client = createClient();
-    const recordTransactionActivity = vi.fn(async () => {
+    const recordTransactionActivity = vi.fn(async (_activity: WalletTransactionActivity) => {
       if (source === "provider") throw new Error("local storage is full");
     });
     const controller = new WalletController({
@@ -266,21 +268,24 @@ describe("@xian-tech/wallet-core controller", () => {
     })();
 
     await started;
+    // The browser can end the wallet from here on: the journal already has what may have gone out.
+    const txHash = prepareTransaction(vi.mocked(client.broadcastTx).mock.calls[0]![0], "xian_vm_v2").txHash;
+    const entry = {
+      scope: { publicKey: original.publicKey, activeNetworkId: original.activeNetworkId, rpcUrl: original.rpcUrl },
+      txHash,
+      call: expect.objectContaining({ contract: call.contract, function: call.function, kwargs: call.kwargs })
+    };
+    expect(recordTransactionActivity.mock.calls).toEqual([[{ ...entry, status: "pending", success: false }]]);
     await controller.switchAccount(secondary.activeAccountIndex);
     await controller.switchNetwork("other");
     finish();
-    const txHash = prepareTransaction(vi.mocked(client.broadcastTx).mock.calls[0]![0], "xian_vm_v2").txHash;
     await expect(sending).resolves.toMatchObject(source === "popup"
       ? { txHash }
       : { status: "fulfilled", result: { txHash } });
 
     expect(store.current()).toMatchObject({ activeNetworkId: "other", publicKey: secondary.publicKey });
-    expect(recordTransactionActivity).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      scope: { publicKey: original.publicKey, activeNetworkId: original.activeNetworkId, rpcUrl: original.rpcUrl },
-      txHash,
-      status: "accepted",
-      call: expect.objectContaining({ contract: call.contract, function: call.function, kwargs: call.kwargs })
-    }));
+    expect(recordTransactionActivity).toHaveBeenCalledTimes(2);
+    expect(recordTransactionActivity).toHaveBeenLastCalledWith(expect.objectContaining({ ...entry, status: "accepted" }));
   });
 
   it("does not substitute an account switched during direct-send context verification", async () => {
@@ -4783,9 +4788,8 @@ describe("private payment fee policy", () => {
 
     await controller.sendDirectTransaction({ ...call, chi: 2000, reviewedContext });
 
-    expect(recordTransactionActivity).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      call: { contract: call.contract, function: call.function, kwargs: {} }
-    }));
+    const recorded = expect.objectContaining({ call: { contract: call.contract, function: call.function, kwargs: {} } });
+    expect(recordTransactionActivity.mock.calls).toEqual([[recorded], [recorded]]);
   });
 
   it("says that an account from the old network needs new keys before anything private is prepared", async () => {

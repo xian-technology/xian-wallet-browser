@@ -55,6 +55,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- When the browser stopped the wallet in the middle of a send or a swap, the page showed a
+  technical message and the same button again. It now opens Activity, where the payment is
+  listed from the moment it goes out.
 - Staking on a slow node stopped after its first step with "Your balance or the network fee
   is unknown". The wallet forgot the balance it had while it read it again.
 - A wallet that stays open, for example in the side panel, reads the balances every 30

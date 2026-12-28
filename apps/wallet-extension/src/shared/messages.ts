@@ -488,13 +488,21 @@ export function fail(error: unknown): RuntimeFailure {
   return { ok: false, error: serializeError(error) };
 }
 
+/** The browser ended the background before it answered: what was asked for may have been done. */
+export class LostAnswerError extends Error {
+  constructor() {
+    super("The browser stopped the wallet before it answered. It may have gone through all the same: look at Activity before you try again.");
+  }
+}
+
 export async function sendRuntimeMessage<T>(
   message: RuntimeMessage
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     chrome.runtime.sendMessage(message, (response: RuntimeResponse<T>) => {
       if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
+        const { message = "" } = chrome.runtime.lastError;
+        reject(/closed before a response/.test(message) ? new LostAnswerError() : new Error(message));
         return;
       }
       if (!response) {

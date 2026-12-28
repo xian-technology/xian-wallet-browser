@@ -10,7 +10,8 @@ import {
   startDappServer,
   startMockRpcServer,
   waitForApprovalPage,
-  waitForInjectedProvider
+  waitForInjectedProvider,
+  stopBackground
 } from "./helpers";
 
 const KEY = "11".repeat(32);
@@ -37,14 +38,6 @@ async function importOld(popup: Page, rpcUrl: string, secret: { key: string } | 
     type: "wallet_update_settings", networkName: "Xian", expectedChainId: await new XianClient({ rpcUrl }).getChainId(), rpcUrl, dashboardUrl: rpcUrl
   });
   await popup.reload();
-}
-
-/** The browser ends the background of an extension whenever it is idle. */
-async function stopBackground(context: BrowserContext, page: Page): Promise<void> {
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("ServiceWorker.enable");
-  await cdp.send("ServiceWorker.stopAllWorkers");
-  await cdp.detach();
 }
 
 async function openProtectPage(context: BrowserContext, popup: Page): Promise<Page> {

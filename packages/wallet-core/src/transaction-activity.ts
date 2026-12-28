@@ -16,12 +16,11 @@ export function activityFromSubmission(
   call: WalletActivityCall,
   result: TransactionSubmission
 ): TransactionActivity | null {
-  // An RPC refusal can echo the hash without establishing a submission to track.
-  if (!result.submitted && !result.finalized) return null;
   const { txHash: receiptHash, success, message, execution } = result.receipt ?? {};
   const txHash = (result.txHash ?? receiptHash)?.trim();
   if (!txHash) return null;
-  const status = transactionActivityStatus(result);
+  // A node that refuses a transaction does not always say so in `admission`.
+  const status = !result.submitted && !result.finalized ? "rejected" : transactionActivityStatus(result);
   return {
     txHash,
     status,

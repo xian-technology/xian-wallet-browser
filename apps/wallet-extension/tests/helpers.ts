@@ -343,6 +343,8 @@ export async function startMockRpcServer(options?: {
   broadcastDeliverCode?: number;
   broadcastLog?: string;
   loseBroadcastAndReceipt?: boolean;
+  /** Takes transactions and never answers. */
+  holdBroadcast?: boolean;
 }) {
   const chainId = options?.chainId ?? "xian-local";
   const nextNonce = options?.nextNonce ?? 7;
@@ -372,6 +374,7 @@ export async function startMockRpcServer(options?: {
           options?.staking?.apply(transaction);
           if (options?.names) applyNameTransaction(options.names, allowance, transaction);
           requests.push(`JSON-RPC ${rpc.method}`);
+          if (options?.holdBroadcast) return;
           if (options?.loseBroadcastAndReceipt) return json(response, 502, {});
           json(response, 200, { jsonrpc: "2.0", id: rpc.id, result: { hash, ...result } });
         };
@@ -588,6 +591,7 @@ export async function startMockRpcServer(options?: {
     url: `http://127.0.0.1:${address.port}`,
     async close(): Promise<void> {
       await new Promise<void>((resolve, reject) => {
+        server.closeAllConnections();
         server.close((error) => {
           if (error) {
             reject(error);
@@ -643,4 +647,12 @@ export async function startDappServer(htmlBody?: string) {
       });
     }
   };
+}
+
+/** The browser ends the background of an extension whenever it is idle. */
+export async function stopBackground(context: BrowserContext, page: Page): Promise<void> {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("ServiceWorker.enable");
+  await cdp.send("ServiceWorker.stopAllWorkers");
+  await cdp.detach();
 }
