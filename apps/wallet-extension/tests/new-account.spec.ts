@@ -68,6 +68,20 @@ test("an address made without a network can be shared, gets paid and pays", asyn
     const mnemonic = await sendRuntimeMessage<string>(popup, { type: "wallet_reveal_mnemonic", password: PASSWORD });
     const address = XianAccount.fromPhrase(mnemonic, 0).address;
 
+    // The wallet looks for the network again and again. The page stays still meanwhile.
+    await expect(popup.locator(".hero-balance.is-unknown")).toBeVisible();
+    const heights = await popup.evaluate(async () => {
+      const seen = new Set<number>(), look = () => seen.add(document.querySelector(".hero")!.getBoundingClientRect().height);
+      const observer = new MutationObserver(look);
+      observer.observe(document.body, { childList: true, subtree: true });
+      look();
+      document.querySelector<HTMLElement>("[data-refresh]")!.click();
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      observer.disconnect();
+      return [...seen];
+    });
+    expect(heights).toHaveLength(1);
+
     // The clipboard belongs to the person at this computer, so only what goes there is checked.
     const copied: string[] = [];
     await popup.exposeFunction("copied", (text: string) => { copied.push(text); });

@@ -1121,8 +1121,9 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
     resetActivityState();
   }
   // The state comes without balances. What is known stays until they are read again: a page may be in the middle of a step.
-  if (currentState && !contextChanged && currentState.publicKey === state.publicKey) {
-    state.assetBalances = currentState.assetBalances;
+  const readBefore = currentState?.unlocked === true && !contextChanged && currentState.publicKey === state.publicKey;
+  if (readBefore) {
+    state.assetBalances = currentState!.assetBalances;
   }
   currentState = state;
   if (state.unlocked && !contactsLoaded) {
@@ -1148,8 +1149,10 @@ async function applyPopupState(state: PopupRuntimeState): Promise<void> {
     contacts = [];
   }
 
+  // The placeholder has another height, so it only stands in for the first answer.
   balancesLoading =
     state.unlocked &&
+    (balancesLoading || !readBefore) &&
     (state.watchedAssets.length > 0 ||
       visibleDetectedAssets(state).length > 0);
   if (contextChanged) {

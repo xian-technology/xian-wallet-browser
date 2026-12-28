@@ -8,6 +8,7 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- Home no longer jumps every few seconds while the network cannot be reached.
 - A click no longer gets lost when new data arrives while the mouse button is down.
 
 ## 0.7.1 - 2026-12-28
