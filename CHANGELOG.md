@@ -29,10 +29,7 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - **Change keys works for every account**, in the same three steps. For an account with a backup
   file, the last step asks for that file. The wallet sends once and follows the change by itself.
 - Encrypted backup shows the export first. Replacing the wallet with a backup is folded away.
-
-### Removed
-
-- **Settings, Hybrid account keys**, the page with ten buttons. Two rare tasks on it are now only
+- **Settings, Hybrid account keys is gone**, the page with ten buttons. Two rare tasks on it are now only
   in the command line wallet: enrolling an address on test networks with older rules, and files that hold
   only recovery keys.
 
