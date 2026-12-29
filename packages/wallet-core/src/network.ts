@@ -40,7 +40,7 @@ export function assertRpcTransportAllowed(
     !isLoopbackHttpUrl(rpcUrl)
   ) {
     throw new Error(
-      "HTTP RPC URLs are disabled for this network. Enable HTTP data transfers only for endpoints you trust."
+      "This address starts with http://, so the connection is not encrypted. If you trust this node, turn on “Allow HTTP data transfers” in the settings of the network."
     );
   }
 }

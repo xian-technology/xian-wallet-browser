@@ -3456,7 +3456,7 @@ def private_helper():
         name: "LAN node",
         rpcUrl: "http://192.168.1.10:26657"
       })
-    ).rejects.toThrow("HTTP RPC URLs are disabled");
+    ).rejects.toThrow("turn on “Allow HTTP data transfers”");
 
     const updated = await controller.saveNetworkPreset({
       name: "LAN node",

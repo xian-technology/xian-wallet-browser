@@ -37,6 +37,7 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 - A network without a block explorer no longer links to one on your own computer.
 - Keys are not handed over anymore if the wallet is locked while it prepares the backup file.
+- The message about an address with `http://` says what is wrong and where to allow it.
 
 ## 0.7.2 - 2026-12-28
 

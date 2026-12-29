@@ -27,7 +27,7 @@ describe("@xian-tech/wallet-core network URL helpers", () => {
     expect(isLoopbackHttpUrl("http://[2001:db8::1]:26657")).toBe(false);
     expect(() =>
       assertRpcTransportAllowed("http://[2001:db8::1]:26657", false)
-    ).toThrow("HTTP RPC URLs are disabled");
+    ).toThrow("turn on “Allow HTTP data transfers”");
     expect(() =>
       assertRpcTransportAllowed("http://[2001:db8::1]:26657", true)
     ).not.toThrow();
