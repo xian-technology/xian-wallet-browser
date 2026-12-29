@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PENDING_SEND_MS } from "@xian-tech/wallet-core";
 import {
+  walletStorageConnectionsChanged,
   walletStorageSigningContextChanged,
   AUTO_LOCK_STORAGE_KEY,
   PREFERENCES_STORAGE_KEY,
@@ -683,5 +684,19 @@ describe("wallet page signing-context changes", () => {
     expect(walletStorageSigningContextChanged({ oldValue: { wallet }, newValue: { wallet, approvals: {} } })).toBe(false);
     expect(walletStorageSigningContextChanged({ newValue: { wallet } })).toBe(false);
     expect(walletStorageSigningContextChanged(null)).toBe(false);
+  });
+
+  it("tells when a site was connected, disconnected, or got or lost a rule", () => {
+    const site = "https://app.example", rule = { id: "p1", origin: site };
+    const connected = { ...wallet, connectedOrigins: [site], connectedDappMetadata: { [site]: { name: "App" } }, trustedDappPolicies: [rule] };
+    const changes = (next: object | null) => walletStorageConnectionsChanged({ oldValue: { wallet: connected }, newValue: { wallet: next } });
+    expect(changes({ ...connected, connectedOrigins: [] })).toBe(true);
+    expect(changes({ ...connected, connectedDappMetadata: { [site]: { name: "New name" } } })).toBe(true);
+    expect(changes({ ...connected, trustedDappPolicies: [] })).toBe(true);
+    // Counting the use of a rule happens with every call a site makes by itself.
+    expect(changes({ ...connected, trustedDappPolicies: [{ ...rule, lastUsedAt: 5 }], watchedAssets: [] })).toBe(false);
+    expect(changes(null)).toBe(true);
+    expect(walletStorageConnectionsChanged({ newValue: { wallet: connected } })).toBe(false);
+    expect(walletStorageConnectionsChanged(null)).toBe(false);
   });
 });

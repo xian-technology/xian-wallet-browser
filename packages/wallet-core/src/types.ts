@@ -163,6 +163,8 @@ export interface PopupState {
   chainId?: string;
   resolvedChainId?: string;
   configuredChainId?: string;
+  /** The chain of the active network as far as the wallet ever learned it, also while the node is away. */
+  knownChainId?: string;
   networkStatus: WalletNetworkStatus;
   activeNetworkId?: string;
   activeNetworkName?: string;

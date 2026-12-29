@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { ACCOUNT_TEXT, AccountUpgradeVault, FiatProblem, MasterAccountTransitionDraft, UpgradeError, XianAccount, accountWith, askNetwork, canonicalAccountJson, exportAccountMaster, freePlace, loadDollarRate, loadXianDollars, missingAddressText, missingNewAccounts, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, uncheckedAddressText, upgradeNotice, withNetworkFacts, withNewAccounts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type FiatCurrency, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
+import { ACCOUNT_TEXT, AccountUpgradeVault, FiatProblem, MasterAccountTransitionDraft, UpgradeError, XianAccount, accountWith, activeChain, askNetwork, canonicalAccountJson, exportAccountMaster, freePlace, loadDollarRate, loadXianDollars, missingAddressText, missingNewAccounts, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, uncheckedAddressText, upgradeNotice, withNetworkFacts, withNewAccounts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type FiatCurrency, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -3531,6 +3531,7 @@ export class WalletController {
         : undefined,
       resolvedChainId,
       configuredChainId: activePreset?.chainId,
+      knownChainId: state ? activeChain(state) : undefined,
       networkStatus: activePreset
         ? this.networkStatus(activePreset, resolvedChainId)
         : "unreachable",

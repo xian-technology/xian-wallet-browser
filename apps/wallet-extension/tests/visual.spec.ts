@@ -135,7 +135,7 @@ test("captures popup and approval visuals for the wallet extension", async ({}, 
     });
 
     await popup.getByRole("button", { name: "Apps" }).click();
-    await expect(popup.getByRole("heading", { name: "Connected apps" })).toBeVisible();
+    await expect(popup.getByRole("heading", { name: "Apps", exact: true })).toBeVisible();
     await popup.screenshot({
       path: testInfo.outputPath("popup-apps.png"),
       fullPage: true

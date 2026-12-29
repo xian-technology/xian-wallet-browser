@@ -30,6 +30,20 @@ const ask = async (method: string, params?: unknown[]) => {
 };
 const OLD_NETWORK = { id: "old", name: "Old", rpcUrl: World.OLD_NODE };
 
+describe("the chain of the network in use", { timeout: 60_000 }, () => {
+  it("is known from the first contact on, also offline", async () => {
+    world.down = true;
+    await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE });
+    expect((await world.wallet.getPopupState()).knownChainId).toBeUndefined();
+    world.down = false;
+    const { knownChainId, resolvedChainId } = await world.wallet.getPopupState();
+    expect(knownChainId).toBe(resolvedChainId);
+    expect(knownChainId).toBeTruthy();
+    world.down = true;
+    expect(await world.wallet.getPopupState()).toMatchObject({ knownChainId, resolvedChainId: undefined });
+  });
+});
+
 describe("a new account", { timeout: 60_000 }, () => {
   it("has its address at once, sends like any other, and comes back from twelve words", async () => {
     const { popupState, generatedMnemonic: words } = await world.wallet.createOrImportWallet({ password: PASSWORD, createWithMnemonic: true });

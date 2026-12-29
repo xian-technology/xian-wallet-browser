@@ -161,12 +161,16 @@ export function renderDialog(dialog: {
 }
 
 /** A list that slides over the page to pick one entry from. */
-export function renderSheet(sheet: { id: string; title: string; bodyHtml: string; close: Attributes }): string {
+export function renderSheet(sheet: { id: string; title: string; note?: string; leadHtml?: string; bodyHtml: string; close: Attributes }): string {
   return `
     <div class="app-dialog-backdrop is-sheet" role="presentation">
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="${sheet.id}">
         <header class="sheet-head">
-          <h2 id="${sheet.id}">${escapeHtml(sheet.title)}</h2>
+          ${sheet.leadHtml ?? ""}
+          <div class="row-text">
+            <h2 id="${sheet.id}">${escapeHtml(sheet.title)}</h2>
+            ${sheet.note ? `<span class="row-note">${escapeHtml(sheet.note)}</span>` : ""}
+          </div>
           ${renderIconButton("Close", ICONS.close, { ...sheet.close, "data-dismiss": true })}
         </header>
         <div class="sheet-body">${sheet.bodyHtml}</div>

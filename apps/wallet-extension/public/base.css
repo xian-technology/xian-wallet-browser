@@ -615,6 +615,13 @@ input:checked ~ .switch::after {
   visibility: visible;
 }
 
+.app-icon {
+  flex: none;
+  border-radius: 10px;
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+
 .app-favicon-frame {
   flex: none;
   display: grid;
@@ -2046,8 +2053,14 @@ button.header-account:hover {
 .sheet-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 12px;
   padding: 14px 12px 8px var(--gutter);
+}
+
+/* In full: the end of an address tells whose site it is. */
+.sheet-head .row-note {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .sheet-head h2 {

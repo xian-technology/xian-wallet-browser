@@ -1,5 +1,9 @@
 import { escapeAttribute, escapeHtml } from "../shared/format";
 
+/** The icon of an app that the wallet knows: it is part of the wallet, so it is there at once. */
+export const renderKnownAppIcon = (icon: string): string =>
+  `<img class="app-icon" src="${escapeAttribute(icon)}" alt="" width="36" height="36" />`;
+
 /**
  * A connected dapp's icon frame: the dapp's own icon (collected from its page)
  * over a letter placeholder. Without an icon only the placeholder shows; no

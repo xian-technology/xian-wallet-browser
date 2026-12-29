@@ -6,6 +6,19 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+### Added
+
+- **Apps shows what you can use, not only what is connected.** The page lists the apps for Xian
+  on the network in use, like SnakX and Xian DAO, and opens them with one click. An app
+  appears there as soon as it has an address on that network.
+
+### Changed
+
+- Connected apps are at the top of the same page, the newest first. **⋯** shows what an app may
+  do, what it runs without asking, up to which fee and for which account, and ends the
+  connection or a single rule.
+- The message after you disconnect names the app.
+
 ## 0.7.2 - 2026-12-28
 
 ### Fixed

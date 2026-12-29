@@ -1,5 +1,5 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { ACCOUNT_TEXT, fixed, formatFiat, normalizeXianRecipient, typeCommasAsPoints, upgradeNotice, xianName, XianClient, type FiatCurrency, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
+import { ACCOUNT_TEXT, APPS_TEXT, fixed, formatFiat, normalizeXianRecipient, typeCommasAsPoints, upgradeNotice, xianName, XianClient, type FiatCurrency, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
 import {
   assertRpcTransportAllowed,
   formatChiWithXianCost,
@@ -39,6 +39,7 @@ import {
 } from "../runtime-input";
 import { activityNetworkKey as activityKey, normalizedActivityTxHash } from "../shared/activity";
 import {
+  walletStorageConnectionsChanged,
   walletStorageSigningContextChanged,
   loadLocalActivityTxs,
   loadDexAvailability,
@@ -96,7 +97,6 @@ import {
   formatKnownBalance,
   formatPanelAmount,
   isValidXianAddress,
-  safeOriginLabel,
   truncateHash
 } from "../shared/format";
 import { downloadJsonText, parseWalletBackupJson } from "../shared/backup-file";
@@ -117,7 +117,7 @@ import {
   rowIcon
 } from "../shared/ui";
 import { renderActivityList, renderTxDetail } from "./activity-view";
-import { renderApps } from "./apps-view";
+import { renderAppSheet, renderApps } from "./apps-view";
 import { renderAssetDetail, type AssetMetadata } from "./asset-view";
 import {
   assetSubline,
@@ -1508,9 +1508,12 @@ type Overlay =
   | { kind: "deleteNetwork"; id: string }
   | { kind: "removeAsset"; contract: string }
   | { kind: "broadTrust"; approvalId: string }
+  | { kind: "app"; origin: string }
+  | { kind: "disconnectAll" }
   | { kind: "removeLocked" };
 
 let overlay: Overlay | null = null;
+let showAllApps = false;
 
 function openOverlay(next: Overlay): void {
   overlay = next;
@@ -1603,6 +1606,15 @@ function renderOverlay(state: PopupRuntimeState, open: Overlay): string {
   switch (open.kind) {
     case "accounts":
       return renderAccountsSheet(state, accountProfile);
+    case "app":
+      return renderAppSheet(state, open.origin);
+    case "disconnectAll":
+      return renderDialog({
+        id: "disconnect-all-title",
+        title: APPS_TEXT.disconnectAllTitle,
+        copy: APPS_TEXT.disconnectAllNote,
+        actions: [CANCEL, { label: APPS_TEXT.disconnectAll, className: "danger", attributes: { "data-disconnect-all": true } }]
+      });
     case "sendToken":
       return renderSendTokenSheet(state);
     case "tradeToken":
@@ -1893,7 +1905,7 @@ function renderTabPanel(state: PopupRuntimeState): string {
     case "activity":
       return renderActivityTab(state);
     case "apps":
-      return renderApps(state);
+      return renderApps(state, { showAll: showAllApps });
     case "security":
       return renderSettings(state);
   }
@@ -3840,13 +3852,23 @@ function bindApps(): void {
       await sendRuntimeMessage<PopupState>(request);
       await refresh({ tone: "success", message });
     });
-  onClick("[data-disconnect-all]", () => change("Disconnected all apps.", { type: "wallet_disconnect_all_origins" }));
+  onClick("[data-toggle-all-apps]", () => {
+    showAllApps = !showAllApps;
+    renderKeepingInput();
+  });
+  onClick("[data-manage-app]", (button) => openOverlay({ kind: "app", origin: button.dataset.manageApp! }));
+  onClick("[data-disconnect-all-prompt]", () => openOverlay({ kind: "disconnectAll" }));
+  onClick("[data-disconnect-all]", () => {
+    overlay = null;
+    change(APPS_TEXT.disconnectedAll, { type: "wallet_disconnect_all_origins" });
+  });
   onClick("[data-disconnect-origin]", (button) => {
-    const origin = button.dataset.disconnectOrigin!;
-    change(`Disconnected ${safeOriginLabel(origin)}.`, { type: "wallet_disconnect_origin", origin });
+    const { disconnectOrigin, appName } = button.dataset;
+    overlay = null;
+    change(APPS_TEXT.disconnected(appName!), { type: "wallet_disconnect_origin", origin: disconnectOrigin! });
   });
   onClick("[data-remove-trusted-policy]", (button) =>
-    change("The app has to ask again.", {
+    change(APPS_TEXT.revoked, {
       type: "wallet_remove_trusted_dapp_policy",
       policyId: button.dataset.removeTrustedPolicy!
     })
@@ -4325,12 +4347,12 @@ chrome.runtime.onMessage.addListener(
 
 chrome.storage.onChanged.addListener(
   (changes: Record<string, unknown>, areaName: string) => {
-    if (
-      areaName === "local" &&
-      STORAGE_KEY in changes &&
-      walletStorageSigningContextChanged(changes[STORAGE_KEY])
-    ) {
+    if (areaName === "local" && walletStorageSigningContextChanged(changes[STORAGE_KEY])) {
       void refresh(null);
+      return;
+    }
+    if (areaName === "local" && walletStorageConnectionsChanged(changes[STORAGE_KEY])) {
+      void refresh();
       return;
     }
     if (areaName === "session" && SESSION_STORAGE_KEY in changes) {

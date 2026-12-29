@@ -76,11 +76,27 @@ function signingContextKey(envelope: unknown): string | undefined {
   ]);
 }
 
+function changedBetween(change: unknown, key: (envelope: unknown) => string | undefined): boolean {
+  if (!isRecord(change)) return false;
+  const previous = key(change.oldValue);
+  return previous !== undefined && previous !== key(change.newValue);
+}
+
 /** Refresh existing pages only when their signing actor changes or is removed. */
 export function walletStorageSigningContextChanged(change: unknown): boolean {
-  if (!isRecord(change)) return false;
-  const previous = signingContextKey(change.oldValue);
-  return previous !== undefined && previous !== signingContextKey(change.newValue);
+  return changedBetween(change, signingContextKey);
+}
+
+function connectionsKey(envelope: unknown): string | undefined {
+  if (!isRecord(envelope) || !isRecord(envelope.wallet)) return undefined;
+  const { connectedOrigins, connectedDappMetadata, trustedDappPolicies } = envelope.wallet;
+  const rules = Array.isArray(trustedDappPolicies) ? trustedDappPolicies.map((rule) => isRecord(rule) && rule.id) : [];
+  return JSON.stringify([connectedOrigins, connectedDappMetadata, rules]);
+}
+
+/** Whether a site was connected or disconnected, or got or lost a rule. */
+export function walletStorageConnectionsChanged(change: unknown): boolean {
+  return changedBetween(change, connectionsKey);
 }
 
 // A context change invalidates private reviews even if the user switches back.
