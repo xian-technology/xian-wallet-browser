@@ -261,7 +261,7 @@ export function renderLockScreen(wallet: { address: string; banner: string; conf
       ? renderDialog({
           id: "remove-locked-title",
           title: "Start over?",
-          copy: "Nobody can reset your password. You can remove this wallet and import it again with your recovery phrase, private key or backup file. Without one of them the funds are lost. Hybrid accounts and private XIAN come back only from a backup file.",
+          copy: "Nobody can reset your password. You can remove this wallet and import it again with your recovery phrase, private key or backup file. Without one of them the funds are lost. Accounts whose keys you changed and private XIAN come back only from a backup file.",
           actions: [
             { label: "Cancel", className: "secondary", attributes: { "data-lock-cancel-remove": true } },
             { label: "Remove", className: "danger", attributes: { "data-lock-confirm-remove": true } }

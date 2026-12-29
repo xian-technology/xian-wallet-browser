@@ -1667,7 +1667,7 @@ function renderOverlay(state: PopupRuntimeState, open: Overlay): string {
       return renderDialog({
         id: "account-delete-title",
         title: "Remove account?",
-        copy: "Export an encrypted backup first, and keep any hybrid account backups. The funds stay on the network, but this wallet can no longer spend them.",
+        copy: "Your recovery phrase can bring this account back. If it came from a file or you changed its keys, only that file and its password do.",
         value: state.accounts.find((account) => account.index === open.index)?.name,
         actions: [CANCEL, { label: "Remove", className: "danger", attributes: { "data-confirm-delete-account": open.index } }]
       });
