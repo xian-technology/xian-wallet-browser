@@ -1,4 +1,4 @@
-import { MIN_WALLET_PASSWORD_LENGTH, truncateAddress } from "@xian-tech/wallet-core";
+import { MIN_WALLET_PASSWORD_LENGTH, truncateAddress, type WalletNetworkPreset } from "@xian-tech/wallet-core";
 
 import { renderAccountSeal } from "../shared/account-seal";
 import { MARK, renderSeal } from "../shared/brand";
@@ -91,7 +91,7 @@ export function renderImportChoices(): string {
       ${renderGroup(
         choice("importMnemonic", ICONS.list, "Recovery phrase", "12 or 24 words") +
           choice("importPrivateKey", ICONS.key, "Private key", "64 characters, one account") +
-          choice("importBackup", ICONS.fileLock, "Backup file", "The encrypted file this wallet exports")
+          choice("importBackup", ICONS.fileLock, "Backup file", "Of a whole wallet or of one account")
       )}
     </div>
   `;
@@ -141,52 +141,69 @@ function renderPasswordFields(form: SetupForm): string {
   `;
 }
 
-export interface NetworkFields {
-  rpcUrl: string;
-  dashboardUrl: string;
+/** How far a new wallet is: password, then recovery phrase. */
+function renderStage(step: 1 | 2): string {
+  return `<p class="stage">Step ${step} of 2</p>`;
 }
 
-function renderNetworkSettings(network: NetworkFields): string {
-  return `
-    <details id="setup-network" class="disclosure">
-      <summary>Network settings</summary>
-      <div class="stack">
-        <label>
-          Name
-          <input id="setup-network-name" value="Local node" />
-        </label>
-        <label>
-          Expected chain ID
-          <input id="setup-expected-chain-id" placeholder="Optional, e.g. xian-local-1" />
-        </label>
-        <label>
-          RPC URL
-          <input id="setup-rpc-url" value="${escapeAttribute(network.rpcUrl)}" />
-        </label>
-        <label>
-          Dashboard URL
-          <input id="setup-dashboard-url" value="${escapeAttribute(network.dashboardUrl)}" />
-        </label>
-        <label class="check">
-          <input id="setup-allow-insecure-http" type="checkbox" />
-          <span>Allow HTTP data transfers</span>
-        </label>
-      </div>
-    </details>
-  `;
-}
-
-export function renderSetupForm(form: SetupForm, network: NetworkFields): string {
+/** `forAccountFile`: the wallet is made to hold the account of a file that was chosen before. */
+export function renderSetupForm(form: SetupForm, forAccountFile = false): string {
   const text = FORM_TEXT[form];
   return `
     <form id="setup-form" class="page">
       ${renderPageHeader(text.title, { "data-setup-mode": form === "create" ? "welcome" : "import" })}
+      ${form === "create" ? renderStage(1) : ""}
+      ${forAccountFile ? `<p class="banner">Your file holds one account, not a whole wallet. First you create the wallet it goes into. Then you open the file.</p>` : ""}
       <p class="lead">${text.lead}</p>
       ${SECRET_FIELDS[form]}
       ${renderPasswordFields(form)}
-      ${form === "importBackup" ? "" : renderNetworkSettings(network)}
       <footer class="page-actions">
         <button type="submit" class="button">${text.submit}</button>
+      </footer>
+    </form>
+  `;
+}
+
+/** What a network is called that got no name. */
+export function nodeName(rpcUrl: string): string {
+  return URL.canParse(rpcUrl) ? new URL(rpcUrl).hostname : "";
+}
+
+/** After the setup, when no network answers. A wallet works without one, so this can wait. `tried` is the one that didn't. */
+export function renderConnectScreen(tried?: Pick<WalletNetworkPreset, "name" | "rpcUrl" | "chainId" | "dashboardUrl" | "allowInsecureHttp">): string {
+  const filled = (text = "") => `value="${escapeAttribute(text)}"`;
+  return `
+    <form id="connect-form" class="page">
+      <h1 class="page-title">Connect to a network</h1>
+      <p class="lead">Your wallet is ready, but no network answers yet. Enter the address of a node. You get it from the people who run the network.</p>
+      <label>
+        Node address
+        <input id="connect-rpc-url" ${filled(tried?.rpcUrl)} type="url" class="mono" placeholder="https://…" required autocomplete="off" spellcheck="false" />
+      </label>
+      <details id="connect-more" class="disclosure">
+        <summary>More settings</summary>
+        <div class="stack">
+          <label>
+            Name
+            <input id="connect-name" ${filled(tried && tried.name !== nodeName(tried.rpcUrl) ? tried.name : "")} placeholder="How the wallet calls the network" />
+          </label>
+          <label>
+            Expected chain ID
+            <input id="connect-chain-id" ${filled(tried?.chainId)} class="mono" placeholder="Optional" autocomplete="off" spellcheck="false" />
+          </label>
+          <label>
+            Block explorer
+            <input id="connect-dashboard-url" ${filled(tried?.dashboardUrl)} type="url" class="mono" placeholder="Optional, https://…" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="check">
+            <input id="connect-allow-insecure-http" type="checkbox" ${tried?.allowInsecureHttp ? "checked" : ""} />
+            <span>Allow HTTP data transfers</span>
+          </label>
+        </div>
+      </details>
+      <footer class="page-actions">
+        <button type="button" class="button secondary" data-connect-later>Later</button>
+        <button type="submit" class="button">Connect</button>
       </footer>
     </form>
   `;
@@ -208,8 +225,9 @@ export function renderPhraseWords(phrase: string, covered: boolean): string {
 export function renderPhraseScreen(phrase: string, uncovered: boolean): string {
   return `
     <div class="page">
+      ${renderStage(2)}
       <h1 class="page-title">Save your recovery phrase</h1>
-      <p class="lead">You need these words if you lose this device or forget your password. Write them down in order and never share them. Accounts that get new keys later need a backup file of their own.</p>
+      <p class="lead">You need these words if you lose this device or forget your password. Write them down in order and never share them.</p>
       ${renderPhraseWords(phrase, !uncovered)}
       ${uncovered ? `<button type="button" class="button quiet" data-copy-secret="${escapeAttribute(phrase)}">${ICONS.copy} Copy</button>` : ""}
       <footer class="page-actions">

@@ -19,7 +19,8 @@ const PROTECT_MESSAGES = new Set<RuntimeMessage["type"]>([
   "wallet_save_key_change_backup",
   "wallet_confirm_key_change",
   "wallet_send_key_change",
-  "wallet_open_changed_keys"
+  "wallet_open_changed_keys",
+  "wallet_open_account_file"
 ]);
 
 export function authorizeRuntimeMessage(message: RuntimeMessage, sender: MessageSender, extensionId: string): RuntimeMessage {

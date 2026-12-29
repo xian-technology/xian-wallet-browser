@@ -29,7 +29,8 @@ function walletHandlers({ controller, getPopupRuntimeState }: RuntimeHandlerCont
     wallet_lock: () => controller.lockWallet(),
     wallet_remove: () => controller.removeWallet(),
     wallet_private_payments: message=>controller.privatePayments(message.input),
-    wallet_account_security: (message) => controller.accountSecurity(message.input),
+    wallet_receive_address: () => controller.receiveAddress(),
+    wallet_open_account_file: (message) => controller.openAccountFile(message.file, message.password, message.address),
     wallet_get_upgrade: () => controller.getUpgrade(),
     wallet_save_upgrade_backup: (message) => controller.saveUpgradeBackup(message.password),
     wallet_confirm_upgrade_backup: (message) =>
@@ -38,7 +39,7 @@ function walletHandlers({ controller, getPopupRuntimeState }: RuntimeHandlerCont
     wallet_get_key_change: () => controller.getKeyChange(),
     wallet_save_key_change_backup: (message) => controller.saveKeyChangeBackup(message.password),
     wallet_confirm_key_change: (message) => controller.confirmKeyChange(message.file, message.password),
-    wallet_send_key_change: (message) => controller.sendKeyChange(message.cost),
+    wallet_send_key_change: (message) => controller.sendKeyChange(message.cost, message.old),
     wallet_open_changed_keys: (message) => controller.openChangedKeys(message.file, message.password),
     wallet_add_account: () => controller.addAccount(),
     wallet_switch_account: (message) => controller.switchAccount(message.index, message.address),

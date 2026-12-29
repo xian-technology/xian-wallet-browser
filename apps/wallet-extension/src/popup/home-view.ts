@@ -6,7 +6,7 @@ import { MARK } from "../shared/brand";
 import { escapeAttribute, escapeHtml, formatBalance, generateQrSvg, safeOriginLabel } from "../shared/format";
 import { ICONS } from "../shared/icons";
 import type { PopupRuntimeState } from "../shared/messages";
-import { NO_ADDRESS } from "./shell-view";
+import { ACCOUNT_FILE_PAGE, NO_ADDRESS } from "./shell-view";
 import { renderEmpty, renderGroup, renderPageHeader, renderRow, rowIcon, type Attributes } from "../shared/ui";
 import {
   assetRawBalance,
@@ -29,6 +29,8 @@ export interface HomeModel {
   /** Whether the balance moved since the page was last drawn. */
   balanceChanged: boolean;
   phraseUnsaved: boolean;
+  /** The wallet was made for the account of a file that is not open yet. */
+  accountFileWaits: boolean;
   /** Stake that is free and not in the wallet yet, in XIAN; null for none, or while it is unknown. */
   stakeToFetch: string | null;
   /** Where an old account stands on its way to new keys; null until the network answered. */
@@ -121,6 +123,24 @@ function missingAddress(state: PopupRuntimeState): { title: string; text: string
     : { title: "Waiting for the network", text: state.missingAddress, button: `<button type="button" class="button secondary" data-refresh>Try again</button>` };
 }
 
+/** The way to the page with the next step, or nothing if the holder can only wait. */
+function upgradeButton({ state }: WalletUpgrade): string {
+  const label = state === "open" ? "Protect your account" : state === "replaced" || state === "elsewhere" ? "Open the backup file" : null;
+  return label ? `<a class="button" href="${PROTECT_PAGE}" target="_blank" rel="noopener">${label}</a>` : "";
+}
+
+/** Right after a wallet was brought back: what its account needs before it can send, or null. */
+export function renderNextStep(upgrade: WalletUpgrade | null): string | null {
+  const notice = upgrade && upgradeNotice(upgrade);
+  return notice && `
+    <div class="page">
+      ${renderEmpty(ICONS.shieldCheck, notice.title, notice.text, `
+        ${upgradeButton(upgrade)}
+        <button type="button" class="button quiet" data-next-step-later>${upgradeButton(upgrade) ? "Later" : "Go on"}</button>`)}
+    </div>
+  `;
+}
+
 /** In place of a page whose purpose the account can't serve now: why, and the one way on. */
 export function renderNotReady(title: string, back: Attributes, state: PopupRuntimeState, upgrade: WalletUpgrade | null): string | null {
   const missing = missingAddress(state);
@@ -131,14 +151,17 @@ export function renderNotReady(title: string, back: Attributes, state: PopupRunt
   return notice && `
     <div class="page">
       ${renderPageHeader(title, back)}
-      ${renderEmpty(ICONS.shieldCheck, notice.title, notice.text, upgrade.state === "open"
-        ? `<a class="button" href="${PROTECT_PAGE}" target="_blank" rel="noopener">Protect your account</a>`
-        : "")}
+      ${renderEmpty(ICONS.shieldCheck, notice.title, notice.text, upgradeButton(upgrade))}
     </div>
   `;
 }
 
-function renderNotices({ state, phraseUnsaved, stakeToFetch, upgrade }: HomeModel): string {
+/** Nothing here and nothing in the way of a first payment. */
+function awaitsXian(state: PopupRuntimeState, upgrade: WalletUpgrade | null): boolean {
+  return Boolean(state.publicKey) && state.networkStatus === "ready" && Number(state.assetBalances.currency ?? NaN) === 0 && !(upgrade && upgradeNotice(upgrade));
+}
+
+function renderNotices({ state, phraseUnsaved, accountFileWaits, stakeToFetch, upgrade }: HomeModel): string {
   const network = NETWORK_NOTICES[state.networkStatus];
   const missing = missingAddress(state);
   const rows = [
@@ -164,6 +187,22 @@ function renderNotices({ state, phraseUnsaved, stakeToFetch, upgrade }: HomeMode
       leadHtml: rowIcon(ICONS.zap),
       endHtml: ICONS.chevronRight,
       attributes: { "data-settings-page": "staking" }
+    }),
+    accountFileWaits && renderRow({
+      title: "Open your account file",
+      note: "It brings your account into this wallet.",
+      tag: "a",
+      className: "row-seal",
+      leadHtml: rowIcon(ICONS.fileLock),
+      endHtml: ICONS.chevronRight,
+      attributes: { href: ACCOUNT_FILE_PAGE }
+    }),
+    awaitsXian(state, upgrade) && !accountFileWaits && renderRow({
+      title: "Get XIAN",
+      note: "Share your address with whoever sends it.",
+      leadHtml: rowIcon(ICONS.arrowDown),
+      endHtml: ICONS.chevronRight,
+      attributes: { "data-show-receive": true }
     }),
     phraseUnsaved && renderRow({
       title: "Save your recovery phrase",

@@ -1,5 +1,10 @@
 import type { WalletBackup } from "@xian-tech/wallet-core";
 
+/** The encrypted file of one account, not that of a whole wallet. */
+export function isAccountFile(text: string): boolean {
+  return /"kind"\s*:\s*"xian-account-(master|backup)-encrypted"/.test(text);
+}
+
 export function parseWalletBackupJson(text: string): WalletBackup {
   const trimmed = text.trim();
   if (!trimmed) {

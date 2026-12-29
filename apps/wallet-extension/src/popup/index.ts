@@ -16,6 +16,7 @@ import {
 import {
   type PopupRuntimeState,
   LostAnswerError,
+  ACCOUNT_FILE_WAITS_KEY,
   popupStateBanner,
   sendRuntimeMessage,
   type WalletAssetBalanceRuntimeResult,
@@ -99,7 +100,7 @@ import {
   isValidXianAddress,
   truncateHash
 } from "../shared/format";
-import { downloadJsonText, parseWalletBackupJson } from "../shared/backup-file";
+import { downloadJsonText, isAccountFile, parseWalletBackupJson } from "../shared/backup-file";
 import { ICONS } from "../shared/icons";
 import { keepForm } from "../shared/keep-form";
 import { loadTheme, saveTheme, type Theme } from "../shared/theme";
@@ -131,7 +132,7 @@ import {
   visibleDetectedAssets,
   visibleWatchedAssets
 } from "./assets";
-import { addressNote, renderAddress, renderHome, renderManageAssets, renderNotReady, renderReceive } from "./home-view";
+import { addressNote, renderAddress, renderHome, renderManageAssets, renderNextStep, renderNotReady, renderReceive } from "./home-view";
 import { NamesPage } from "./names-page";
 import { renderNames, type NamesStep } from "./names-view";
 import { StakingPage } from "./staking-page";
@@ -148,7 +149,6 @@ import {
   renderBackupPage,
   renderContactsPage,
   renderCurrencyPage,
-  renderHybridPage,
   renderNetworkForm,
   renderNetworksPage,
   renderRemovePage,
@@ -161,6 +161,8 @@ import {
   renderImportChoices,
   renderLoadingScreen,
   renderLockScreen,
+  nodeName,
+  renderConnectScreen,
   renderPhraseScreen,
   renderProblemScreen,
   renderSetupForm,
@@ -220,6 +222,8 @@ let phraseUncovered = false;
 let revealedSecret: string | null = null;
 let activeTab: PopupTab = "home";
 let setupMode: SetupMode = "welcome";
+/** After a restored wallet: what the account needs is said once on a page of its own. */
+let showNextStep = false;
 let flash: FlashMessage | null = null;
 let balancesLoading = false;
 let balanceGeneration = 0;
@@ -369,6 +373,7 @@ function resetNoWalletUiState(): void {
   phraseUncovered = false;
   revealedSecret = null;
   setPhraseUnsaved(false);
+  localStorage.removeItem(CONNECTING_KEY);
   networkDraft = null;
   balancesLoading = false;
   balanceGeneration++;
@@ -1757,7 +1762,7 @@ function render(state: PopupRuntimeState | null): void {
     scrollByView.set(lastView.key, walletContent()?.scrollTop ?? 0);
   }
 
-  if (state?.hasWallet && state.unlocked && !generatedMnemonic) {
+  if (state?.hasWallet && state.unlocked && !generatedMnemonic && !asksForNetwork(state)) {
     renderUnlocked(state);
   } else {
     lastView = null;
@@ -1801,10 +1806,27 @@ function renderOutside(state: PopupRuntimeState | null): void {
     renderSetup(state);
   } else if (!state.unlocked) {
     renderLocked(state);
-  } else {
-    root.innerHTML = renderPhraseScreen(generatedMnemonic!, phraseUncovered);
+  } else if (generatedMnemonic) {
+    root.innerHTML = renderPhraseScreen(generatedMnemonic, phraseUncovered);
     bindPhraseScreen();
+  } else {
+    root.innerHTML = renderConnectScreen(ownNetwork(state));
+    bindConnectScreen();
   }
+}
+
+/** The network in use, if the holder added it. */
+function ownNetwork({ networkPresets, activeNetworkId }: PopupRuntimeState) {
+  return networkPresets.find(({ id, builtin }) => id === activeNetworkId && !builtin);
+}
+
+function asksForNetwork({ networkStatus }: PopupRuntimeState): boolean {
+  const waiting = localStorage.getItem(CONNECTING_KEY);
+  if (waiting === null) return false;
+  if (networkStatus !== "ready") return true;
+  localStorage.removeItem(CONNECTING_KEY);
+  showNextStep = waiting === RESTORED;
+  return false;
 }
 
 function renderSetup(state: PopupRuntimeState | null): void {
@@ -1813,7 +1835,7 @@ function renderSetup(state: PopupRuntimeState | null): void {
       ? renderWelcome()
       : setupMode === "import"
         ? renderImportChoices()
-        : renderSetupForm(setupMode, { rpcUrl: state?.rpcUrl ?? "", dashboardUrl: state?.dashboardUrl ?? "" });
+        : renderSetupForm(setupMode, setupMode === "create" && accountFileWaits());
   bindSetupEvents();
 }
 
@@ -1929,6 +1951,8 @@ function renderHomeTab(state: PopupRuntimeState): string {
   if (managingAssets) {
     return renderManageAssets(state);
   }
+  const nextStep = showNextStep ? renderNextStep(upgrade) : null;
+  if (nextStep) return nextStep;
   const balance = state.assetBalances.currency ?? null;
   const balanceChanged = lastBalance !== null && balance !== null && balance !== lastBalance;
   lastBalance = balance;
@@ -1937,6 +1961,7 @@ function renderHomeTab(state: PopupRuntimeState): string {
     balancesLoading,
     balanceChanged,
     phraseUnsaved: state.hasRecoveryPhrase && isPhraseUnsaved(),
+    accountFileWaits: accountFileWaits(),
     stakeToFetch,
     upgrade,
     profile: accountProfile,
@@ -1970,6 +1995,7 @@ async function loadBackupFileIntoTextarea(
   }
 
   const text = await file.text();
+  if (leadAccountFile(text)) return;
   parseWalletBackupJson(text);
   const textarea = root.querySelector<HTMLTextAreaElement>(textareaSelector);
   if (!textarea) {
@@ -3194,8 +3220,6 @@ function renderSettings(state: PopupRuntimeState): string {
       return renderSecretPage(settingsPage, revealedSecret);
     case "backup":
       return renderBackupPage();
-    case "hybrid":
-      return renderHybridPage(state.publicKey ?? "");
     case "networks":
       return networkDraft ? renderNetworkForm(networkDraft) : renderNetworksPage(state);
     case "currency":
@@ -3291,19 +3315,65 @@ function bindPhraseScreen(): void {
   onClick("[data-phrase-later]", () => finish(false));
 }
 
+function bindConnectScreen(): void {
+  onClick("[data-connect-later]", () => {
+    localStorage.removeItem(CONNECTING_KEY);
+    clearFlash();
+    render(currentState);
+  });
+  onSubmit("#connect-form", async (form) => {
+    form.inert = true;
+    try {
+      const rpcUrl = value("#connect-rpc-url");
+      await sendRuntimeMessage<PopupState>({
+        type: "wallet_save_network_preset",
+        id: ownNetwork(currentState!)?.id,
+        name: value("#connect-name") || nodeName(rpcUrl),
+        chainId: value("#connect-chain-id") || undefined,
+        rpcUrl,
+        dashboardUrl: value("#connect-dashboard-url") || undefined,
+        allowInsecureHttp: checked("#connect-allow-insecure-http"),
+        makeActive: true
+      });
+      await refresh(null);
+      if (currentState?.networkStatus === "ready") {
+        setFlash("Connected.", "success");
+      } else {
+        setFlash(currentState?.networkStatus === "mismatch"
+          ? "This node belongs to another network than the chain ID says."
+          : "No answer from this address. Check it and try again.", "danger");
+      }
+    } finally {
+      form.inert = false;
+    }
+  });
+}
+
 function bindSetupEvents(): void {
   bindBackupFileChooser("#setup-backup-file", "#setup-backup-json");
   onClick("[data-setup-mode]", (button) => {
     clearFlash();
     setupMode = button.dataset.setupMode as SetupMode;
+    localStorage.removeItem(ACCOUNT_FILE_WAITS_KEY);
     render(currentState);
     root.querySelector<HTMLElement>("#setup-form textarea, #setup-form input")?.focus();
   });
   onSubmit("#setup-form", () => (setupMode === "importBackup" ? importBackup("#setup-backup-json", "#setup-password") : createWallet()));
 }
 
+/** Whether this is the file of one account. It needs a wallet to go into, so that comes first. */
+function leadAccountFile(text: string): boolean {
+  if (!isAccountFile(text)) return false;
+  if (currentState?.hasWallet) throw new Error("This file holds one account. Open it under Settings, Accounts.");
+  localStorage.setItem(ACCOUNT_FILE_WAITS_KEY, "1");
+  setupMode = "create";
+  render(currentState);
+  return true;
+}
+
 /** Replaces whatever wallet there is with the one in the backup. */
 async function importBackup(jsonSelector: string, passwordSelector: string): Promise<void> {
+  if (leadAccountFile(value(jsonSelector))) return;
   await sendRuntimeMessage<PopupState>({
     type: "wallet_import_backup",
     backup: parseWalletBackupJson(value(jsonSelector)),
@@ -3312,6 +3382,7 @@ async function importBackup(jsonSelector: string, passwordSelector: string): Pro
   setPhraseUnsaved(false);
   settingsPage = null;
   activeTab = "home";
+  localStorage.setItem(CONNECTING_KEY, RESTORED);
   resetSendState();
   await refresh({ tone: "success", message: "Wallet imported." });
 }
@@ -3332,14 +3403,10 @@ async function createWallet(): Promise<void> {
     createWithMnemonic: setupMode !== "importPrivateKey",
     mnemonic: value("#setup-mnemonic") || undefined,
     privateKey: value("#setup-private-key") || undefined,
-    networkName: value("#setup-network-name") || undefined,
-    expectedChainId: value("#setup-expected-chain-id") || undefined,
-    rpcUrl: value("#setup-rpc-url") || undefined,
-    dashboardUrl: value("#setup-dashboard-url") || undefined,
-    allowInsecureHttp: checked("#setup-allow-insecure-http")
   });
 
   currentState = result.popupState;
+  localStorage.setItem(CONNECTING_KEY, setupMode === "create" ? "created" : RESTORED);
   generatedMnemonic = result.generatedMnemonic ?? null;
   // Until the user says otherwise: closing the popup now must not lose the reminder.
   setPhraseUnsaved(generatedMnemonic !== null);
@@ -3376,7 +3443,6 @@ function bindUnlockedEvents(state: PopupRuntimeState): void {
   bindNetworks(state);
   bindSecrets(state);
   bindPreferences(state);
-  bindHybrid();
 }
 
 function bindShell(state: PopupRuntimeState): void {
@@ -3404,8 +3470,12 @@ function bindShell(state: PopupRuntimeState): void {
 }
 
 function bindHome(state: PopupRuntimeState): void {
+  onClick("[data-next-step-later]", () => {
+    showNextStep = false;
+    render(currentState);
+  });
   const checkedReceiveAddress = async () => {
-    const address = await sendRuntimeMessage<string>({ type: "wallet_account_security", input: { action: "receive" } });
+    const address = await sendRuntimeMessage<string>({ type: "wallet_receive_address" });
     if (address !== state.publicKey || !currentState?.unlocked || popupSigningContextChanged(state, currentState)) {
       throw new Error("Wallet changed while checking the receive address.");
     }
@@ -4182,93 +4252,6 @@ async function switchShellMode(shellMode: WalletShellMode): Promise<void> {
   render(currentState);
 }
 
-/* ── Hybrid account keys ───────────────────────────────────── */
-
-type HybridAction = "begin" | "export" | "verify" | "submit" | "status" | "retry" | "restore" | "activate" | "archive";
-type HybridResponse =
-  | string
-  | ({ ready?: boolean; sender?: string; status?: string } & Partial<
-      Pick<TransactionSubmission, "submitted" | "admission" | "finalized" | "message">
-    >);
-
-/** A backup file of a whole wallet is larger than that of one account. */
-const MAX_ACCOUNT_FILE_BYTES = 2_000_000;
-
-async function readAccountFile(selector: string): Promise<string> {
-  const file = root.querySelector<HTMLInputElement>(selector)?.files?.[0];
-  if (!file || file.size > MAX_ACCOUNT_FILE_BYTES) {
-    throw new Error("Choose the saved backup file (maximum 2 MB).");
-  }
-  return file.text();
-}
-
-/** The credential file and password an action works with: each has its own fields. */
-async function hybridCredential(action: HybridAction, operation: string): Promise<{ file?: string; password: string }> {
-  if (action === "restore") {
-    return { file: await readAccountFile("#restore-authority"), password: value("#restore-password") };
-  }
-  if (action === "begin" && (operation === "rotate" || operation === "recover")) {
-    return { file: await readAccountFile("#account-authority"), password: value("#account-old-password") };
-  }
-  return {
-    file: action === "verify" ? await readAccountFile("#account-master") : undefined,
-    password: value("#account-password")
-  };
-}
-
-function hybridResult(action: HybridAction, response: HybridResponse): string {
-  if (typeof response === "string") {
-    return action === "export" ? "Saved. Reopen this file and verify it below." : "Backup step complete.";
-  }
-  if (action === "submit" || action === "retry") {
-    const refused = !response.finalized && (response.submitted === false || response.admission === "rejected");
-    return refused
-      ? `Submission rejected: ${response.message ?? "Check status or archive the failed attempt."}`
-      : "Submission attempted. Check the committed account and keep your backups.";
-  }
-  const result = response.status ? `Account status: ${response.status}` : "Backup step complete.";
-  return action === "restore" || action === "activate"
-    ? `${result} Reopen the wallet to refresh the selected account.`
-    : result;
-}
-
-function bindHybrid(): void {
-  onClick("[data-account-action]", (element) => void runHybridAction(element as HTMLButtonElement));
-}
-
-async function runHybridAction(button: HTMLButtonElement): Promise<void> {
-  const result = root.querySelector<HTMLElement>("#account-result")!;
-  const submit = root.querySelector<HTMLButtonElement>('[data-account-action="submit"]')!;
-  const sender = root.querySelector<HTMLInputElement>("#account-sender")!;
-  const action = button.dataset.accountAction as HybridAction;
-  const operation = value("#account-operation") as "enroll" | "rotate" | "recover";
-  button.disabled = true;
-  result.textContent = "Working…";
-  result.scrollIntoView({ block: "nearest" });
-  try {
-    if (action === "begin" || action === "verify") {
-      submit.disabled = true;
-    }
-    const response = await sendRuntimeMessage<HybridResponse>({
-      type: "wallet_account_security",
-      input: { action, operation, sender: sender.value.trim(), ...(await hybridCredential(action, operation)) }
-    });
-    if (typeof response === "string") {
-      if (action === "export") {
-        downloadJsonText(response, `xian-account-master-${new Date().toISOString().slice(0, 10)}.json`);
-      }
-    } else {
-      sender.value = response.sender ?? sender.value;
-      submit.disabled = submit.disabled && !response.ready;
-    }
-    result.textContent = hybridResult(action, response);
-  } catch (error) {
-    result.textContent = formatError(error);
-  } finally {
-    button.disabled = action === "submit";
-  }
-}
-
 /* ── Unsaved recovery phrase ───────────────────────────────── */
 
 const PHRASE_UNSAVED_KEY = "xian-phrase-unsaved";
@@ -4276,6 +4259,18 @@ const PHRASE_UNSAVED_KEY = "xian-phrase-unsaved";
 /** Only a reminder for this browser, so it lives next to the theme and not in the wallet. */
 function isPhraseUnsaved(): boolean {
   return localStorage.getItem(PHRASE_UNSAVED_KEY) !== null;
+}
+
+/**
+ * The setup is over but no network answered yet. A popup closes when its user looks up the address of a node,
+ * so this outlives it.
+ */
+const CONNECTING_KEY = "xian-connecting";
+const RESTORED = "restored";
+
+/** The wallet is made, or was made, for the account of a file. */
+function accountFileWaits(): boolean {
+  return localStorage.getItem(ACCOUNT_FILE_WAITS_KEY) !== null;
 }
 
 function setPhraseUnsaved(unsaved: boolean): void {

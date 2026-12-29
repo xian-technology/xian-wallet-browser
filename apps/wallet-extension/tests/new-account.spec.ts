@@ -5,7 +5,7 @@ import { cleanupExtension, createWalletInPopup, launchExtension, openExtensionPa
 
 const PASSWORD = "correct horse battery";
 const addressOnPage = async (popup: Page): Promise<string> => {
-  await popup.locator("[data-show-receive]").click();
+  await popup.getByRole("button", { name: "Receive", exact: true }).click();
   await expect(popup.getByText("Your Xian address")).toBeVisible();
   const { publicKey } = await sendRuntimeMessage<{ publicKey: string }>(popup, { type: "wallet_get_popup_state" });
   await expect(popup.locator("main")).toContainText(publicKey.slice(0, 4));
@@ -64,7 +64,7 @@ test("an address made without a network can be shared, gets paid and pays", asyn
   let node: Awaited<ReturnType<typeof startMockRpcServer>> | undefined;
   try {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
-    await createWalletInPopup(popup, PASSWORD, { url: gone.url, chainId: gone.chainId });
+    await createWalletInPopup(popup, PASSWORD, { url: gone.url, chainId: gone.chainId, gone: true });
     const mnemonic = await sendRuntimeMessage<string>(popup, { type: "wallet_reveal_mnemonic", password: PASSWORD });
     const address = XianAccount.fromPhrase(mnemonic, 0).address;
 
@@ -89,7 +89,7 @@ test("an address made without a network can be shared, gets paid and pays", asyn
     await popup.locator("[data-copy-address]").click();
     await expect(popup.locator(".flash-toast")).toContainText("Address copied.");
     expect(copied).toEqual([address]);
-    await popup.locator("[data-show-receive]").click();
+    await popup.getByRole("button", { name: "Receive", exact: true }).click();
     await expect(popup.getByText("You can share it.")).toBeVisible();
     await expect(popup.locator(".address")).toHaveText(address);
 

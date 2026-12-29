@@ -4,6 +4,7 @@ import { mnemonicToSeedSync } from "@scure/bip39";
 
 import {
   cleanupExtension,
+  connect,
   launchExtension,
   openExtensionPage,
   sendRuntimeMessage,
@@ -33,11 +34,7 @@ async function importOld(popup: Page, rpcUrl: string, secret: { key: string } | 
   await popup.locator("#setup-password").fill(PASSWORD);
   await popup.locator("#setup-confirm").fill(PASSWORD);
   await popup.locator("form button[type=submit]").click();
-  await expect(popup.locator("[data-go-send]")).toBeVisible();
-  await sendRuntimeMessage(popup, {
-    type: "wallet_update_settings", networkName: "Xian", expectedChainId: await new XianClient({ rpcUrl }).getChainId(), rpcUrl, dashboardUrl: rpcUrl
-  });
-  await popup.reload();
+  await connect(popup, { url: rpcUrl });
 }
 
 async function openProtectPage(context: BrowserContext, popup: Page): Promise<Page> {
@@ -99,6 +96,9 @@ test("leads an imported old account to new keys and lets it send afterwards", as
   try {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
     await importOld(popup, node.url, { key: `0x${KEY.toUpperCase()}` });
+    // What the account needs comes first, once, and can wait.
+    await expect(popup.locator(".empty")).toContainText("needs new keys");
+    await popup.getByRole("button", { name: "Later" }).click();
     await expect(popup.locator(".hero-balance")).toContainText("100");
     await popup.locator("[data-go-send]").click();
     await expect(popup.locator(".empty")).toContainText("needs new keys before it can send");
@@ -127,7 +127,7 @@ test("finds the listed account of a phrase and says what is missing", async () =
   try {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
     await importOld(popup, node.url, { phrase: PHRASE });
-    await expect(popup.getByRole("link", { name: "Protect your account" })).toContainText("1.5 XIAN are missing");
+    await expect(popup.locator(".empty")).toContainText("1.5 XIAN are missing");
     const page = await openProtectPage(context, popup);
     await expect(page.locator("#address")).toHaveText(listed);
     await expect(page.locator("form")).toHaveCount(0);

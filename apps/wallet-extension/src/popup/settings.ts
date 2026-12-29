@@ -16,7 +16,6 @@ export const SETTINGS_PAGES = [
   "phrase",
   "privateKey",
   "backup",
-  "hybrid",
   "networks",
   "currency",
   "appearance",
@@ -33,7 +32,6 @@ export const SETTINGS_TITLES: Record<SettingsPage, string> = {
   phrase: "Recovery phrase",
   privateKey: "Private key",
   backup: "Encrypted backup",
-  hybrid: "Hybrid account keys",
   networks: "Networks",
   currency: "Currency",
   appearance: "Appearance",
@@ -124,10 +122,7 @@ export function settingsGroups(model: SettingsModel): SettingsGroup[] {
           icon: ICONS.timer,
           target: { toggle: "autoLock", on: model.autoLock }
         },
-        ...(model.hasRecoveryPhrase
-          ? [{ title: "Change keys", note: "If somebody saw your recovery phrase", icon: ICONS.key, target: { href: "protect.html#keys" } }]
-          : []),
-        pageRow("hybrid", ICONS.shieldCheck)
+        { title: "Change keys", note: "If somebody may have seen them", icon: ICONS.shieldCheck, target: { href: "protect.html#keys" } }
       ]
     },
     {

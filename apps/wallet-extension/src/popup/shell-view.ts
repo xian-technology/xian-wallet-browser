@@ -54,6 +54,9 @@ export const switchAttributes = (state: PopupRuntimeState, account: ShownAccount
 export const NO_ADDRESS = "No address on this network";
 export const renderAddAccount = (): string =>
   renderRow({ title: "Add account", leadHtml: rowIcon(ICONS.plus), attributes: { "data-add-account-prompt": true } });
+export const ACCOUNT_FILE_PAGE = "protect.html#file";
+export const renderOpenAccountFile = (): string =>
+  renderRow({ title: "Open an account from a file", tag: "a", leadHtml: rowIcon(ICONS.fileLock), endHtml: ICONS.externalLink, attributes: { href: ACCOUNT_FILE_PAGE } });
 
 const imageOf = (account: string | undefined, profile: NamedAccount | null): string | null =>
   profile?.account === account ? profile?.image ?? null : null;
@@ -103,7 +106,7 @@ export function renderAccountsSheet(state: PopupRuntimeState, profile: NamedAcco
   return renderSheet({
     id: "accounts-title",
     title: "Accounts",
-    bodyHtml: renderGroup(accounts.join("")) + renderGroup(renderAddAccount() + manage),
+    bodyHtml: renderGroup(accounts.join("")) + renderGroup(renderAddAccount() + renderOpenAccountFile() + manage),
     close: { "data-toggle-account-menu": true }
   });
 }

@@ -57,7 +57,9 @@ describe("settingsGroups", () => {
 
   it("offers only what this wallet has", () => {
     expect(row("Change keys")).toMatchObject({ target: { href: "protect.html#keys" } });
-    expect(row("Change keys", { hasRecoveryPhrase: false })).toBeUndefined();
+    // One way for every kind of account: the page finds out which steps it takes.
+    expect(row("Change keys", { hasRecoveryPhrase: false })).toMatchObject({ target: { href: "protect.html#keys" } });
+    expect(row("Hybrid account keys")).toBeUndefined();
     expect(row("Recovery phrase", { hasRecoveryPhrase: false })).toBeUndefined();
     expect(row("Private key")).toBeDefined();
     expect(row("Private key", { hasPrivateKey: false })).toBeUndefined();

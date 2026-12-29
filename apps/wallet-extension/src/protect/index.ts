@@ -1,15 +1,21 @@
 import type { WalletBackup, WalletKeyChange, WalletUpgrade } from "@xian-tech/wallet-core";
 
-import { downloadJsonText, parseWalletBackupJson } from "../shared/backup-file";
+import { downloadJsonText, parseWalletBackupJson, isAccountFile } from "../shared/backup-file";
 import { keepForm } from "../shared/keep-form";
-import { sendRuntimeMessage, type PopupRuntimeState } from "../shared/messages";
+import { ACCOUNT_FILE_WAITS_KEY, sendRuntimeMessage, type PopupRuntimeState } from "../shared/messages";
 import { STORAGE_KEY, walletStorageSigningContextChanged } from "../shared/storage";
-import { CHANGE, protectPage, type ProtectModel } from "./view";
+import { CHANGE, OPEN_FILE, protectPage, type ProtectModel } from "./view";
 
 /** How often the page looks again while the network or somebody else has to do something. */
 const WAIT_MS = 2_000;
-/** Settings, Change keys: other keys for an account of the recovery phrase. Otherwise new keys for an old account. */
+/** Settings, Change keys: other keys for an account. Otherwise new keys for an old account. */
 const changesKeys = () => location.hash === "#keys";
+/** Accounts, Open an account from a file. */
+const opensFile = () => location.hash === "#file";
+/** Whether the holder wants to change keys that were changed before. */
+let start = false;
+/** Whether this page sent a change of keys, or saw it on its way: then it says when it came through. */
+let sent = false;
 
 const main = document.querySelector<HTMLElement>("#page")!;
 const message = document.querySelector<HTMLElement>("#message")!;
@@ -20,24 +26,26 @@ let busy = false;
 
 function draw(next: ProtectModel): void {
   model = next;
-  const page = protectPage(model, changesKeys() ? CHANGE : undefined);
+  const page = protectPage(model, changesKeys() ? CHANGE : opensFile() ? OPEN_FILE : undefined);
   const html = `<h1>${page.title}</h1><p id="description" class="lead">${page.lead}</p>${page.bodyHtml}`;
   document.title = `${page.title} · Xian Wallet`;
   if (html !== shown) {
     const restore = keepForm(main);
-    const file = main.querySelector<HTMLInputElement>("#file");
+    const files = [...main.querySelectorAll<HTMLInputElement>("input[type=file]")].filter(({ files }) => files?.length);
     shown = html;
     main.innerHTML = html;
     restore();
     // A chosen file is lost with its field, so the field itself moves on.
-    if (file?.files?.length) main.querySelector("#file")?.replaceWith(file);
+    for (const file of files) main.querySelector(`#${file.id}`)?.replaceWith(file);
   }
   clearTimeout(timer);
   if (waits(model)) timer = setTimeout(() => void load(), WAIT_MS);
 }
 
 function waits(current: ProtectModel): boolean {
-  const now = current.view === "account" ? current.upgrade : current.view === "keys" ? current.change : null;
+  const now = current.view === "account" ? current.upgrade
+    : current.view !== "keys" ? null
+    : "again" in current.change ? current.change.again : current.change;
   return now?.state === "sent" || (now?.state === "open" && now.missing !== null);
 }
 
@@ -53,9 +61,10 @@ async function look(): Promise<ProtectModel & { view: "account" | "keys" }> {
     ? { view: "keys" as const, change: await sendRuntimeMessage<WalletKeyChange>({ type: "wallet_get_key_change" }) }
     : { view: "account" as const, upgrade: await sendRuntimeMessage<WalletUpgrade>({ type: "wallet_get_upgrade" }) };
   const { publicKey } = now.view === "keys" ? now.change : now.upgrade;
+  if (now.view === "keys" && now.change.state === "sent") sent = true;
   // The search for old accounts may have chosen another one.
   const { accounts } = await sendRuntimeMessage<PopupRuntimeState>({ type: "wallet_get_popup_state" });
-  return { ...now, name: accounts.find((account) => account.publicKey === publicKey)?.name ?? "Account" };
+  return { ...now, name: accounts.find((account) => account.publicKey === publicKey)?.name ?? "Account", ...(now.view === "keys" ? { start, done: sent } : {}) };
 }
 
 async function load(): Promise<void> {
@@ -63,6 +72,7 @@ async function load(): Promise<void> {
     const state = await sendRuntimeMessage<PopupRuntimeState>({ type: "wallet_get_popup_state" });
     if (!state.hasWallet) return draw({ view: "empty" });
     if (!state.unlocked) return draw({ view: "locked" });
+    if (opensFile()) return draw(model.view === "file" || model.view === "added" ? model : { view: "file", several: false });
     const next = await look();
     draw(next);
     const { error } = next.view === "keys" ? next.change : next.upgrade;
@@ -78,8 +88,8 @@ const field = (id: string) => main.querySelector<HTMLInputElement>(`#${id}`)!;
 
 const FILE_CHECKED = "The file opens and has your new keys.";
 
-async function chosenFile(): Promise<{ file: string; password: string }> {
-  return { file: await field("file").files![0]!.text(), password: field("file-password").value.trim() };
+async function chosenFile(id = "file"): Promise<{ file: string; password: string }> {
+  return { file: await field(id).files![0]!.text(), password: field(`${id}-password`).value.trim() };
 }
 
 async function save(make: (password: string) => Promise<string>): Promise<string> {
@@ -120,6 +130,35 @@ const actions: Record<string, () => Promise<string>> = {
     await sendRuntimeMessage({ type: "wallet_open_changed_keys", ...await chosenFile() });
     return "The file has the keys of this account. You can use it here again.";
   },
+  async add() {
+    const chosen = await chosenFile();
+    try {
+      const { publicKey } = await sendRuntimeMessage<{ publicKey: string }>({
+        type: "wallet_open_account_file", ...chosen, address: main.querySelector<HTMLInputElement>("#address")?.value.trim()
+      });
+      localStorage.removeItem(ACCOUNT_FILE_WAITS_KEY);
+      const { accounts } = await sendRuntimeMessage<PopupRuntimeState>({ type: "wallet_get_popup_state" });
+      model = { view: "added", publicKey, name: accounts.find((account) => account.publicKey === publicKey)?.name ?? "Account" };
+      return "";
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("several accounts")) model = { view: "file", several: true };
+      if (error instanceof Error && error.message.includes("no keys for this network") && !isAccountFile(chosen.file))
+        throw new Error("This is the backup of a whole wallet, and none of its accounts here needs a file. Import it under Settings, Encrypted backup.");
+      throw error;
+    }
+  },
+  async start() {
+    start = true;
+    sent = false;
+    return "";
+  },
+  async sendWithFile() {
+    if (model.view !== "keys" || !("again" in model.change)) return "";
+    await sendRuntimeMessage({ type: "wallet_send_key_change", cost: model.change.again.cost, old: await chosenFile("old-file") });
+    sent = true;
+    start = false;
+    return "";
+  },
   async send() {
     if (model.view !== "account" || model.upgrade.state !== "open") return "";
     await sendRuntimeMessage({ type: "wallet_send_upgrade", cost: model.upgrade.cost });
@@ -128,6 +167,7 @@ const actions: Record<string, () => Promise<string>> = {
   async sendKeys() {
     if (model.view !== "keys" || model.change.state !== "open") return "";
     await sendRuntimeMessage({ type: "wallet_send_key_change", cost: model.change.cost });
+    sent = true;
     return "";
   }
 };
@@ -162,7 +202,7 @@ chrome.storage.onChanged.addListener((changes: Record<string, unknown>, area: st
   if (area === "local" && STORAGE_KEY in changes && walletStorageSigningContextChanged(changes[STORAGE_KEY]) && !busy) void load();
 });
 
-window.addEventListener("hashchange", () => void load());
+window.addEventListener("hashchange", () => { start = sent = false; void load(); });
 
 draw(model);
 void load();

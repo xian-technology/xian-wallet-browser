@@ -1971,9 +1971,11 @@ button.header-account:hover {
   line-height: 26px;
 }
 
-/* Only an operation that replaces keys needs the current ones. */
-.page:has(#account-operation :is([value="rotate"], [value="recover"]):checked) [data-current-credential] {
-  display: grid !important;
+/* How far a new wallet is. */
+.stage {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 /* ── Dialogs, pickers and toasts ──────────────────────────── */

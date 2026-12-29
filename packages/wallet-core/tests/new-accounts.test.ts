@@ -30,6 +30,12 @@ const ask = async (method: string, params?: unknown[]) => {
 };
 const OLD_NETWORK = { id: "old", name: "Old", rpcUrl: World.OLD_NODE };
 
+it("shows no block explorer for a network that was saved without one", async () => {
+  await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE });
+  await world.wallet.saveNetworkPreset({ ...OLD_NETWORK, makeActive: true });
+  expect((await world.wallet.getPopupState()).dashboardUrl).toBeUndefined();
+}, 60_000);
+
 describe("the chain of the network in use", { timeout: 60_000 }, () => {
   it("is known from the first contact on, also offline", async () => {
     world.down = true;
@@ -49,7 +55,7 @@ describe("a new account", { timeout: 60_000 }, () => {
     const { popupState, generatedMnemonic: words } = await world.wallet.createOrImportWallet({ password: PASSWORD, createWithMnemonic: true });
     expect(words!.split(" ")).toHaveLength(12);
     expect(popupState).toMatchObject({ publicKey: NEW(0, words), hasPrivateKey: false, unlocked: true });
-    expect(await world.wallet.accountSecurity({ action: "receive" })).toBe(NEW(0, words));
+    expect(await world.wallet.receiveAddress()).toBe(NEW(0, words));
     await world.wallet.lockWallet();
     expect((await world.wallet.getPopupState()).publicKey).toBe(NEW(0, words));
     await world.wallet.unlockWallet(PASSWORD);
@@ -72,9 +78,9 @@ describe("a new account", { timeout: 60_000 }, () => {
     await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE });
     expect(await shown()).toEqual({ publicKey: NEW(0), missingAddress: undefined, list: [["Account 1", NEW(0)]] });
     expect((await world.wallet.getPopupState()).addressUnchecked).toBe(true);
-    expect(await world.wallet.accountSecurity({ action: "receive" })).toBe(NEW(0));
+    expect(await world.wallet.receiveAddress()).toBe(NEW(0));
     await world.wallet.addAccount();
-    expect(await world.wallet.accountSecurity({ action: "receive" })).toBe(NEW(1));
+    expect(await world.wallet.receiveAddress()).toBe(NEW(1));
     // Locked and opened again without a network, it is the same.
     await world.wallet.lockWallet();
     await world.wallet.unlockWallet(PASSWORD);
@@ -92,7 +98,7 @@ describe("a new account", { timeout: 60_000 }, () => {
   it("keeps the address without a node, and against one that says something else", async () => {
     await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE });
     world.down = true;
-    expect(await world.wallet.accountSecurity({ action: "receive" })).toBe(NEW(0));
+    expect(await world.wallet.receiveAddress()).toBe(NEW(0));
     world.down = false;
     world.policy = null;
     const wallet = world.wallet, state = await wallet.getPopupState();
@@ -212,7 +218,7 @@ describe("a wallet that was there before", { timeout: 60_000 }, () => {
     phone.down = true;
     phone.state = { ...state, accounts: state.accounts!.map(({ newAccount: _, ...account }) => account), publicKey: OLD(0), encryptedPrivateKey: state.accounts![0]!.encryptedPrivateKey };
     expect(await phone.wallet.unlockWallet(PASSWORD)).toMatchObject({ publicKey: NEW(0), addressUnchecked: true });
-    expect(await phone.wallet.accountSecurity({ action: "receive" })).toBe(NEW(0));
+    expect(await phone.wallet.receiveAddress()).toBe(NEW(0));
     phone.down = false;
     await send(phone.wallet);
     expect(phone.sent[0]!.payload.sender).toBe(NEW(0));
@@ -261,7 +267,7 @@ describe("a node of another network", { timeout: 60_000 }, () => {
     await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE, expectedChainId: "right-test" });
     expect(await world.wallet.getPopupState()).toMatchObject({ publicKey: NEW(0), addressUnchecked: true, networkStatus: "mismatch" });
     const why = /runs chain strict-test, but the network is set to right-test/;
-    await expect(world.wallet.accountSecurity({ action: "receive" })).rejects.toThrow(why);
+    await expect(world.wallet.receiveAddress()).rejects.toThrow(why);
     expect(await ask("xian_requestAccounts")).toMatchObject({ status: "rejected", error: { message: expect.stringMatching(why) } });
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  renderConnectScreen,
   renderImportChoices,
   renderLockScreen,
   renderPhraseScreen,
@@ -11,7 +12,6 @@ import {
 } from "./setup-view";
 
 const forms: SetupForm[] = ["create", "importMnemonic", "importPrivateKey", "importBackup"];
-const network = { rpcUrl: "http://127.0.0.1:26657", dashboardUrl: "" };
 
 it("says why the wallet cannot open, escaped, and offers nothing that would replace it", () => {
   const html = renderProblemScreen("Update <b>now</b>.");
@@ -30,33 +30,64 @@ describe("first run", () => {
 
   it("asks twice for a password the user is inventing, once for a backup's", () => {
     for (const form of forms) {
-      expect(renderSetupForm(form, network).includes('id="setup-confirm"')).toBe(form !== "importBackup");
+      expect(renderSetupForm(form).includes('id="setup-confirm"')).toBe(form !== "importBackup");
     }
-    expect(renderSetupForm("importBackup", network)).toContain("Backup password");
+    expect(renderSetupForm("importBackup")).toContain("Backup password");
   });
 
   it("says how long a new password must be, but not for a backup's", () => {
     for (const form of forms) {
-      expect(renderSetupForm(form, network).includes("At least 12 characters")).toBe(form !== "importBackup");
+      expect(renderSetupForm(form).includes("At least 12 characters")).toBe(form !== "importBackup");
     }
   });
 
   it("returns from an import form to the list of imports, and from creating to the start", () => {
-    expect(renderSetupForm("create", network)).toMatch(/aria-label="Back"[^>]* data-setup-mode="welcome"/);
-    expect(renderSetupForm("importMnemonic", network)).toMatch(/aria-label="Back"[^>]* data-setup-mode="import"/);
+    expect(renderSetupForm("create")).toMatch(/aria-label="Back"[^>]* data-setup-mode="welcome"/);
+    expect(renderSetupForm("importMnemonic")).toMatch(/aria-label="Back"[^>]* data-setup-mode="import"/);
   });
 
   it("keeps secrets away from spell checkers and form history", () => {
     for (const [form, field] of [["importMnemonic", "setup-mnemonic"], ["importPrivateKey", "setup-private-key"]] as const) {
-      const tag = renderSetupForm(form, network).match(new RegExp(`<[^>]*id="${field}"[^>]*>`))?.[0];
+      const tag = renderSetupForm(form).match(new RegExp(`<[^>]*id="${field}"[^>]*>`))?.[0];
       expect(tag).toContain('spellcheck="false"');
       expect(tag).toContain('autocomplete="off"');
     }
   });
 
-  it("does not ask for a network when the backup brings its own", () => {
-    expect(renderSetupForm("create", network)).toContain('id="setup-rpc-url" value="http://127.0.0.1:26657"');
-    expect(renderSetupForm("importBackup", network)).not.toContain("setup-rpc-url");
+  it("asks for the password only, and for no network before one is needed", () => {
+    for (const form of forms) expect(renderSetupForm(form)).not.toMatch(/RPC|chain ID/i);
+  });
+
+  it("says how far a new wallet is", () => {
+    expect(renderSetupForm("create")).toContain("Step 1 of 2");
+    expect(renderPhraseScreen("alpha bravo", false)).toContain("Step 2 of 2");
+    expect(renderSetupForm("importMnemonic") + renderConnectScreen()).not.toContain("Step");
+  });
+
+  it("explains what comes first when the file holds one account only", () => {
+    expect(renderSetupForm("create", true)).toMatch(/holds one account.*Then you open the file/s);
+    expect(renderSetupForm("create")).not.toContain("holds one account");
+  });
+});
+
+describe("renderConnectScreen", () => {
+  it("asks for the one thing it needs, can wait, and folds the rest away", () => {
+    const [first, more] = renderConnectScreen().split("<details") as [string, string];
+    expect(first.match(/<input/g)).toHaveLength(1);
+    expect(first).toMatch(/id="connect-rpc-url"[^>]*required/);
+    for (const id of ["connect-name", "connect-chain-id", "connect-dashboard-url", "connect-allow-insecure-http"]) expect(more).toContain(`id="${id}"`);
+    expect(more).toContain("data-connect-later");
+    expect(first).toMatch(/id="connect-rpc-url"[^>]*value=""/);
+  });
+
+  it("keeps an address that gave no answer, to correct it", () => {
+    const html = renderConnectScreen({ name: "x.example", rpcUrl: "https://x.example/?a=\"b", chainId: "test-1", allowInsecureHttp: true });
+    expect(html).toContain('value="https://x.example/?a=&quot;b"');
+    expect(html).toContain('value="test-1"');
+    expect(html).toMatch(/id="connect-allow-insecure-http"[^>]* checked/);
+    // The name was only made from the address, so it follows the next one.
+    expect(html).toMatch(/id="connect-name" value=""/);
+    expect(renderConnectScreen({ name: "Mine", rpcUrl: "https://x.example" })).toContain('value="Mine"');
   });
 });
 
@@ -69,8 +100,6 @@ describe("renderPhraseScreen", () => {
     expect(html).toMatch(/is-covered/);
     expect(html).toContain("data-uncover-phrase");
     expect(renderPhraseScreen(phrase, true)).not.toMatch(/is-covered|data-uncover-phrase/);
-    // The words don't open an account that got new keys.
-    expect(html).toContain("need a backup file of their own");
     expect(html).not.toContain("only way");
   });
 

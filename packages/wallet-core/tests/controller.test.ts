@@ -4587,8 +4587,8 @@ describe("signing on the configured chain only", () => {
   it.each(["http://127.0.0.1:26657", "http://127.0.0.1:36657"])(
     "refuses receive and new keys when %s serves another chain", async rpcUrl => {
       const { controller, client } = await mismatchedController(rpcUrl);
-      await expect(controller.accountSecurity({ action: "receive" })).rejects.toThrow(MISMATCH);
-      await expect(controller.accountSecurity({ action: "begin", operation: "enroll" })).rejects.toThrow(MISMATCH);
+      await expect(controller.receiveAddress()).rejects.toThrow(MISMATCH);
+      await expect(controller.saveKeyChangeBackup("password of the file")).rejects.toThrow(MISMATCH);
       expect(client.broadcastTx).not.toHaveBeenCalled();
     }
   );
@@ -4608,9 +4608,9 @@ describe("signing on the configured chain only", () => {
     await controller.createOrImportWallet({
       password: "secret password", privateKey: PRIVATE_KEY, expectedChainId: network
     });
-    await expect(controller.accountSecurity({ action: "receive" })).resolves.toBeTruthy();
+    await expect(controller.receiveAddress()).resolves.toBeTruthy();
     network = "xian-local";
-    await expect(controller.accountSecurity({ action: "receive" })).rejects.toThrow(MISMATCH);
+    await expect(controller.receiveAddress()).rejects.toThrow(MISMATCH);
   });
 
   it("refuses a wallet send", async () => {
@@ -4651,144 +4651,6 @@ describe("signing on the configured chain only", () => {
     expect(client.signTx).not.toHaveBeenCalled();
     expect(client.broadcastTx).not.toHaveBeenCalled();
   });
-});
-
-
-describe("hybrid wallet migration and recovery", { timeout: 60000 }, () => {
-  it("verifies files, preserves the sender, survives timeout, and restores on a fresh wallet", async () => {
-    const { accountBackupFromMaster, encryptAccountBackup, importAccountMaster, verifyAccountAuthorization } = await import("@xian-tech/client");
-    const store = createStore(), client = createClient();
-    let record: unknown = null;
-    client.getState = vi.fn(async (_contract, variable) => variable === "policy" ? { version: 1, enrollment_open: true, transition_chi: 1000 } : record);
-    const make = (s: MemoryStore) => new WalletController({ wallet: { id: "xian-wallet", name: "Xian", rdns: "org.xian.wallet" }, version: "test", store: s, createClient: () => client });
-    let controller = make(store);
-    await controller.createOrImportWallet({ password: "wallet-password", privateKey: PRIVATE_KEY });
-    const sender = store.current()!.publicKey, password = "encrypted-master-test";
-    await controller.accountSecurity({ action: "begin", operation: "enroll" });
-    await expect(controller.accountSecurity({ action: "submit" })).rejects.toThrow(/master/);
-    expect(client.broadcastTx).not.toHaveBeenCalled();
-    // Rejected submission discards the draft; a new draft requires fresh backups.
-    await controller.accountSecurity({ action: "begin", operation: "enroll" });
-    await expect(controller.accountSecurity({ action: "export" })).rejects.toThrow(/password/i);
-    const active = await controller.accountSecurity({ action: "export", role: "active", password }) as string;
-    expect(JSON.parse(active).kind).toBe("xian-account-master-encrypted");
-    const clearMaster = JSON.stringify(await importAccountMaster(active, password));
-    await expect(controller.accountSecurity({ action: "verify", file: clearMaster, password })).rejects.toThrow();
-    await expect(controller.accountSecurity({ action: "restore", file: clearMaster, password })).rejects.toThrow();
-    const recovery = active; // One master restores either role.
-    await controller.accountSecurity({ action: "verify", role: "active", file: active, password });
-    client.broadcastTx = vi.fn(async () => { expect(store.current()!.encryptedAccountVault).toBeTruthy(); throw new Error("timeout"); });
-    await expect(controller.accountSecurity({ action: "submit" })).rejects.toThrow("timeout");
-    expect(store.current()!.publicKey).toBe(sender);
-    expect(store.current()!.encryptedAccountVault).not.toContain('"ed25519_seed"');
-    controller = make(store);
-    expect(await controller.accountSecurity({ action: "status" })).toEqual({ sender, status: "pending" });
-    record = (await importAccountMaster(active, password)).record;
-    expect(await controller.accountSecurity({ action: "status" })).toEqual({ sender, status: "active" });
-    // Fresh wallet has neither the original Ed seed nor the active keys.
-    const freshStore = createStore(), fresh = make(freshStore);
-    await fresh.createOrImportWallet({ password: "fresh-password", privateKey: "44".repeat(32) });
-    await fresh.accountSecurity({ action: "restore", file: active, password });
-    expect(freshStore.current()!.publicKey).toBe(sender);
-    expect(freshStore.current()!.accounts!.at(-1)!.name).toBe("Recovered account");
-    await fresh.accountSecurity({ action: "begin", operation: "recover", file: recovery, password });
-    const nextActive = await fresh.accountSecurity({ action: "export", role: "active", password }) as string;
-
-    await fresh.accountSecurity({ action: "verify", role: "active", file: nextActive, password });
-    client.broadcastTx = vi.fn(async tx => {
-      const old = (await importAccountMaster(recovery, password)).record;
-      expect(verifyAccountAuthorization(old.recovery, old.epoch, tx.payload, tx.metadata.auth!.signature, "authority")).toBe(true);
-      record = tx.payload.kwargs.record;
-      return { submitted: true, admission: "accepted", finalized: false };
-    });
-    await fresh.accountSecurity({ action: "submit" });
-    await fresh.accountSecurity({ action: "activate", sender });
-    expect(freshStore.current()!.publicKey).toBe(sender);
-    await fresh.lockWallet(); await fresh.unlockWallet("fresh-password");
-    expect((await fresh.getPopupState()).unlocked).toBe(true);
-    // A recovered account's local identity anchor must survive subsequent rotations.
-    const currentMaster = await importAccountMaster(nextActive, password);
-    await expect(fresh.accountSecurity({ action: "begin", operation: "rotate",
-      file: JSON.stringify(currentMaster), password })).rejects.toThrow(/encrypted/);
-    const activeOnly = await encryptAccountBackup(accountBackupFromMaster(currentMaster, "active"), password);
-    await expect(fresh.accountSecurity({ action: "begin", operation: "rotate", file: activeOnly, password })).rejects.toThrow(/role/);
-    await expect(fresh.accountSecurity({ action: "begin", operation: "rotate" })).rejects.toThrow(/recovery/);
-    await expect(fresh.accountSecurity({ action: "begin", operation: "rotate", file: recovery, password })).rejects.toThrow(/current/);
-    await fresh.accountSecurity({ action: "begin", operation: "rotate", file: nextActive, password });
-    const rotatedMaster = await fresh.accountSecurity({ action: "export", password }) as string;
-    await fresh.accountSecurity({ action: "verify", file: rotatedMaster, password });
-    client.broadcastTx = vi.fn(async tx => {
-      expect(verifyAccountAuthorization(currentMaster.record.recovery, currentMaster.record.epoch,
-        tx.payload, tx.metadata.auth!.signature, "authority")).toBe(true);
-      record = tx.payload.kwargs.record;
-      return { submitted: true, admission: "accepted", finalized: false };
-    });
-    await fresh.accountSecurity({ action: "submit" });
-    await fresh.accountSecurity({ action: "status" });
-    await fresh.lockWallet(); await fresh.unlockWallet("fresh-password");
-    expect((await fresh.getPopupState()).unlocked).toBe(true);
-    const full = await fresh.exportWallet("full-backup-password");
-    expect(full.version).toBe(3);
-    await expect(decryptWalletBackup({ ...full, version: 2 }, "full-backup-password")).rejects.toThrow();
-    const restoredStore = createStore(), restored = make(restoredStore);
-    await restored.importWalletBackup(full, "full-backup-password");
-    await restored.lockWallet(); await restored.unlockWallet("full-backup-password");
-    expect(restoredStore.current()!.publicKey).toBe(sender);
-    expect((await restored.getPopupState()).unlocked).toBe(true);
-    expect(await restored.accountSecurity({ action: "status" })).toEqual({ sender, status: "active" });
-    await restored.accountSecurity({ action: "begin", operation: "rotate", file: rotatedMaster, password });
-    for (const role of ["active"] as const) {
-      const file = await restored.accountSecurity({ action: "export", role, password }) as string;
-      await restored.accountSecurity({ action: "verify", role, file, password });
-    }
-    let release!: () => void, entered!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    const waiting = new Promise<void>(resolve => { entered = resolve; });
-    const build = client.buildTx.bind(client);
-    client.buildTx = vi.fn(async request => { entered(); await gate; return build(request); });
-    const callsBefore = vi.mocked(client.broadcastTx).mock.calls.length;
-    const submission = restored.accountSecurity({ action: "submit" });
-    const rejected = expect(submission).rejects.toThrow(/locked|changed/);
-    await waiting;
-    await restored.lockWallet();
-    release();
-    await rejected;
-    expect(client.broadcastTx).toHaveBeenCalledTimes(callsBefore);
-    await restored.unlockWallet("full-backup-password");
-    expect(await restored.accountSecurity({ action: "status" })).toEqual({ sender, status: "active" });
-
-  });
-  it.each(["export", "state-read"])("does not release a master backup when locking interrupts %s", async (phase) => {
-    const { MasterAccountTransitionDraft } = await import("@xian-tech/client");
-    const store = createStore(), client = createClient();
-    client.getState = vi.fn(async (_contract, variable) => variable === "policy" ? { version: 1, enrollment_open: true, transition_chi: 1000 } : null);
-    const controller = new WalletController({ wallet: { id: "xian-wallet", name: "Xian", rdns: "org.xian.wallet" }, version: "test", store, createClient: () => client });
-    await controller.createOrImportWallet({ password: "wallet-password", privateKey: PRIVATE_KEY });
-    await controller.accountSecurity({ action: "begin", operation: "enroll" });
-    let release!: (file: string) => void, entered!: () => void;
-    const waiting = new Promise<void>(resolve => { entered = resolve; });
-    let stateSpy: ReturnType<typeof vi.spyOn> | undefined;
-    const spy = vi.spyOn(MasterAccountTransitionDraft.prototype, "exportMasterBackup").mockImplementation(() => {
-      if (phase === "state-read") {
-        const saved = store.current();
-        stateSpy = vi.spyOn(store, "loadState").mockImplementationOnce(async () => {
-          entered();
-          await new Promise<string>(resolve => { release = resolve; });
-          return saved;
-        });
-        return Promise.resolve("secret backup must not escape");
-      }
-      entered(); return new Promise<string>(resolve => { release = resolve; });
-    });
-    try {
-      const exporting = controller.accountSecurity({ action: "export", password: "master-test-password" });
-      const rejected = expect(exporting).rejects.toThrow(/locked|changed/);
-      await waiting; await controller.lockWallet(); release("secret backup must not escape");
-      await rejected;
-      expect(client.broadcastTx).not.toHaveBeenCalled();
-    } finally { spy.mockRestore(); stateSpy?.mockRestore(); }
-  });
-
 });
 
 it("keeps private payments disabled until an operator profile is explicitly bound and rechecks lock",async()=>{

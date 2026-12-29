@@ -10,7 +10,7 @@ import {
   type PrivateWalletCommand,
   type PrivateWalletPlatform
 } from "@xian-tech/client/matrict-product";
-import { ACCOUNT_TEXT, AccountUpgradeVault, FiatProblem, MasterAccountTransitionDraft, UpgradeError, XianAccount, accountWith, activeChain, askNetwork, canonicalAccountJson, exportAccountMaster, freePlace, loadDollarRate, loadXianDollars, missingAddressText, missingNewAccounts, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, uncheckedAddressText, upgradeNotice, withNetworkFacts, withNewAccounts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type AccountBackup, type AccountKeyRole, type AccountOperation, type FiatCurrency, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
+import { ACCOUNT_TEXT, AccountUpgradeVault, FiatProblem, UpgradeError, XianAccount, accountWith, activeChain, askNetwork, canonicalAccountJson, exportAccountMaster, freePlace, loadDollarRate, loadXianDollars, missingAddressText, missingNewAccounts, privateKeyAccount, newAccountOf, nextAccount, parseKnownChains, shownAccounts, uncheckedAddressText, upgradeNotice, withNetworkFacts, withNewAccounts, withShownAddress, withUsableAddress, decodeRuntime, lookupAccount, nameOffer, nameStanding, ownedNames, ownedPicture, ownedPictures, parseAccountVault, rewardsReceived, stakeToFetch, stakingOverview, type FiatCurrency, type NameLookupClient, type OldAccountClient, type NameOffer, type NameOwnerClient, type NameStanding, type NamedAccount, type NftPicture, type StakingOverview } from "@xian-tech/client";
 import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-execution.js";
 import {
   activityFromSubmission,
@@ -1324,7 +1324,6 @@ export class WalletController {
   }
 
   private sessionGeneration = 0;
-  private accountDraft: { context: string; draft: MasterAccountTransitionDraft; operation: AccountOperation; authority?: string | AccountBackup } | null = null;
 
   private async identitySigner(state: Pick<StoredWalletState, "publicKey" | "accounts" | "encryptedAccountVault">, key: string, sessionKey: string): Promise<WalletSigner> {
     if (!state.publicKey) return NO_ACCOUNT;
@@ -1480,92 +1479,38 @@ export class WalletController {
   }
 
   /** Extension-private workflow; never exposed to connected dapps. */
-  async accountSecurity(input: Parameters<WalletController["runAccountSecurity"]>[0]): Promise<unknown> {
-    return this.runAutomaticSendExclusive("hybrid-vault", () => this.runAccountSecurity(input));
-  }
-
-  private async runAccountSecurity(input: { action: "begin" | "export" | "verify" | "submit" | "status" | "retry" | "restore" | "activate" | "archive" | "receive"; operation?: AccountOperation; role?: AccountKeyRole; file?: string; password?: string; sender?: string }): Promise<unknown> {
-    const generation = this.sessionGeneration;
-    if (input.action === "receive") return this.receiveAddress();
-    const state = this.requireStoredWallet(await this.loadWalletState());
-    // The SDK caches the first chain ID. Check the live endpoint on each
-    // account operation without replacing the nonce owner for regular sends.
-    const client = this.currentClient(state, { fresh: true });
-    const vault = await this.accountVault(state, client);
-    const chainId = await this.signingChainId(state, client);
-    const sender = input.sender || state.publicKey;
-    if (input.action === "begin") {
-      this.accountDraft = null;
-      const operation = input.operation ?? "enroll";
-      if (operation === "enroll" && sender !== state.publicKey) throw new Error("enrollment must use the exact selected account address");
-      if (operation === "enroll" && (await vault.policy()).lists_accounts) throw new Error("Use \"Protect your account\" on the home page. It makes and saves the new keys of this account.");
-      let authority: string | AccountBackup = this.unlockedPrivateKey!;
-      let target = sender;
-      if (operation === "rotate" || operation === "recover") {
-        if (!input.file) throw new Error("Open the current master or recovery backup to replace account keys.");
-        authority = await vault.readCredential(input.file, input.password ?? "", "recovery", sender, decryptWalletBackup);
-        target = authority.sender;
-        if (operation === "rotate" && target !== sender) throw new Error("backup belongs to another account");
-        if (authority.chain_id !== chainId) throw new Error("backup belongs to another chain");
-        if (canonicalAccountJson(authority.record) !== canonicalAccountJson(await vault.record(target))) throw new Error("backup is not the current recovery authority for this account");
-      }
-      const draft = await vault.begin(target, operation);
-      // A lock can occur while RPC/backup decryption is in flight.
-      await this.requireUnlockedSessionKey();
-      if (generation !== this.sessionGeneration || this.accountContext(this.requireStoredWallet(await this.loadWalletState())) !== this.accountContext(state)) throw new Error("wallet changed during account operation");
-      this.accountDraft = { context: this.accountContext(state), draft, operation, authority };
-      return { sender: draft.active.sender, ready: false };
-    }
-    if (input.action === "status") return { sender, status: await vault.reconcile(sender) };
-    if (input.action === "retry") return vault.retry(sender);
-    if (input.action === "archive") { await vault.archivePending(sender); return { sender, status: "attempt archived; its keys are retained in case it commits later" }; }
-    if (input.action === "restore" || input.action === "activate") {
-      const backup = input.action === "restore" ? await vault.readCredential(input.file ?? "", input.password ?? "", "active", sender, decryptWalletBackup) : await vault.active(sender);
-      if (input.action === "restore") await vault.importActive(backup);
+  /** Adds the account of a backup file to the wallet and shows it. `sender` chooses one if the file has several. */
+  openAccountFile(file: string, password: string, sender = ""): Promise<{ publicKey: string }> {
+    return this.runAutomaticSendExclusive("hybrid-vault", async () => {
+      const generation = this.sessionGeneration;
+      const state = this.requireStoredWallet(await this.loadWalletState());
+      const client = this.currentClient(state, { fresh: true });
+      const vault = await this.accountVault(state, client);
+      const chainId = await this.signingChainId(state, client);
+      const backup = await vault.readCredential(file, password, "active", sender, decryptWalletBackup);
+      await vault.importActive(backup);
       const sessionKey = await this.requireUnlockedSessionKey();
       const encryptedPrivateKey = await encryptPrivateKeyWithSessionKey(backup.secret.ed25519_seed, sessionKey);
       const latest = await this.updateAccounts(current => {
         if (generation !== this.sessionGeneration || this.accountContext(current) !== this.accountContext(state)) throw new Error("wallet locked or changed during account activation");
         const accounts = this.requireAccounts(current);
         const known = accountWith(accounts, backup.sender);
-        const account = known ?? { index: freePlace(accounts).index, name: input.action === "activate" ? "Hybrid account" : "Recovered account", publicKey: backup.sender, encryptedPrivateKey, newAccount: null };
+        const account = known ?? { index: freePlace(accounts).index, name: "Recovered account", publicKey: backup.sender, encryptedPrivateKey, newAccount: null };
         const next = withUsableAddress({ ...current, accounts: known ? accounts : [...accounts, account] }, chainId, account.publicKey);
         return withShownAddress(next, { index: account.index, address: backup.sender });
       });
       if (generation !== this.sessionGeneration || this.unlockedSessionKey !== sessionKey) throw new Error("wallet locked or changed during account activation");
       await this.emitAccountChange(state, latest);
-      return { sender: backup.sender, status: "active" };
-    }
-    const current = this.accountDraft;
-    if (!current) throw new Error("start a new account transition; no transaction was submitted");
-    if (current.context !== this.accountContext(state)) throw new Error("wallet changed during backup verification; start a new transition");
-    if (current.draft.active.chain_id !== chainId) throw new Error("network changed during backup verification");
-    const assertDraftContext = async () => {
-      await this.requireUnlockedSessionKey();
-      const latest = this.requireStoredWallet(await this.loadWalletState());
-      if (generation !== this.sessionGeneration || this.accountDraft !== current ||
-          this.accountContext(latest) !== current.context)
-        throw new Error("wallet locked or changed during master backup operation");
-    };
-    if (input.action === "export") {
-      const file = await current.draft.exportMasterBackup(input.password ?? "");
-      await assertDraftContext();
-      return file;
-    }
-    if (input.action === "verify") {
-      await current.draft.verifyMasterBackup(input.file ?? "", input.password ?? "");
-      await assertDraftContext();
-      return { ready: current.draft.ready };
-    }
-    if (input.action === "submit") {
-      try { return await vault.submit(current.draft, current.operation, current.authority); }
-      finally { this.accountDraft = null; }
-    }
-    throw new Error("unsupported account action");
+      return { publicKey: backup.sender };
+    });
   }
 
   /** The address to show to a payer: only one whose XIAN this wallet can move again, as far as the network can be asked. */
-  private async receiveAddress(): Promise<string> {
+  receiveAddress(): Promise<string> {
+    return this.runAutomaticSendExclusive("hybrid-vault", () => this.checkedAddress());
+  }
+
+  private async checkedAddress(): Promise<string> {
     const { state, chainId } = await this.meetNetwork();
     if (chainId) await this.signingChainId(state, this.currentClient(state, { fresh: true }));
     if (uncheckedAddressText(state) === ACCOUNT_TEXT.unmet && state.publicKey) return state.publicKey;
@@ -1632,9 +1577,10 @@ export class WalletController {
     return this.runKeyChange((vault, address) => vault.confirmKeyChange(address, file, password));
   }
 
-  /** Signs with the authority of the recovery phrase and sends, for the cost that the holder saw. */
-  sendKeyChange(cost: string): Promise<WalletKeyChange> {
-    return this.runKeyChange((vault, address) => vault.sendKeyChange(address, cost));
+  /** Signs and sends, for the cost that the holder saw. `old` is the backup file from before, if the recovery phrase can't change the keys. */
+  sendKeyChange(cost: string, old?: { file: string; password: string }): Promise<WalletKeyChange> {
+    return this.runKeyChange(async (vault, address) => vault.sendKeyChange(address, cost,
+      old && await vault.readCredential(old.file, old.password, "recovery", address, decryptWalletBackup)));
   }
 
   /** Takes the current keys of the active account from the file that was saved when they were changed. */
@@ -1660,6 +1606,7 @@ export class WalletController {
   ): Promise<S & { publicKey: string; error?: string }> {
     return this.runAutomaticSendExclusive("hybrid-vault", async () => {
       const { state } = await this.meetNetwork();
+      const generation = this.sessionGeneration;
       const client = this.currentClient(state, { fresh: true }), address = this.requireAddress(state);
       const vault = await this.accountVault(state, client);
       await this.signingChainId(state, client);
@@ -1668,7 +1615,9 @@ export class WalletController {
         throw cause;
       });
       const status = await look(vault, address, this.requireAccounts(state));
-      return { publicKey: address, ...status, ...(error && status.state === "open" ? { error } : {}) };
+      // A file with keys must not leave a wallet that was locked meanwhile.
+      if (generation !== this.sessionGeneration) throw new Error("wallet locked or changed during account operation");
+      return { publicKey: address, ...status, ...(error && (status.state === "open" || "again" in status) ? { error } : {}) };
     });
   }
 
@@ -1829,7 +1778,6 @@ export class WalletController {
 
   private async clearUnlockedSession(): Promise<void> {
     this.sessionGeneration++;
-    this.accountDraft = null;
     this.resetSessionSecrets();
     await this.runAutomaticSendExclusive("wallet-session", () => this.store.clearUnlockedSession());
   }
@@ -3525,7 +3473,7 @@ export class WalletController {
       nodeWarning: state && this.nodeContradicts(state) ? ACCOUNT_TEXT.contradiction : undefined,
       hasPrivateKey: state !== null && privateKeyAccount(state) !== null,
       rpcUrl: state?.rpcUrl ?? DEFAULT_RPC_URL,
-      dashboardUrl: state?.dashboardUrl ?? DEFAULT_DASHBOARD_URL,
+      dashboardUrl: state ? state.dashboardUrl : DEFAULT_DASHBOARD_URL,
       chainId: activePreset
         ? this.displayChainId(activePreset, resolvedChainId)
         : undefined,

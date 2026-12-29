@@ -3,7 +3,7 @@ import { ACCOUNT_TEXT } from "@xian-tech/client";
 import { describe, expect, it } from "vitest";
 
 import type { PopupRuntimeState } from "../shared/messages";
-import { addressNote, renderHome, renderManageAssets, renderNotReady, renderReceive, type HomeModel } from "./home-view";
+import { addressNote, renderHome, renderManageAssets, renderNextStep, renderNotReady, renderReceive, type HomeModel } from "./home-view";
 
 const state = {
   publicKey: "ab".repeat(32),
@@ -25,6 +25,7 @@ const model: HomeModel = {
   balancesLoading: false,
   balanceChanged: false,
   phraseUnsaved: false,
+  accountFileWaits: false,
   stakeToFetch: null,
   upgrade: null,
   currency: "EUR",
@@ -59,10 +60,36 @@ describe("an account from the old network", () => {
     const send = (upgrade: WalletUpgrade) => renderNotReady("Send", { "data-back-home": true }, model.state, upgrade)!;
     expect(send(open)).toContain('href="protect.html"');
     expect(send(open)).toContain("data-back-home");
-    for (const state of ["closed", "unlisted", "elsewhere", "sent"] as const) {
+    for (const state of ["elsewhere", "replaced"] as const) expect(send({ ...account, state })).toMatch(/href="protect.html"[^>]*>Open the backup file/);
+    for (const state of ["closed", "unlisted", "sent"] as const) {
       expect(send({ ...account, state })).toContain('class="empty"');
       expect(send({ ...account, state })).not.toContain("protect.html");
     }
+  });
+});
+
+describe("what comes next", () => {
+  it("opens by itself after a restored wallet, says why, and can wait", () => {
+    const page = renderNextStep(open)!;
+    expect(page).toContain("Protect your account");
+    expect(page).toContain('href="protect.html"');
+    expect(page).toContain("data-next-step-later");
+    expect(renderNextStep({ ...account, state: "replaced" })).toContain("Open the backup file");
+    for (const upgrade of [null, { ...account, state: "none" }, { ...account, state: "done" }] as const) expect(renderNextStep(upgrade)).toBeNull();
+  });
+
+  it("tells an empty account how it gets XIAN, and only when that is known and possible", () => {
+    const empty = { ...state, assetBalances: { currency: "0" } };
+    expect(html({ state: empty })).toMatch(/Get XIAN[\s\S]*Share your address/);
+    expect(html()).not.toContain("Get XIAN");
+    expect(html({ state: { ...state, assetBalances: { currency: null } } })).not.toContain("Get XIAN");
+    expect(html({ state: empty, upgrade: { ...account, state: "unlisted" } })).not.toContain("Get XIAN");
+    expect(html({ state: { ...empty, networkStatus: "unreachable" } })).not.toContain("Get XIAN");
+  });
+
+  it("reminds of the account file that the wallet was made for", () => {
+    expect(html({ accountFileWaits: true })).toContain('href="protect.html#file"');
+    expect(html()).not.toContain("protect.html#file");
   });
 });
 

@@ -196,7 +196,7 @@ export async function closeApprovalPages(
 }
 
 /** `node`: the network in use. Without one, the wallet can't know its address yet. */
-export async function createWalletInPopup(popup: Page, password: string, node?: { url: string; chainId: string }): Promise<void> {
+export async function createWalletInPopup(popup: Page, password: string, node?: { url: string; chainId: string; gone?: true }): Promise<void> {
   await expect(popup.getByRole("heading", { name: "Xian Wallet" })).toBeVisible();
   await popup.getByRole("button", { name: "Create wallet" }).click();
   await popup.locator("#setup-password").fill(password);
@@ -204,7 +204,7 @@ export async function createWalletInPopup(popup: Page, password: string, node?: 
   await popup.getByRole("button", { name: "Create wallet" }).click();
   await popup.getByRole("button", { name: "Show the words" }).click();
   await popup.getByRole("button", { name: "I saved it" }).click();
-  await expect(popup.locator("[data-go-send]")).toBeVisible();
+  await connect(popup, node);
   await expect
     .poll(() =>
       sendRuntimeMessage<{ hasWallet: boolean; unlocked: boolean }>(popup, {
@@ -215,11 +215,26 @@ export async function createWalletInPopup(popup: Page, password: string, node?: 
       hasWallet: true,
       unlocked: true
     });
-  if (!node) return;
-  await sendRuntimeMessage(popup, {
-    type: "wallet_update_settings", networkName: "Test network", expectedChainId: node.chainId, rpcUrl: node.url, dashboardUrl: node.url
-  });
-  await popup.reload();
+  if (node) await popup.reload();
+}
+
+/** The page after the setup while no network answers: to the given one, or later. */
+export async function connect(popup: Page, node?: { url: string; chainId?: string; gone?: true }): Promise<void> {
+  await expect(popup.getByRole("heading", { name: "Connect to a network" })).toBeVisible();
+  if (node) {
+    await popup.locator("#connect-rpc-url").fill(node.url);
+    await popup.getByText("More settings").click();
+    await popup.locator("#connect-name").fill("Test network");
+    await popup.locator("#connect-chain-id").fill(node.chainId ?? "");
+    await popup.locator("#connect-dashboard-url").fill(node.url);
+    await popup.getByRole("button", { name: "Connect" }).click();
+  }
+  if (node?.gone) {
+    await expect(popup.locator(".flash-toast")).toContainText("No answer from this address");
+    await expect(popup.locator("#connect-rpc-url")).toHaveValue(node.url);
+  }
+  if (!node || node.gone) await popup.getByRole("button", { name: "Later" }).click();
+  await expect(popup.getByRole("heading", { name: "Connect to a network" })).toHaveCount(0);
 }
 
 /** Opens a page of the settings by its name in the list. */

@@ -15,7 +15,7 @@ import {
   renderSummaryRow,
   rowIcon
 } from "../shared/ui";
-import { NO_ADDRESS, isActiveAccount, renderAddAccount, switchAttributes } from "./shell-view";
+import { NO_ADDRESS, isActiveAccount, renderAddAccount, renderOpenAccountFile, switchAttributes } from "./shell-view";
 import { SETTINGS_TITLES, type SettingsPage } from "./settings";
 import { renderPhraseWords } from "./setup-view";
 
@@ -79,7 +79,7 @@ export function renderAccountsPage(state: PopupRuntimeState, renaming: number | 
   });
   return renderSettingsPage(
     "accounts",
-    `${renderGroup(rows.join(""))}${renderGroup(renderAddAccount())}<p class="hint">An account that you add is free and ready at once. Your recovery phrase brings it back.</p>`
+    `${renderGroup(rows.join(""))}${renderGroup(renderAddAccount() + renderOpenAccountFile())}<p class="hint">A new account is free and ready at once. Your recovery phrase brings it back.</p>`
   );
 }
 
@@ -263,7 +263,7 @@ export function renderBackupPage(): string {
     "backup",
     `
       <form id="export-wallet-form" class="s-card stack">
-        <h2 class="s-card-title">Export</h2>
+        <h2 class="s-card-title">Save a backup</h2>
         <p class="muted">Saves accounts, networks and assets to a file that only this password opens. Contacts are not included.</p>
         <label>
           Backup password
@@ -275,9 +275,10 @@ export function renderBackupPage(): string {
         </label>
         <button type="submit" class="button">Export backup</button>
       </form>
-      <form id="import-wallet-form" class="s-card stack">
-        <h2 class="s-card-title">Import</h2>
-        <p class="muted">Replaces this wallet with the one in the file.</p>
+      <details id="replace-wallet" class="disclosure">
+      <summary>Replace this wallet with a backup</summary>
+      <form id="import-wallet-form" class="stack">
+        <p class="muted">The wallet in the file takes the place of this one, with all its accounts.</p>
         <label class="file-field">
           Backup file
           <input id="import-backup-file" type="file" accept=".json,application/json" />
@@ -292,6 +293,7 @@ export function renderBackupPage(): string {
         </label>
         <button type="submit" class="button secondary" data-confirm-import-backup>Import backup</button>
       </form>
+      </details>
     `
   );
 }
@@ -309,83 +311,6 @@ export function renderRemovePage(hasRecoveryPhrase: boolean, phraseUnsaved: bool
         <button type="button" class="button secondary" data-settings-back>Cancel</button>
         <button type="button" class="button danger" data-confirm-remove>Remove wallet</button>
       </footer>
-    `
-  );
-}
-
-function renderStep(number: number, title: string, bodyHtml: string): string {
-  return `
-    <li class="step">
-      <span class="step-number" aria-hidden="true">${number}</span>
-      <div class="stack">
-        <h2>${title}</h2>
-        ${bodyHtml}
-      </div>
-    </li>
-  `;
-}
-
-/**
- * Hybrid (post-quantum) account keys: four steps in their order, and what comes
- * after them folded away. The current credential is only asked for when the
- * chosen operation replaces keys (see bindHybridOperation in the popup).
- */
-export function renderHybridPage(address: string): string {
-  return renderSettingsPage(
-    "hybrid",
-    `
-      <p class="lead">Protect an account with a second, quantum-resistant key. Its keys live in a master backup that you keep offline.</p>
-      <ol class="steps">
-        ${renderStep(1, "Prepare new keys", `
-          <label>What do you want to do?
-            <select id="account-operation">
-              <option value="enroll">Give this account new keys</option>
-              <option value="rotate">Replace active and recovery keys</option>
-              <option value="recover">Recover with a master backup</option>
-            </select>
-          </label>
-          <label>Account address <input id="account-sender" class="mono" value="${escapeAttribute(address)}" spellcheck="false" /></label>
-          <div class="stack" data-current-credential hidden>
-            <label class="file-field">Current backup file <input id="account-authority" type="file" accept=".json" /></label>
-            <p class="hint">The master backup of the account, or the file you saved under “Protect your account”.</p>
-            <label>Its password <input id="account-old-password" type="password" autocomplete="off" /></label>
-          </div>
-          <button type="button" class="button secondary" data-account-action="begin">Prepare keys</button>
-        `)}
-        ${renderStep(2, "Save the master backup", `
-          <label>New backup password <input id="account-password" type="password" autocomplete="new-password" placeholder="At least 12 characters" /></label>
-          <button type="button" class="button secondary" data-account-action="export">Save master backup</button>
-          <p class="hint">It can spend and recover the account. Keep the file offline and its password somewhere else.</p>
-        `)}
-        ${renderStep(3, "Check that it opens", `
-          <label class="file-field">The file you just saved <input id="account-master" type="file" accept=".json" /></label>
-          <button type="button" class="button secondary" data-account-action="verify">Verify backup</button>
-        `)}
-        ${renderStep(4, "Submit to the network", `
-          <button type="button" class="button sign" data-account-action="submit" disabled>Submit</button>
-          <p class="hint">Keep old and new backups until the change is confirmed.</p>
-        `)}
-      </ol>
-      <p id="account-result" class="banner" role="status"></p>
-      <details id="hybrid-after" class="disclosure">
-        <summary>After submitting</summary>
-        <div class="stack">
-          <button type="button" class="button secondary" data-account-action="status">Check confirmed account</button>
-          <button type="button" class="button secondary" data-account-action="activate">Use confirmed account</button>
-          <button type="button" class="button secondary" data-account-action="retry">Send saved transaction again</button>
-          <button type="button" class="button secondary" data-account-action="archive">Archive failed attempt</button>
-          <p class="hint">Archiving does not cancel a transaction that was already sent. Its keys stay in this wallet in case it is confirmed later.</p>
-        </div>
-      </details>
-      <details id="hybrid-restore" class="disclosure">
-        <summary>Restore on this device</summary>
-        <div class="stack">
-          <p class="hint">Connect to the account's network first, then open its master backup, the file you saved under “Protect your account”, or an active credential file to restore spending only.</p>
-          <label class="file-field">Backup file <input id="restore-authority" type="file" accept=".json" /></label>
-          <label>Its password <input id="restore-password" type="password" autocomplete="off" /></label>
-          <button type="button" class="button secondary" data-account-action="restore">Restore account</button>
-        </div>
-      </details>
     `
   );
 }

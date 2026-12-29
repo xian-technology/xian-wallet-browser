@@ -320,7 +320,26 @@ export interface WalletSendKeyChangeRuntimeMessage {
   type: "wallet_send_key_change";
   /** In XIAN, as the holder saw it. */
   cost: string;
+  /** The backup file from before, if the recovery phrase can't change the keys. */
+  old?: { file: string; password: string };
 }
+
+/** Adds the account of a backup file. */
+export interface WalletOpenAccountFileRuntimeMessage {
+  type: "wallet_open_account_file";
+  file: string;
+  password: string;
+  /** Which one, if the file has several. */
+  address?: string;
+}
+
+/** The address of the active account, checked against the network before somebody pays to it. */
+export interface WalletReceiveAddressRuntimeMessage {
+  type: "wallet_receive_address";
+}
+
+/** In localStorage: the wallet was made for the account of a file that is not open yet. */
+export const ACCOUNT_FILE_WAITS_KEY = "xian-account-file-waits";
 
 /** The master backup file of the active account: opened again before its keys change, or opened to use them here. */
 export interface WalletKeyFileRuntimeMessage {
@@ -432,7 +451,8 @@ export type RuntimeMessage =
   | WalletRenameAccountRuntimeMessage
   | WalletRemoveAccountRuntimeMessage
   | {type:"wallet_private_payments";input:import("@xian-tech/client/matrict-product").PrivateWalletCommand}
-  | WalletAccountSecurityMessage
+  | WalletOpenAccountFileRuntimeMessage
+  | WalletReceiveAddressRuntimeMessage
   | WalletGetUpgradeRuntimeMessage
   | WalletSaveUpgradeBackupRuntimeMessage
   | WalletConfirmUpgradeBackupRuntimeMessage
@@ -553,5 +573,3 @@ export function popupStateBanner(state: PopupState): string {
   }
   return `Wallet unlocked on ${state.activeNetworkName ?? "the active preset"} (${state.chainId ?? "unknown chain"}).`;
 }
-
-export interface WalletAccountSecurityMessage { type: "wallet_account_security"; input: Parameters<import("@xian-tech/wallet-core").WalletController["accountSecurity"]>[0] }

@@ -5,12 +5,19 @@ import { escapeAttribute, escapeHtml } from "../shared/format";
 import { renderSeal } from "../shared/brand";
 import { renderCard, renderSummaryRow } from "../shared/ui";
 
-/** What the page for new keys shows: for an old account, or for one whose phrase somebody saw. `name` is that of the account in the wallet. */
+/**
+ * What the page shows: new keys for an old account, other keys for one that somebody may have seen,
+ * or an account that comes from a file. `name` is that of the account in the wallet.
+ */
 export type ProtectModel =
   | { view: "loading" | "empty" | "locked" }
   | { view: "problem"; message: string }
   | { view: "account"; name: string; upgrade: WalletUpgrade }
-  | { view: "keys"; name: string; change: WalletKeyChange };
+  /** `start`: the holder asked for the steps, where the page doesn't show them by itself. `done`: the page saw them succeed. */
+  | { view: "keys"; name: string; change: WalletKeyChange; start?: boolean; done?: boolean }
+  /** `several`: the file has more than one account, so its address is needed too. */
+  | { view: "file"; several: boolean }
+  | { view: "added"; name: string; publicKey: string };
 
 export interface ProtectPage {
   title: string;
@@ -20,6 +27,7 @@ export interface ProtectPage {
 
 const PROTECT = "Protect your account";
 export const CHANGE = "Change the keys";
+export const OPEN_FILE = "Open an account from a file";
 const NEW_WALLET_GUIDE = "https://docs.xian.technology/concepts/create-account#if-somebody-saw-your-words";
 
 /** `title` stands on the page while the wallet can't say more. */
@@ -40,7 +48,26 @@ export function protectPage(model: ProtectModel, title = PROTECT): ProtectPage {
     case "account":
       return accountPage(model.name, model.upgrade);
     case "keys":
-      return keysPage(model.name, model.change);
+      return keysPage(model.name, model.change, model.start, model.done);
+    case "file":
+      return {
+        title: OPEN_FILE,
+        lead: "The account joins the others in this wallet. You can choose the backup file of one account, or the one you saved when you protected it.",
+        bodyHtml: `
+      <form id="add" class="stack">
+        ${renderFileFields("The backup file")}
+        ${model.several ? `<label>Address of the account you mean
+              <input id="address" class="mono" autocomplete="off" spellcheck="false" required />
+            </label>` : ""}
+        <button type="submit" class="button">Open the account</button>
+      </form>`
+      };
+    case "added":
+      return {
+        title: "Your account is here",
+        lead: "You can use it in the wallet now, and close this page.",
+        bodyHtml: `${renderAccount(model.name, model)}<p class="banner">Keep the file and its password. The recovery phrase of this wallet doesn't bring this account back.</p>`
+      };
   }
 }
 
@@ -56,28 +83,38 @@ function accountPage(name: string, upgrade: WalletUpgrade): ProtectPage {
     case "open":
       return openPage(name, upgrade, UPGRADE_WORDS, renderOthers(upgrade));
     case "elsewhere":
-      return { title: notice!.title, lead: notice!.text, bodyHtml: renderAccount(name, upgrade) + renderOthers(upgrade) + `<p>You can open the file in the wallet, under Settings, Encrypted backup.</p>` };
     case "replaced":
-      return replacedPage(name, upgrade, renderOthers(upgrade));
+      return replacedPage(name, upgrade, upgrade.state, renderOthers(upgrade));
     default:
       return { title: notice!.title, lead: notice!.text, bodyHtml: renderAccount(name, upgrade) + renderOthers(upgrade) };
   }
 }
 
-function keysPage(name: string, change: WalletKeyChange): ProtectPage {
+function keysPage(name: string, change: WalletKeyChange, start = false, done = false): ProtectPage {
   switch (change.state) {
     case "sent":
       return sentPage(name, change);
     case "open":
       return openPage(name, change, CHANGE_WORDS, `<p class="banner banner-warning">${KEY_CHANGE_TEXT.others}</p>${renderGuide()}`);
     case "replaced":
-      return replacedPage(name, change);
+      return replacedPage(name, change, change.state);
     case "changed":
-      return { title: "This account has other keys", lead: KEY_CHANGE_TEXT.changed, bodyHtml: `${renderAccount(name, change)}<p class="banner">${KEY_CHANGE_TEXT.others}</p>${renderKeysHint()}` };
+    case "from_file": {
+      const { again } = change;
+      if (start || again.keys !== "none") return openPage(name, { ...change, ...again }, AGAIN_WORDS, "");
+      if (done) return {
+        title: "Your account has its new keys",
+        lead: "Your wallet uses them from now on. You can close this page.",
+        bodyHtml: `${renderAccount(name, change)}<p class="banner">Keep the new backup file and its password. ${change.state === "changed" ? "Your recovery phrase alone and older files don't" : "The files from before don't"} open this account anymore.</p>`
+      };
+      return change.state === "changed"
+        ? { title: "This account has other keys", lead: KEY_CHANGE_TEXT.changed, bodyHtml: `${renderAccount(name, change)}<p class="banner">${KEY_CHANGE_TEXT.others}</p>${button("start", "Change them again")}` }
+        : { title: CHANGE, lead: KEY_CHANGE_TEXT.fromFile, bodyHtml: `${renderAccount(name, change)}<p>You need the backup file you have now, and you get a new one.</p>${button("start", "Start")}` };
+    }
     case "unused":
       return { title: CHANGE, lead: KEY_CHANGE_TEXT.unused, bodyHtml: renderAccount(name, change) + renderGuide() };
     case "not_from_phrase":
-      return { title: CHANGE, lead: KEY_CHANGE_TEXT.notFromPhrase, bodyHtml: renderAccount(name, change) + renderKeysHint() };
+      return { title: CHANGE, lead: KEY_CHANGE_TEXT.notFromPhrase, bodyHtml: renderAccount(name, change) };
   }
 }
 
@@ -89,9 +126,9 @@ function sentPage(name: string, account: Account): ProtectPage {
   return { title, lead: `${text} You can close this page and look again later: nothing gets lost.`, bodyHtml: renderAccount(name, account) + `<div class="working">${renderSeal("seal-lg is-working")}</div>` };
 }
 
-/** The recovery phrase is here, the keys are in a file: opened here, the account works again in its place. */
-function replacedPage(name: string, account: Account, noticeHtml = ""): ProtectPage {
-  const { title, text } = upgradeNotice({ state: "replaced" })!;
+/** The account is here, its current keys are in a file: opened here, it works again in its place. */
+function replacedPage(name: string, account: Account, state: "replaced" | "elsewhere", noticeHtml = ""): ProtectPage {
+  const { title, text } = upgradeNotice({ state })!;
   return {
     title,
     lead: text,
@@ -105,22 +142,18 @@ function replacedPage(name: string, account: Account, noticeHtml = ""): ProtectP
   };
 }
 
-function renderFileFields(label: string): string {
+function renderFileFields(label: string, id = "file"): string {
   return `
             <label class="file-field">${label}
-              <input id="file" type="file" accept=".json,application/json" required />
+              <input id="${id}" type="file" accept=".json,application/json" required />
             </label>
             <label>Its password
-              <input id="file-password" type="password" autocomplete="off" required />
+              <input id="${id}-password" type="password" autocomplete="off" required />
             </label>`;
 }
 
 function renderGuide(): string {
   return `<p><a href="${NEW_WALLET_GUIDE}" target="_blank" rel="noopener">How to move everything to a new wallet</a></p>`;
-}
-
-function renderKeysHint(): string {
-  return `<p>With the backup file of an account you change its keys in the wallet, under Settings, Hybrid account keys.</p>`;
 }
 
 function renderAccount(name: string, account: Account, rowsHtml = ""): string {
@@ -144,6 +177,8 @@ interface Words {
   /** Which form opens the saved file again, and which one saves it. */
   save: string;
   check: string;
+  /** The keys that allow the change are in a file, which the last step asks for. */
+  needsFile?: true;
 }
 const UPGRADE_WORDS: Words = {
   title: PROTECT,
@@ -172,6 +207,19 @@ const CHANGE_WORDS: Words = {
   action: "sendKeys",
   save: "saveKeys",
   check: "checkKeys"
+};
+/** The phrase can't do it, or not anymore: the file from before does. */
+const AGAIN_WORDS: Words = {
+  ...CHANGE_WORDS,
+  why: KEY_CHANGE_TEXT.fromFile,
+  lead: KEY_CHANGE_TEXT.fromFile,
+  afterwards: "the backup file from before no longer opens it",
+  facts: [
+    "<strong>It can't be undone.</strong> Afterwards the backup file from before can do nothing with this account.",
+    "Whoever has that file and its password could do this before you, and the account would be theirs. So don't wait."
+  ],
+  action: "sendWithFile",
+  needsFile: true
 };
 
 function openPage(name: string, open: Open, words: Words, noticeHtml: string): ProtectPage {
@@ -227,7 +275,12 @@ function stepsPage(name: string, open: Open, words: Words, noticeHtml: string): 
             <li>It costs <strong>${escapeHtml(xian(open.cost))}</strong>. ${escapeHtml(xian(open.left!))} stay in your account.</li>
             ${words.facts.map((fact) => `<li>${fact}</li>`).join("")}
           </ul>
-          <button type="button" class="button sign" data-do="${words.action}" ${saved ? "" : "disabled"}>${words.button} for ${escapeHtml(xian(open.cost))}</button>`)}
+          ${words.needsFile
+            ? `<form id="${words.action}" class="stack">
+            ${renderFileFields("The backup file from before", "old-file")}
+            <button type="submit" class="button sign" ${saved ? "" : "disabled"}>${words.button} for ${escapeHtml(xian(open.cost))}</button>
+          </form>`
+            : `<button type="button" class="button sign" data-do="${words.action}" ${saved ? "" : "disabled"}>${words.button} for ${escapeHtml(xian(open.cost))}</button>`}`)}
       </ol>`
   };
 }

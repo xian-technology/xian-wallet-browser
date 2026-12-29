@@ -12,7 +12,8 @@ import type { MessageSender } from "./message-sender";
 
 const CONTROLLER_METHODS = [
   "privatePayments",
-  "accountSecurity",
+  "receiveAddress",
+  "openAccountFile",
   "addAccount",
   "attachApprovalWindow",
   "createOrImportWallet",
@@ -332,7 +333,8 @@ const CONTROLLER_PASSTHROUGH = {
   ],
   wallet_remove_asset: [{ type: "wallet_remove_asset", contract: "con_token" }, "removeWatchedAsset", ["con_token"]],
   wallet_private_payments: [{type:"wallet_private_payments",input:{action:"status"}},"privatePayments",[{action:"status"}]],
-  wallet_account_security: [{ type: "wallet_account_security", input: { action: "status" } }, "accountSecurity", [{ action: "status" }]],
+  wallet_receive_address: [{ type: "wallet_receive_address" }, "receiveAddress", []],
+  wallet_open_account_file: [{ type: "wallet_open_account_file", file: "{}", password: "pw", address: "ab" }, "openAccountFile", ["{}", "pw", "ab"]],
   wallet_get_upgrade: [{ type: "wallet_get_upgrade" }, "getUpgrade", []],
   wallet_save_upgrade_backup: [{ type: "wallet_save_upgrade_backup", password: "pw" }, "saveUpgradeBackup", ["pw"]],
   wallet_confirm_upgrade_backup: [
@@ -344,7 +346,11 @@ const CONTROLLER_PASSTHROUGH = {
   wallet_get_key_change: [{ type: "wallet_get_key_change" }, "getKeyChange", []],
   wallet_save_key_change_backup: [{ type: "wallet_save_key_change_backup", password: "pw" }, "saveKeyChangeBackup", ["pw"]],
   wallet_confirm_key_change: [{ type: "wallet_confirm_key_change", file: "{}", password: "pw" }, "confirmKeyChange", ["{}", "pw"]],
-  wallet_send_key_change: [{ type: "wallet_send_key_change", cost: "8.192" }, "sendKeyChange", ["8.192"]],
+  wallet_send_key_change: [
+    { type: "wallet_send_key_change", cost: "8.192", old: { file: "{}", password: "pw" } },
+    "sendKeyChange",
+    ["8.192", { file: "{}", password: "pw" }]
+  ],
   wallet_open_changed_keys: [{ type: "wallet_open_changed_keys", file: "{}", password: "pw" }, "openChangedKeys", ["{}", "pw"]],
   wallet_add_account: [{ type: "wallet_add_account" }, "addAccount", []],
   wallet_switch_account: [{ type: "wallet_switch_account", index: 2, address: "a" }, "switchAccount", [2, "a"]],
@@ -392,7 +398,7 @@ describe("background runtime message listener", () => {
     expect(everyTypePinned).toBe(true);
     const passthrough = Object.keys(CONTROLLER_PASSTHROUGH);
     expect(passthrough.filter((type) => (DEDICATED as readonly string[]).includes(type))).toEqual([]);
-    expect(passthrough.length + DEDICATED.length).toBe(64);
+    expect(passthrough.length + DEDICATED.length).toBe(65);
   });
 
   it.each(Object.entries(CONTROLLER_PASSTHROUGH))(

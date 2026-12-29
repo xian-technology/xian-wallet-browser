@@ -73,8 +73,9 @@ test("fund a private account, pay with change, restore on a clean installation a
       dashboardUrl: env.rpc_url,
     });
     await sendRuntimeMessage(popup, {
-      type: "wallet_account_security",
-      input: { action: "restore", file: active, password },
+      type: "wallet_open_account_file",
+      file: active,
+      password,
     });
     await popup.reload();
     await popup.getByRole("button", { name: "Home", exact: true }).click();

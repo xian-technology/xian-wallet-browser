@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { XianAccount, prepareTransaction } from "@xian-tech/client";
 import { signingContextForPopup } from "../src/index";
 import { ADDRESS, FILE_PASSWORD, KEY, PASSWORD, PHRASE, World } from "./world";
@@ -43,13 +43,13 @@ describe("other keys for an account of the twelve words", { timeout: 60_000 }, (
     expect(world.sent[0]!.payload).toMatchObject({ sender: ME, function: "rotate" });
     await expect(pay(world)).rejects.toThrow(/The network is working on it|changing the keys/);
     world.commit();
-    expect(await world.wallet.getKeyChange()).toEqual({ publicKey: ME, state: "changed" });
+    expect(await world.wallet.getKeyChange()).toMatchObject({ publicKey: ME, state: "changed" });
     await world.wallet.lockWallet();
     await world.wallet.unlockWallet(PASSWORD);
     expect(await shown(world)).toEqual(before);
     await pay(world);
     expect(world.sent.at(-1)!.payload.sender).toBe(ME);
-    expect(await world.wallet.accountSecurity({ action: "receive" })).toBe(ME);
+    expect(await world.wallet.receiveAddress()).toBe(ME);
   });
 
   it("comes back from words and file, not from the words alone, and leaves the other accounts alone", async () => {
@@ -60,7 +60,7 @@ describe("other keys for an account of the twelve words", { timeout: 60_000 }, (
     const phone = await phraseWallet(world.records);
     expect(await phone.wallet.getUpgrade()).toMatchObject({ publicKey: ME, state: "replaced" });
     await expect(pay(phone)).rejects.toThrow(/backup file that was saved/);
-    await expect(phone.wallet.accountSecurity({ action: "receive" })).rejects.toThrow(/backup file/);
+    await expect(phone.wallet.receiveAddress()).rejects.toThrow(/backup file/);
     await expect(phone.wallet.openChangedKeys(saved, "not the password")).rejects.toThrow("That password is not right.");
     const before = await shown(phone);
     expect(await phone.wallet.openChangedKeys(saved, FILE_PASSWORD)).toMatchObject({ publicKey: ME, state: "done" });
@@ -115,6 +115,21 @@ describe("other keys for an account of the twelve words", { timeout: 60_000 }, (
     expect(world.sent.at(-1)!.payload.kwargs).toEqual(world.sent[0]!.payload.kwargs);
   });
 
+  it("changes them again with the file from before, and says why if the network refuses", async () => {
+    const before = await file(world);
+    await world.wallet.sendKeyChange("8.192");
+    world.commit();
+    await world.wallet.getKeyChange();
+    const old = { file: before, password: FILE_PASSWORD };
+    const newer = await world.wallet.saveKeyChangeBackup(FILE_PASSWORD);
+    await world.wallet.confirmKeyChange(newer, FILE_PASSWORD);
+    await expect(world.wallet.sendKeyChange("8.192")).rejects.toMatchObject({ code: "old_file_missing" });
+    await expect(world.wallet.sendKeyChange("8.192", { ...old, file: newer })).rejects.toMatchObject({ code: "old_file_missing" });
+    expect(await world.wallet.sendKeyChange("8.192", old)).toMatchObject({ state: "sent" });
+    world.receipts.set(prepareTransaction(world.sent.at(-1)!).txHash, { success: false, message: "out of chi" });
+    expect(await world.wallet.getKeyChange()).toMatchObject({ state: "changed", again: { keys: "saved" }, error: expect.stringContaining("out of chi") });
+  });
+
   it("is not for an account that never sent anything, nor for one of a private key", async () => {
     const fresh = await phraseWallet(new Map());
     expect(await fresh.wallet.getKeyChange()).toEqual({ publicKey: ME, state: "unused" });
@@ -122,5 +137,42 @@ describe("other keys for an account of the twelve words", { timeout: 60_000 }, (
     const old = new World();
     await old.wallet.createOrImportWallet({ password: PASSWORD, privateKey: KEY });
     expect(await old.wallet.getKeyChange()).toEqual({ publicKey: ADDRESS, state: "not_from_phrase" });
+  });
+
+  it.each(["while the file is made", "before it is handed over"])("releases no file if the wallet is locked %s", async (when) => {
+    const { wallet } = world;
+    const clientOf = world.clientOf.bind(world);
+    const early = when === "while the file is made";
+    let locked = false;
+    // The balance is read once before the file is made, and once after.
+    let reads = 0;
+    vi.spyOn(world, "clientOf").mockImplementation((url) => {
+      const client = clientOf(url), { getState } = client;
+      client.getState = async (contract, variable, keys) => {
+        if (contract === "currency" && ++reads === 2 && !early) { await wallet.lockWallet(); locked = true; }
+        return getState!(contract, variable, keys);
+      };
+      return client;
+    });
+    const refused = expect(wallet.saveKeyChangeBackup(FILE_PASSWORD)).rejects.toThrow(/locked|changed/);
+    if (early) {
+      await expect.poll(() => world.state!.encryptedAccountVault, { interval: 1 }).toBeTruthy();
+      await wallet.lockWallet();
+      locked = true;
+    }
+    await refused;
+    expect(locked).toBe(true);
+  });
+
+  it("sends nothing if the wallet is locked while it signs", async () => {
+    await file(world);
+    const { wallet } = world, clientOf = world.clientOf.bind(world);
+    vi.spyOn(world, "clientOf").mockImplementation((url) => {
+      const client = clientOf(url), { buildTx } = client;
+      client.buildTx = async (request) => { await wallet.lockWallet(); return buildTx(request); };
+      return client;
+    });
+    await expect(wallet.sendKeyChange("8.192")).rejects.toThrow(/locked|changed/);
+    expect(world.sent).toEqual([]);
   });
 });

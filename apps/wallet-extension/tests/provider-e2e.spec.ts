@@ -4,6 +4,7 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 import {
   cleanupExtension,
+  connect,
   createWalletInPopup,
   launchExtension,
   openExtensionPage,
@@ -585,7 +586,7 @@ test("keeps home and receive views inside the compact wallet width", async () =>
     await expect(popup.locator("[data-go-send]")).toBeVisible();
     await expectNoHorizontalOverflow(popup);
 
-    await popup.locator("[data-show-receive]").click();
+    await popup.getByRole("button", { name: "Receive", exact: true }).click();
     await expect(popup.getByText("Your Xian address")).toBeVisible();
     await expectNoHorizontalOverflow(popup);
 
@@ -980,12 +981,14 @@ test("imports a wallet backup from file pickers", async ({}, testInfo) => {
     await writeFile(backupFilePath, JSON.stringify(backup, null, 2), "utf8");
 
     await openSettings(popup, "Encrypted backup");
+    await popup.getByText("Replace this wallet with a backup").click();
     await popup.locator("#import-backup-password").fill("backup password");
     await popup.locator("#import-backup-file").setInputFiles(backupFilePath);
     await expect(popup.locator("#import-backup-json")).toHaveValue(
       JSON.stringify(backup, null, 2)
     );
     await popup.locator("[data-confirm-import-backup]").click();
+    await connect(popup);
     await expect(popup.getByRole("button", { name: "Lock wallet" })).toBeVisible();
   } finally {
     await cleanupExtension(first.context, first.userDataDir);
@@ -1023,6 +1026,7 @@ test("imports a wallet backup from file pickers", async ({}, testInfo) => {
       JSON.stringify(backup, null, 2)
     );
     await popup.getByRole("button", { name: "Import backup" }).click();
+    await connect(popup);
 
     await expect(popup.getByRole("button", { name: "Lock wallet" })).toBeVisible();
     await expect
@@ -1276,6 +1280,9 @@ test("reminds of an unsaved recovery phrase until it is saved", async () => {
     await popup.locator("#setup-confirm").fill("correct horse battery");
     await popup.getByRole("button", { name: "Create wallet" }).click();
     await popup.getByRole("button", { name: "Later" }).click();
+    // Closing the popup, to copy the address of a node, doesn't lose the step.
+    await popup.reload();
+    await connect(popup);
 
     const reminder = popup.getByRole("button", { name: "Save your recovery phrase" });
     await expect(reminder).toBeVisible();
@@ -1871,54 +1878,4 @@ test("pushes chainChanged events to connected pages when the active network pres
     await testRpc.close();
     await localRpc.close();
   }
-});
-
-
-test("requires one exported master backup to be reopened before enrollment", async ({}, testInfo) => {
-  test.setTimeout(120000);
-  const rpc = await startMockRpcServer({ accountRegistry: true });
-  const { context, extensionId, userDataDir } = await launchExtension();
-  try {
-    const popup = await openExtensionPage(context, extensionId, "popup.html");
-    await createWalletInPopup(popup, "correct horse battery");
-    await sendRuntimeMessage(popup, { type: "wallet_update_settings", networkName: "Registry test", expectedChainId: rpc.chainId, rpcUrl: rpc.url, dashboardUrl: rpc.url });
-    await openSettings(popup, "Hybrid account keys");
-    await popup.locator("#account-operation").selectOption("enroll");
-    await popup.locator('[data-account-action="begin"]').click();
-    await expect(popup.locator("#account-result")).toHaveText("Backup step complete.");
-    const submit = popup.locator('[data-account-action="submit"]');
-    await expect(submit).toBeDisabled();
-    const backupPassword = popup.locator("#account-password");
-    const exportBackup = popup.locator('[data-account-action="export"]');
-    const downloads: string[] = [];
-    popup.on("download", (download) => downloads.push(download.suggestedFilename()));
-    for (const weakPassword of ["", "too-short"]) {
-      await backupPassword.fill(weakPassword);
-      await exportBackup.click();
-      await expect(popup.locator("#account-result")).toContainText("at least 12 characters");
-      await expect(submit).toBeDisabled();
-    }
-    expect(downloads).toEqual([]);
-
-    await backupPassword.fill("encrypted-master-test");
-    const downloadEvent = popup.waitForEvent("download");
-    await exportBackup.click();
-    const download = await downloadEvent;
-    const file = testInfo.outputPath("account-master.json");
-    await download.saveAs(file);
-    const envelope = JSON.parse(await readFile(file, "utf8"));
-    expect(envelope.kind).toBe("xian-account-master-encrypted");
-    expect(envelope).not.toHaveProperty("master_seed");
-    await expect(submit).toBeDisabled();
-    await popup.locator("#account-master").setInputFiles(file);
-    await popup.locator('[data-account-action="verify"]').click();
-    await expect(popup.locator("#account-result")).toHaveText("Backup step complete.");
-    await expect(submit).toBeEnabled();
-    await expectNoHorizontalOverflow(popup);
-    await popup.locator('[data-account-action="begin"]').scrollIntoViewIfNeeded();
-    await popup.screenshot({ path: testInfo.outputPath("hybrid-account-settings.png") });
-    await submit.click();
-    await expect(popup.locator("#account-result")).toContainText("Check the committed account");
-    expect(rpc.requests.filter(r => r === "JSON-RPC broadcast_tx_sync")).toHaveLength(1);
-  } finally { await cleanupExtension(context, userDataDir); await rpc.close(); }
 });

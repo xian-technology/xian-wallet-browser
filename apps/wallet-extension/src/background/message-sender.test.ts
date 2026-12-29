@@ -30,7 +30,7 @@ describe("runtime sender boundary", () => {
   it("lets the page for new keys do its own work and nothing else", () => {
     const protect = {...popup, url: `chrome-extension://${id}/protect.html`};
     for (const type of ["wallet_get_popup_state", "wallet_unlock", "wallet_get_upgrade", "wallet_save_upgrade_backup", "wallet_confirm_upgrade_backup", "wallet_send_upgrade",
-      "wallet_get_key_change", "wallet_save_key_change_backup", "wallet_confirm_key_change", "wallet_send_key_change", "wallet_open_changed_keys"]) {
+      "wallet_get_key_change", "wallet_save_key_change_backup", "wallet_confirm_key_change", "wallet_send_key_change", "wallet_open_changed_keys", "wallet_open_account_file"]) {
       expect(authorizeRuntimeMessage({type} as RuntimeMessage, protect, id)).toEqual({type});
     }
     for (const type of ["wallet_remove", "wallet_export", "wallet_reveal_private_key", "wallet_send_direct_transaction"]) {

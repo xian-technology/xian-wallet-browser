@@ -140,15 +140,15 @@ twelve words bring all accounts back, here and in the other Xian wallets.
   else about a network than the wallet learned before, the wallet keeps the address and warns.
 - On a strict network, a new account can't sign messages for sites. Sending works.
 
-**Settings → Change keys** gives an account of the twelve words other keys, once it has sent
-something. The words hold the authority for it, so no old backup file is needed. Afterwards the
-words open this account only together with the new backup file.
+**Settings → Change keys** gives an account other keys in three steps, once it has sent
+something: save the new backup file, open it once, confirm the price. For an account of the
+twelve words, the words hold the authority for it. An account that has a backup file needs that
+file for the last step. Afterwards only the new file opens the account.
 
-**Settings → Hybrid account keys** is for accounts that have a backup file: it replaces the
-keys of an account, brings them back from a backup file, and enrolls an existing address on
-networks that allow it. Save the encrypted backup file and open it again before you submit.
-Rotation and recovery need the current file. Receive checks the address against the network before it
-shows a QR code.
+**Settings → Accounts → Open an account from a file** adds an account whose keys are in a file.
+Receive checks the address against the network before it shows a QR code. Enrolling an address on a
+test network with older rules, and files that hold only recovery keys, are left to the
+[command line wallet](https://docs.xian.technology/tools/xian-wallet-cli#approve-offline-and-change-keys).
 
 ## Principles
 

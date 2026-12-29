@@ -6,7 +6,6 @@ import {
   renderBackupPage,
   renderContactsPage,
   renderCurrencyPage,
-  renderHybridPage,
   renderNetworkForm,
   renderNetworksPage,
   renderRemovePage,
@@ -124,12 +123,16 @@ describe("the other pages", () => {
     for (const phrase of [true, false]) expect(renderRemovePage(phrase, false)).toContain("except for accounts whose keys you changed and private XIAN");
   });
 
-  it("the hybrid page asks for the current credential only when the operation needs it", () => {
-    const html = renderHybridPage("ab".repeat(32));
-    expect(html).not.toContain('value="create"');
-    expect(html).toMatch(/data-account-action="submit"[^>]*disabled/);
-    for (const action of ["begin", "export", "verify", "submit", "status", "retry", "archive", "activate", "restore"]) {
-      expect(html).toContain(`data-account-action="${action}"`);
-    }
+  it("folds away the backup that replaces the wallet", () => {
+    const [saving, replacing] = renderBackupPage().split("<details") as [string, string];
+    expect(saving).toContain('id="export-wallet-form"');
+    expect(saving).not.toContain("import-wallet-form");
+    expect(replacing).toContain('id="import-wallet-form"');
+  });
+
+  it("offers a new account or one from a file", () => {
+    const html = renderAccountsPage({ accounts: [], activeAccountIndex: 0 } as never, null);
+    expect(html).toContain("data-add-account-prompt");
+    expect(html).toContain('href="protect.html#file"');
   });
 });
