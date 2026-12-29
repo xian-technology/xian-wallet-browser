@@ -9,8 +9,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 ### Added
 
 - **Apps shows what you can use, not only what is connected.** The page lists the apps for Xian
-  on the network in use, like SnakX and Xian DAO, and opens them with one click. An app
-  appears there as soon as it has an address on that network.
+  on the network in use, like SnakX and Xian DAO, and opens them with one click. All eight
+  apps have an address on `xian-mainnet-1`; other networks show none.
 
 ### Changed
 
