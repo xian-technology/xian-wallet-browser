@@ -6,6 +6,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-29
+
 ### Added
 
 - **Apps shows what you can use, not only what is connected.** The page lists the apps for Xian
