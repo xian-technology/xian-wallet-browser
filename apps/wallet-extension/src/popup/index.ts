@@ -1,5 +1,5 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { ACCOUNT_TEXT, APPS_TEXT, fixed, formatFiat, normalizeXianRecipient, typeCommasAsPoints, upgradeNotice, xianName, XianClient, type FiatCurrency, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
+import { ACCOUNT_TEXT, APPS_TEXT, fixed, formatFiat, normalizeXianRecipient, typeCommasAsPoints, upgradeNotice, xianName, XianClient, type FiatCurrency, type NameTerm, type NamedAccount, type TransactionSubmission, type WatchSubscription } from "@xian-tech/client";
 import {
   assertRpcTransportAllowed,
   formatChiWithXianCost,
@@ -4059,6 +4059,7 @@ function bindNames(): void {
   onClick("[data-names-back]", () => names.back());
   onClick("[data-name-open]", (row) => names.openName(row.dataset.nameOpen!));
   onClick("[data-name-renew]", (row) => names.openOffer(row.dataset.nameRenew!));
+  onClick("[data-name-term]", (row) => names.chooseTerm(row.dataset.nameTerm as NameTerm));
   onClick("[data-name-pictures]", (row) => void names.openPictures(row.dataset.namePictures!));
   onClick("[data-name-picture]", (row) => void names.pickPicture(Number(row.dataset.namePicture)));
   onClick("[data-name-choose]", (row) => void names.review({ kind: "choose", name: row.dataset.nameChoose! }));

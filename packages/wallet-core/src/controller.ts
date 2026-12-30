@@ -3685,7 +3685,7 @@ export class WalletController {
   async getNames(remembered: string[]): Promise<WalletNames> {
     const { client, account } = await this.accountReader();
     const { names, complete } = await ownedNames(client, account, remembered);
-    return { names: names.map((name) => ({ ...name, expires: name.expires?.getTime() ?? null })), complete };
+    return { names: names.map((name) => ({ ...name, expires: name.expires instanceof Date ? name.expires.getTime() : name.expires })), complete };
   }
 
   async getNameStanding(name: string): Promise<NameStanding> {

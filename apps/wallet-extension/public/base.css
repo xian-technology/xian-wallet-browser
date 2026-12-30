@@ -870,6 +870,7 @@ input:checked ~ .switch::after {
 
 .row-check {
   display: grid;
+  min-width: 18px;
   color: var(--seal);
 }
 

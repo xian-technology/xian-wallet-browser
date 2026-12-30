@@ -10,7 +10,7 @@ const model: NamesModel = {
   account: ACCOUNT,
   balance: "42.5",
   step: { at: "list" },
-  offer: { open: true, price: "5", days: 365, approved: "0" },
+  offer: { open: true, price: "5", days: 365, foreverPrice: "10000", approved: "0" },
   owned: { names: [alice], complete: true },
   pictures: null,
   error: null,
@@ -34,8 +34,12 @@ describe("the list of names", () => {
   });
 
   it("says what a name costs before one is typed", () => {
-    expect(html()).toContain("5 XIAN for 365 days");
+    expect(html()).toContain("5 XIAN for 1 year or 10,000 XIAN forever");
+    expect(html({ offer: { ...model.offer!, days: 30 } })).toContain("5 XIAN for 30 days");
     expect(html({ offer: { ...model.offer!, days: 1 } })).toMatch(/5 XIAN for 1 day\b/);
+    const yearly = html({ offer: { ...model.offer!, foreverPrice: null } });
+    expect(yearly).toContain("5 XIAN for 1 year.");
+    expect(yearly).not.toContain("forever");
     expect(html({ offer: { ...model.offer!, open: false } })).toContain("does not register new names");
   });
 
@@ -46,6 +50,12 @@ describe("the list of names", () => {
     expect(html()).toContain("Get another name");
     expect(html()).toMatch(/type="submit" class="button secondary"/);
     expect(html({ offer: { ...model.offer!, open: false } })).toContain("Look up a name");
+  });
+
+  it("shows a name without an end as such", () => {
+    const list = html({ owned: { names: [{ ...alice, expires: "forever" }], complete: true } });
+    expect(list).toContain("Yours forever");
+    expect(list).not.toMatch(/Until|next block|Expires soon/);
   });
 
   it("warns in the last 30 days of a name", () => {
@@ -93,6 +103,20 @@ describe("one name", () => {
     expect(page()).not.toContain("banner-warning");
   });
 
+  it("leads to the choice of time from its renewal", () => {
+    expect(page()).toMatch(/Renew or keep forever[\s\S]*From 5 XIAN/);
+    const yearly = html({ step: { at: "name", name: "alice" }, offer: { ...model.offer!, foreverPrice: null } });
+    expect(yearly).toMatch(/>Renew<[\s\S]*5 XIAN for 1 year/);
+    expect(yearly).not.toContain("forever");
+  });
+
+  it("has nothing to renew when it is bought forever", () => {
+    const forever = page({ expires: "forever", primary: false });
+    expect(forever).toContain("Yours forever");
+    expect(forever).not.toMatch(/data-name-renew|next block|disabled|until/);
+    expect(forever).toContain("data-name-choose");
+  });
+
   it("holds every change back until its time is known", () => {
     const waiting = page({ expires: null, primary: false, avatar: "xsc005:con_nft/1" });
     expect(waiting).toContain("next block");
@@ -104,8 +128,34 @@ describe("one name", () => {
 });
 
 describe("an offer", () => {
-  const offer = (approved: string, kind: "register" | "renew" = "register") =>
-    html({ step: { at: "offer", change: { kind, name: kind === "renew" ? "alice" : "carol" } }, offer: { ...model.offer!, approved } });
+  const offer = (approved: string, kind: "register" | "renew" = "register", term: "period" | "forever" = "period") =>
+    html({ step: { at: "offer", change: { kind, name: kind === "renew" ? "alice" : "carol", term } }, offer: { ...model.offer!, approved } });
+
+  it("lets the user choose between a period and forever", () => {
+    const chosen = (page: string) => page.match(/data-name-term="(\w+)" aria-pressed="true"/g);
+    expect(offer("0")).toMatch(/1 year[\s\S]*5 XIAN[\s\S]*Forever[\s\S]*10,000 XIAN/);
+    expect(chosen(offer("0"))).toEqual(['data-name-term="period" aria-pressed="true"']);
+    expect(chosen(offer("0", "register", "forever"))).toEqual(['data-name-term="forever" aria-pressed="true"']);
+    // The choice shows price and period already.
+    expect(offer("0")).not.toMatch(/>(Price|Period)</);
+    const yearly = html({ step: { at: "offer", change: { kind: "register", name: "carol", term: "period" } }, offer: { ...model.offer!, foreverPrice: null } });
+    expect(yearly).not.toMatch(/data-name-term|orever/);
+    expect(yearly).toMatch(/>Price<[\s\S]*5 XIAN[\s\S]*>Period<[\s\S]*1 year/);
+  });
+
+  it("asks for the price of forever, and shows no end date for it", () => {
+    const forever = offer("5", "register", "forever");
+    expect(forever).toMatch(/Step 1 of 2[\s\S]*Approve 10,000 XIAN/);
+    expect(forever).not.toContain("Yours until");
+    expect(offer("9999", "renew", "forever")).toMatch(/Renew<\/h1>[\s\S]*Approve 10,000 XIAN/);
+    expect(offer("10000", "renew", "forever")).toContain("Step 2 of 2");
+  });
+
+  it("says that paid time does not make forever cheaper", () => {
+    expect(offer("0", "renew", "forever")).toContain("not deducted");
+    expect(offer("0", "renew")).not.toContain("not deducted");
+    expect(offer("0", "register", "forever")).not.toContain("not deducted");
+  });
 
   it("asks for an approval of exactly the price, unless there is one", () => {
     expect(offer("4.99")).toMatch(/Step 1 of 2[\s\S]*Approve 5 XIAN/);
@@ -116,25 +166,32 @@ describe("an offer", () => {
   });
 
   it("says that a balance is unknown instead of 0", () => {
-    const page = html({ step: { at: "offer", change: { kind: "register", name: "carol" } }, balance: null });
+    const page = html({ step: { at: "offer", change: { kind: "register", name: "carol", term: "period" } }, balance: null });
     expect(page).toMatch(/You have[\s\S]*unknown/);
-    expect(page).not.toContain("0 XIAN");
+    expect(page).not.toMatch(/\b0 XIAN/);
   });
 
   it("shows price, period and balance", () => {
-    for (const text of ["5 XIAN", "365 days", "42.5 XIAN"]) expect(offer("0")).toContain(text);
+    for (const text of ["5 XIAN", "1 year", "42.5 XIAN"]) expect(offer("0")).toContain(text);
     // A renewal adds to the time that is left.
     expect(offer("0")).toMatch(/Register<\/h1>[\s\S]*This name is free[\s\S]*Yours until[\s\S]*2027/);
     expect(offer("0", "renew")).toMatch(/Renew<\/h1>[\s\S]*before it expires[\s\S]*Yours until[\s\S]*2028/);
-    expect(html({ step: { at: "offer", change: { kind: "register", name: "carol" } }, busy: true })).toMatch(/data-name-approve disabled/);
+    expect(html({ step: { at: "offer", change: { kind: "register", name: "carol", term: "period" } }, busy: true })).toMatch(/data-name-approve disabled/);
   });
 });
 
 describe("the review", () => {
   it("names the change, the transaction and its fee", () => {
-    const page = html({ step: { ...review, change: { kind: "register", name: "alice" } } });
+    const page = html({ step: { ...review, change: { kind: "register", name: "alice", term: "period" } } });
     for (const text of ["Register name", "con_nameservice", "mint_name", "5 XIAN", "100 (~4 XIAN)"]) expect(page).toContain(text);
     expect(html({ step: { ...review, change: { kind: "choose", name: "alice" } } })).not.toContain("5 XIAN");
+  });
+
+  it("names the time that is bought", () => {
+    const paid = (kind: "register" | "renew", term: "period" | "forever") => html({ step: { ...review, change: { kind, name: "alice", term } } });
+    expect(paid("renew", "period")).toMatch(/Renew this name[\s\S]*5 XIAN[\s\S]*1 year[\s\S]*Renew name/);
+    expect(paid("renew", "forever")).toMatch(/Keep this name forever[\s\S]*10,000 XIAN[\s\S]*Forever[\s\S]*Keep forever/);
+    expect(paid("register", "forever")).toMatch(/Register this name[\s\S]*10,000 XIAN[\s\S]*Forever[\s\S]*Register name/);
   });
 
   it("shows the picture it sets, escaped", () => {

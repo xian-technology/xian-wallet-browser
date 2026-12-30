@@ -1,4 +1,4 @@
-import { nameCalls } from "@xian-tech/client";
+import { nameCalls, type NameOffer } from "@xian-tech/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PopupRuntimeState } from "../shared/messages";
@@ -17,8 +17,8 @@ const state = {
 /** A registry that answers like the wallet's background. */
 function network() {
   const chain = {
-    offer: { open: true, price: "5", days: 365, approved: "0" } as { open: boolean; price: string; days: number; approved: string } | null,
-    names: [] as Array<{ name: string; primary: boolean; expires: number | null; avatar: string | null; image: string | null }>,
+    offer: { open: true, price: "5", days: 365, foreverPrice: "60", approved: "0" } as NameOffer | null,
+    names: [] as Array<{ name: string; primary: boolean; expires: number | "forever" | null; avatar: string | null; image: string | null }>,
     standing: "free",
     result: { submitted: true, admission: "accepted", finalized: true, txHash: "AA", receipt: { success: true } } as Record<string, unknown>,
     sent: [] as Array<{ contract: string; function: string; kwargs: Record<string, unknown>; chi?: number }>,
@@ -26,8 +26,8 @@ function network() {
   };
   const effects: Record<string, (kwargs: Record<string, any>) => void> = {
     approve: ({ amount }) => { chain.offer!.approved = amount.__fixed__; },
-    mint_name: ({ name }) => { chain.names.push({ name, primary: false, expires: null, avatar: null, image: null }); },
-    renew_name: ({ name }) => { chain.names.find((item) => item.name === name)!.expires = null; }
+    mint_name: ({ name, forever }) => { chain.names.push({ name, primary: false, expires: forever ? "forever" : null, avatar: null, image: null }); },
+    renew_name: ({ name, forever }) => { chain.names.find((item) => item.name === name)!.expires = forever ? "forever" : null; }
   };
   const answers: Record<string, (message: any) => unknown> = {
     wallet_get_name_offer: () => structuredClone(chain.offer),
@@ -74,7 +74,7 @@ describe("registering a name", () => {
     const { chain, page, remembered, host, announced } = network();
     await page.open();
     await page.lookUp(" Alice ");
-    expect(page.step).toEqual({ at: "offer", change: { kind: "register", name: "alice" } });
+    expect(page.step).toEqual({ at: "offer", change: { kind: "register", name: "alice", term: "period" } });
 
     await page.approve();
     expect(chain.sent).toEqual([{ ...nameCalls.approve("5"), chi: undefined }]);
@@ -103,12 +103,55 @@ describe("registering a name", () => {
     expect(page.step.at).toBe("review");
   });
 
+  it("registers a name forever for its own price, with nothing to wait for", async () => {
+    const { chain, page } = network();
+    await page.open();
+    await page.lookUp("alice");
+    page.chooseTerm("forever");
+    expect(page.step).toEqual({ at: "offer", change: { kind: "register", name: "alice", term: "forever" } });
+    await page.approve();
+    expect(page.step.at).toBe("review");
+    await page.send();
+    expect(chain.sent).toEqual([{ ...nameCalls.approve("60"), chi: undefined }, { ...nameCalls.register("alice", "forever"), chi: 102 }]);
+    expect(page.model().owned?.names[0]?.expires).toBe("forever");
+    await page.review({ kind: "choose", name: "alice" });
+    expect(page.step.at).toBe("review");
+  });
+
+  it("compares the balance with the price that was chosen", async () => {
+    const { chain, page, said } = network();
+    chain.offer!.foreverPrice = "101";
+    await page.open();
+    await page.lookUp("alice");
+    page.chooseTerm("forever");
+    await page.approve();
+    expect(chain.sent).toEqual([]);
+    expect(said).toEqual([expect.stringContaining("101 XIAN")]);
+    chain.offer = { ...chain.offer!, foreverPrice: "100", approved: "100" };
+    await page.load();
+    await page.review({ kind: "register", name: "alice", term: "forever" });
+    expect(said[1]).toContain("fee");
+    page.chooseTerm("period");
+    await page.approve();
+    expect(chain.sent[0]).toMatchObject(nameCalls.approve("5"));
+  });
+
+  it("does not go on with an allowance for the cheaper choice", async () => {
+    const { page, chain, answers } = network();
+    await page.open();
+    await page.lookUp("alice");
+    page.chooseTerm("forever");
+    answers.wallet_get_name_offer = () => ({ ...chain.offer!, approved: "5" });
+    await page.approve();
+    expect(page.step.at).toBe("offer");
+  });
+
   it("remembers the name before it sends: the popup may close meanwhile", async () => {
     const { chain, page, remembered, answers } = network();
     chain.offer!.approved = "5";
     await page.open();
     await page.lookUp("alice");
-    await page.review({ kind: "register", name: "alice" });
+    await page.review({ kind: "register", name: "alice", term: "period" });
     answers.wallet_send_direct_transaction = () => {
       expect(remembered).toEqual(["alice"]);
       throw new Error("Connection lost");
@@ -148,7 +191,7 @@ describe("registering a name", () => {
     await page.open();
     await page.lookUp("alice");
     chain.offer!.approved = "100";
-    await page.review({ kind: "register", name: "alice" });
+    await page.review({ kind: "register", name: "alice", term: "period" });
     expect(page.step.at).toBe("offer");
     expect(said[0]).toContain("fee");
 
@@ -182,7 +225,7 @@ describe("registering a name", () => {
     chain.result = { submitted: true, finalized: false, admission: "rejected", message: "no" };
     await page.approve();
     expect(chain.sent).toHaveLength(1);
-    expect(page.step).toEqual({ at: "offer", change: { kind: "register", name: "alice" } });
+    expect(page.step).toEqual({ at: "offer", change: { kind: "register", name: "alice", term: "period" } });
     expect(page.model().busy).toBe(false);
   });
 
@@ -229,20 +272,35 @@ describe("changing a name", () => {
     }
   });
 
+  it("makes a name of a period one forever", async () => {
+    const { chain, page } = network();
+    chain.names = [owned()];
+    await page.open();
+    page.openOffer("alice");
+    page.chooseTerm("forever");
+    await page.approve();
+    await page.send();
+    expect(chain.sent.at(-1)).toEqual({ ...nameCalls.renew("alice", "forever"), chi: 102 });
+    expect(page.model().owned?.names[0]?.expires).toBe("forever");
+    // The choice belongs to an offer.
+    page.chooseTerm("period");
+    expect(page.step).toEqual({ at: "name", name: "alice" });
+  });
+
   it("goes back where the review came from when it fails or is left", async () => {
     const { chain, page, said } = network();
     chain.names = [owned()];
     await page.open();
     page.openName("alice");
     page.openOffer("alice");
-    expect(page.step).toEqual({ at: "offer", change: { kind: "renew", name: "alice" } });
+    expect(page.step).toEqual({ at: "offer", change: { kind: "renew", name: "alice", term: "period" } });
     chain.failEstimate = true;
-    await page.review({ kind: "renew", name: "alice" });
+    await page.review({ kind: "renew", name: "alice", term: "period" });
     expect(page.step.at).toBe("offer");
     expect(said).toEqual(["Name already exists"]);
 
     chain.failEstimate = false;
-    await page.review({ kind: "renew", name: "alice" });
+    await page.review({ kind: "renew", name: "alice", term: "period" });
     page.back();
     expect(page.step.at).toBe("offer");
     page.back();

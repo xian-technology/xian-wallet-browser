@@ -256,12 +256,18 @@ export async function waitForInjectedProvider(page: Page): Promise<void> {
 }
 
 /** The names of the mock registry. The expiry of a new one is unknown before `startsAt`. */
-type MockNames = Record<string, { account: string; avatar?: string; secondary?: boolean; startsAt?: number }>;
+type MockNames = Record<string, { account: string; avatar?: string; secondary?: boolean; startsAt?: number; forever?: boolean }>;
 
-const NAME_TERMS: Record<string, string> = { enabled: "True", mint_price: "5", registration_period: "365" };
+const NAME_TERMS: Record<string, string> = { enabled: "True", mint_price: "5", registration_period: "365", forever_price: "60" };
+
+/** The registry's state: its terms, and which names were bought forever. */
+function nameState(names: MockNames, key: string): string | undefined {
+  const [variable, name] = key.split(":");
+  return name === undefined ? NAME_TERMS[key] : variable === "permanent" && names[name]?.forever ? "True" : undefined;
+}
 
 function expiryOf(name: MockNames[string] | undefined): string | null {
-  return !name || Date.now() < (name.startsAt ?? 0) ? null : "2027-12-23 17:25:23.274418";
+  return !name || name.forever || Date.now() < (name.startsAt ?? 0) ? null : "2027-12-23 17:25:23.274418";
 }
 
 /** What a sent transaction changes in the mock registry. */
@@ -273,7 +279,7 @@ function applyNameTransaction(names: MockNames, state: { approved: string }, { p
       state.approved = (kwargs.amount as { __fixed__: string }).__fixed__;
       break;
     case "con_nameservice.mint_name":
-      names[name] = { account: sender, secondary: true, startsAt: Date.now() + 3_000 };
+      names[name] = { account: sender, secondary: true, startsAt: Date.now() + 3_000, forever: kwargs.forever === true };
       break;
     case "con_nameservice.set_primary_name":
       names[name]!.secondary = false;
@@ -492,7 +498,7 @@ export async function startMockRpcServer(options?: {
           setTimeout(() => json(response, 200, { result: { response: { code: 0, info: "decimal", value } } }), options?.balanceDelayMs ?? 0);
           return;
         }
-        const term = options?.names && queryPath.startsWith("/get/con_nameservice.") ? NAME_TERMS[queryPath.slice("/get/con_nameservice.".length)] : undefined;
+        const term = options?.names && queryPath.startsWith("/get/con_nameservice.") ? nameState(options.names, queryPath.slice("/get/con_nameservice.".length)) : undefined;
         if (term !== undefined) {
           json(response, 200, { result: { response: { code: 0, info: term === "True" ? "bool" : "int", value: base64(term) } } });
           return;

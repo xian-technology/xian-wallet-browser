@@ -332,7 +332,7 @@ export interface WalletDexTokenInfo {
 }
 
 /** An `OwnedName` as it crosses runtime messages, which carry no Date. */
-export type WalletName = Omit<OwnedName, "expires"> & { expires: number | null };
+export type WalletName = Omit<OwnedName, "expires"> & { expires: number | "forever" | null };
 
 export interface WalletNames {
   names: WalletName[];

@@ -1,9 +1,9 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { nameCalls, xianName, type NameOffer, type NameStanding, type NftPicture } from "@xian-tech/client";
+import { nameCalls, namePrice, xianName, type NameOffer, type NameStanding, type NameTerm, type NftPicture } from "@xian-tech/client";
 import { signingContextForPopup, type WalletNames } from "@xian-tech/wallet-core";
 
 import { NATIVE_TOKEN_CONTRACT, nativeSpendShortfall } from "./native-fee";
-import { CHANGE_TEXT, callOf, isApproved, isPaid, type NameChange, type NamesModel, type NamesStep } from "./names-view";
+import { callOf, isApproved, isPaid, textOf, xian, type NameChange, type NamesModel, type NamesStep } from "./names-view";
 import { StepPage, type PageHost } from "./step-page";
 import { shouldCloseReview, type TransactionFlashLabels } from "./transaction-status";
 
@@ -98,7 +98,12 @@ export class NamesPage extends StepPage<NamesStep, NamesHost> {
   }
 
   openOffer(name: string): void {
-    this.go({ at: "offer", change: { kind: "renew", name } });
+    this.go({ at: "offer", change: { kind: "renew", name, term: "period" } });
+  }
+
+  chooseTerm(term: NameTerm): void {
+    const { step } = this;
+    if (step.at === "offer") this.go({ at: "offer", change: { ...step.change, term } });
   }
 
   async openPictures(name: string): Promise<void> {
@@ -124,7 +129,7 @@ export class NamesPage extends StepPage<NamesStep, NamesHost> {
       } else if (standing !== "free") {
         this.host.say(STANDING_TEXT[standing]);
       } else if (this.offer?.open) {
-        this.go({ at: "offer", change: { kind: "register", name } });
+        this.go({ at: "offer", change: { kind: "register", name, term: "period" } });
       } else {
         this.host.say("This name is free, but this network does not register new names at the moment.");
       }
@@ -136,21 +141,23 @@ export class NamesPage extends StepPage<NamesStep, NamesHost> {
     const { step, offer } = this;
     if (step.at !== "offer" || !offer) return;
     const { balance } = this.model();
-    if (balance !== null && fixedUnits(balance) < fixedUnits(offer.price)) {
-      this.host.say(`The name costs ${offer.price} XIAN. This account has ${balance} XIAN.`);
+    const { term } = step.change;
+    const price = namePrice(offer, term);
+    if (balance !== null && fixedUnits(balance) < fixedUnits(price)) {
+      this.host.say(`The name costs ${xian(price)}. This account has ${xian(balance)}.`);
       return;
     }
     await this.work(async (current) => {
       const context = signingContextForPopup(this.host.state());
       if (!(await this.host.unlocked()) || !current()) return;
-      this.show({ at: "sending", label: `Approving ${offer.price} XIAN` });
-      await this.submit(nameCalls.approve(offer.price), context, APPROVAL_LABELS);
+      this.show({ at: "sending", label: `Approving ${xian(price)}` });
+      await this.submit(nameCalls.approve(price), context, APPROVAL_LABELS);
       const next = await this.host.request<NameOffer | null>({ type: "wallet_get_name_offer" });
       if (!current()) return;
       this.offer = next;
       this.go(step);
       // The price may have risen meanwhile: then the offer shows the new one.
-      if (next && isApproved(next)) await this.review(step.change);
+      if (next && isApproved(next, term)) await this.review(step.change);
     }, step);
   }
 
@@ -185,7 +192,7 @@ export class NamesPage extends StepPage<NamesStep, NamesHost> {
         this.host.request<number | null>({ type: "wallet_get_chi_rate" })
       ]);
       if (!current()) return;
-      const amount = isPaid(change) && offer ? offer.price : "0";
+      const amount = isPaid(change) && offer ? namePrice(offer, change.term) : "0";
       const shortfall = nativeSpendShortfall({ balance: this.model().balance, amount, chi: estimate.supply, chiRate });
       if (shortfall) {
         this.host.say(`Your balance does not cover this and the network fee of ${shortfall.fee} XIAN.`);
@@ -199,7 +206,7 @@ export class NamesPage extends StepPage<NamesStep, NamesHost> {
     const { step } = this;
     if (step.at !== "review") return;
     const { change, context, estimate } = step;
-    const text = CHANGE_TEXT[change.kind];
+    const text = textOf(change);
     await this.work(async (current) => {
       if (!(await this.host.unlocked()) || !current()) return;
       this.show({ at: "sending", label: `${text.sending} ${change.name}` });

@@ -2012,11 +2012,12 @@ describe("@xian-tech/wallet-core controller", () => {
   it("reads what the owner of a name needs", async () => {
     const pages: Record<string, object[]> = { NameRegistered: [{ dataIndexed: { name: "alice" } }] };
     const answers: Record<string, unknown> = { primary_name: null, expiry_of: "2027-12-23 17:25:23.274418", get_records: {} };
+    const states: Record<string, unknown> = { enabled: true, mint_price: 5, registration_period: 365 };
     let owner = "";
     const client = Object.assign(createClient(), {
       call: vi.fn(async ({ function: name }: { function: string }) => (name === "resolve" ? owner : answers[name])),
       getState: vi.fn(async (contract: string, variable: string): Promise<unknown> =>
-        contract === "currency" ? null : ({ enabled: true, mint_price: 5, registration_period: 365 } as Record<string, unknown>)[variable] ?? null),
+        contract === "currency" ? null : states[variable] ?? null),
       getEventPage: vi.fn(async (_contract: string, event: string) => ({ items: pages[event] ?? [], scannedId: 1, full: false })),
       getRecentEvents: vi.fn(async () => ({ items: [] })),
       listTxsBySender: vi.fn(async () => [])
@@ -2029,7 +2030,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
     owner = (await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY })).popupState.publicKey!;
 
-    const offer = { open: true, price: "5", days: 365, approved: "0" };
+    const offer = { open: true, price: "5", days: 365, foreverPrice: null, approved: "0" };
     await expect(controller.getNameOffer()).resolves.toEqual(offer);
     await expect(controller.getNames(["alice", "bob"])).resolves.toEqual({
       // Runtime messages carry no Date, so the time is a number.
@@ -2041,6 +2042,8 @@ describe("@xian-tech/wallet-core controller", () => {
     await expect(controller.getNamePicture("con_nft/1")).resolves.toBeNull();
     answers.expiry_of = null;
     await expect(controller.getNames([])).resolves.toMatchObject({ names: [{ name: "alice", expires: null }] });
+    states.permanent = true;
+    await expect(controller.getNames([])).resolves.toMatchObject({ names: [{ name: "alice", expires: "forever" }] });
   });
 
   it("says when a token's contract does not exist, and keeps one that only has no name", async () => {

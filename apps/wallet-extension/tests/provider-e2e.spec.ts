@@ -1199,6 +1199,43 @@ test("registers a name, waits for its start and makes it the account's name", as
   }
 });
 
+test("buys a name forever, with nothing to wait for", async () => {
+  const rpc = await startMockRpcServer({ balances: { currency: "100" }, chiRate: 25, chiEstimate: 500, names: {} });
+  const { context, extensionId, userDataDir } = await launchExtension();
+
+  try {
+    const popup = await openExtensionPage(context, extensionId, "popup.html");
+    await createWalletInPopup(popup, "correct horse battery");
+    await sendRuntimeMessage(popup, {
+      type: "wallet_update_settings", networkName: "Mock local node",
+      expectedChainId: rpc.chainId, rpcUrl: rpc.url, dashboardUrl: rpc.url
+    });
+    await popup.reload();
+    await openSettings(popup, "Names");
+    await popup.locator("#name-text").fill("alice");
+    await popup.getByRole("button", { name: "Look up" }).click();
+    await expect(popup.getByRole("button", { name: "Approve 5 XIAN" })).toBeVisible();
+    const forever = popup.getByRole("button", { name: /^Forever/ });
+    await forever.click();
+    await expect(forever).toHaveAttribute("aria-pressed", "true");
+    await expect(popup.getByText("Yours until")).toHaveCount(0);
+    await expectNoHorizontalOverflow(popup);
+    await popup.getByRole("button", { name: "Approve 60 XIAN" }).click();
+    await popup.getByRole("button", { name: "Register name" }).click();
+
+    await expect(popup.getByText("Yours forever")).toBeVisible();
+    await expect(popup.getByRole("button", { name: "Use as my name" })).toBeEnabled();
+    await expect(popup.getByText(/Renew/)).toHaveCount(0);
+    expect(rpc.broadcastTransactions.map(({ payload }) => [payload.function, payload.kwargs])).toEqual([
+      ["approve", { amount: { __fixed__: "60" }, to: "con_nameservice" }],
+      ["mint_name", { name: "alice", forever: true }]
+    ]);
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
 test("keeps what is typed while wallet data refreshes", async () => {
   const rpc = await startMockRpcServer({ balances: { currency: "100" } });
   const { context, extensionId, userDataDir } = await launchExtension();

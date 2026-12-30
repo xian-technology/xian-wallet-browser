@@ -1,5 +1,5 @@
 import { fixedUnits } from "@xian-tech/dex";
-import { nameCalls, type NameCall, type NameOffer, type NftPicture } from "@xian-tech/client";
+import { nameCalls, namePrice, type NameCall, type NameOffer, type NameTerm, type NftPicture } from "@xian-tech/client";
 import { formatChiWithXianCost, type ApprovalContext, type WalletName, type WalletNames } from "@xian-tech/wallet-core";
 
 import { renderAccountSeal } from "../shared/account-seal";
@@ -22,6 +22,7 @@ import {
 export interface PaidNameChange {
   kind: "register" | "renew";
   name: string;
+  term: NameTerm;
 }
 
 export type NameChange =
@@ -66,20 +67,25 @@ interface ChangeText {
   failed: string;
 }
 
-export const CHANGE_TEXT: Record<NameChange["kind"], ChangeText> = {
+const CHANGE_TEXT: Record<NameChange["kind"] | "keep", ChangeText> = {
   register: { title: "Register this name", send: "Register name", sending: "Registering", done: "Name registered.", failed: "The name was not registered." },
   renew: { title: "Renew this name", send: "Renew name", sending: "Renewing", done: "Name renewed.", failed: "The name was not renewed." },
+  keep: { title: "Keep this name forever", send: "Keep forever", sending: "Buying", done: "This name is yours forever.", failed: "The name did not change." },
   choose: { title: "Show this name for your account", send: "Use this name", sending: "Choosing", done: "This is your name now.", failed: "Your name did not change." },
   picture: { title: "Set this picture", send: "Set picture", sending: "Setting the picture of", done: "Picture set.", failed: "The picture was not set." },
   unpicture: { title: "Remove the picture", send: "Remove picture", sending: "Removing the picture of", done: "Picture removed.", failed: "The picture was not removed." }
 };
 
+export function textOf(change: NameChange): ChangeText {
+  return CHANGE_TEXT[change.kind === "renew" && change.term === "forever" ? "keep" : change.kind];
+}
+
 export function callOf(change: NameChange): NameCall {
   switch (change.kind) {
     case "register":
-      return nameCalls.register(change.name);
+      return nameCalls.register(change.name, change.term);
     case "renew":
-      return nameCalls.renew(change.name);
+      return nameCalls.renew(change.name, change.term);
     case "choose":
       return nameCalls.choose(change.name);
     case "picture":
@@ -93,8 +99,8 @@ export function isPaid(change: NameChange): change is PaidNameChange {
   return change.kind === "register" || change.kind === "renew";
 }
 
-export function isApproved(offer: NameOffer): boolean {
-  return fixedUnits(offer.approved) >= fixedUnits(offer.price);
+export function isApproved(offer: NameOffer, term: NameTerm): boolean {
+  return fixedUnits(offer.approved) >= fixedUnits(namePrice(offer, term));
 }
 
 export function renderNames(model: NamesModel): string {
@@ -115,11 +121,14 @@ export function renderNames(model: NamesModel): string {
   }
 }
 
-const period = (days: number) => (days === 1 ? "1 day" : `${days} days`);
-const terms = (offer: NameOffer) => `${offer.price} XIAN for ${period(offer.days)}`;
+export const xian = (amount: string | null) => formatKnownBalance(amount, undefined, "XIAN");
+const period = (days: number) => (days === 365 ? "1 year" : days === 1 ? "1 day" : `${days} days`);
+const terms = (offer: NameOffer) => `${xian(offer.price)} for ${period(offer.days)}`;
+const allTerms = (offer: NameOffer) => terms(offer) + (offer.foreverPrice === null ? "" : ` or ${xian(offer.foreverPrice)} forever`);
+const time = (offer: NameOffer, term: NameTerm) => (term === "forever" ? "Forever" : period(offer.days));
 const day = (time: number) => new Date(time).toLocaleDateString(undefined, { dateStyle: "medium" });
 const DAY_MS = 86_400_000;
-const expiresSoon = ({ expires }: WalletName) => expires !== null && expires - Date.now() <= 30 * DAY_MS;
+const expiresSoon = ({ expires }: WalletName) => typeof expires === "number" && expires - Date.now() <= 30 * DAY_MS;
 const page = (headerHtml: string, bodyHtml: string) => `<div class="page">${headerHtml}${bodyHtml}</div>`;
 const subPage = (title: string, bodyHtml: string) => page(renderPageHeader(title, { "data-names-back": true }), bodyHtml);
 
@@ -154,7 +163,7 @@ function renderOwned({ names, complete }: WalletNames, account: string): string 
 
 function renderSearch(offer: NameOffer, first: boolean, busy: boolean): string {
   const text = offer.open
-    ? { title: first ? "Get a name" : "Get another name", hint: `A free name costs ${terms(offer)}. It has 3 to 32 characters: a to z and digits.` }
+    ? { title: first ? "Get a name" : "Get another name", hint: `A free name costs ${allTerms(offer)}. It has 3 to 32 characters: a to z and digits.` }
     : { title: "Look up a name", hint: "This network does not register new names at the moment." };
   return `
     <form id="name-form" class="s-card stack">
@@ -166,10 +175,15 @@ function renderSearch(offer: NameOffer, first: boolean, busy: boolean): string {
   `;
 }
 
+function until({ expires }: WalletName, text: { waiting: string; date: string }): string {
+  if (expires === null) return text.waiting;
+  return expires === "forever" ? "Yours forever" : `${text.date} ${day(expires)}`;
+}
+
 function renderNameRow(name: WalletName, account: string): string {
   return renderRow({
     title: name.name,
-    note: name.expires === null ? "Starts with the next block" : `Until ${day(name.expires)}`,
+    note: until(name, { waiting: "Starts with the next block", date: "Until" }),
     leadHtml: renderAccountSeal(account, name.image),
     attention: expiresSoon(name) ? "Expires soon" : undefined,
     endHtml: `${name.primary ? `<span class="pill">Primary</span>` : ""}${ICONS.chevronRight}`,
@@ -188,7 +202,7 @@ function renderName(model: NamesModel, text: string): string {
       <div class="statement">
         ${renderAccountSeal(model.account, name.image)}
         <strong>${escapeHtml(name.name)}</strong>
-        <span class="muted">${name.expires === null ? "Registered" : `Yours until ${escapeHtml(day(name.expires))}`}</span>
+        <span class="muted">${escapeHtml(until(name, { waiting: "Registered", date: "Yours until" }))}</span>
         ${name.primary ? `<span class="pill">Primary name</span>` : ""}
       </div>
       ${name.expires === null ? `<div class="banner" role="status">The new period starts with the next block. You can change the name in a moment.</div>` : ""}
@@ -207,7 +221,11 @@ function renderNameActions(name: WalletName, { offer, busy }: NamesModel): strin
       endHtml: ICONS.chevronRight,
       attributes: { [attribute]: name.name, disabled: name.expires === null || busy }
     });
-  const renew = action("Renew", offer ? terms(offer) : "", ICONS.repeat, "data-name-renew");
+  const renew = name.expires === "forever" || !offer
+    ? ""
+    : offer.foreverPrice === null
+      ? action("Renew", terms(offer), ICONS.repeat, "data-name-renew")
+      : action("Renew or keep forever", `From ${xian(offer.price)}`, ICONS.repeat, "data-name-renew");
   const rows = [
     name.primary ? "" : action("Use as my name", "Wallets show it instead of your address", ICONS.check, "data-name-choose"),
     action("Picture", "One of your NFTs", ICONS.sparkles, "data-name-pictures")
@@ -235,27 +253,56 @@ function renderOffer(model: NamesModel, change: PaidNameChange): string {
         <strong>${escapeHtml(change.name)}</strong>
         <span class="muted">${text.note}</span>
       </div>
+      ${offer.foreverPrice === null ? "" : renderTerms(offer, change)}
       ${renderCard(
         "",
-        renderSummaryRow("Price", `${offer.price} XIAN`) +
-          renderSummaryRow("Period", period(offer.days)) +
-          renderSummaryRow("Yours until", day((owned?.expires ?? Date.now()) + offer.days * DAY_MS)) +
-          renderSummaryRow("You have", formatKnownBalance(model.balance, undefined, "XIAN"))
+        // The choice above shows them already.
+        (offer.foreverPrice === null ? renderPriceRows(offer, change.term) : "") +
+          (change.term === "forever" ? "" : renderSummaryRow("Yours until", day(startOf(owned) + offer.days * DAY_MS))) +
+          renderSummaryRow("You have", xian(model.balance))
       )}
-      ${renderOfferStep(offer, model.busy)}
+      ${renderOfferStep(offer, change.term, model.busy)}
     `
   );
 }
 
+/** A renewal adds to the time that is left. */
+const startOf = (name: WalletName | undefined) => (typeof name?.expires === "number" ? name.expires : Date.now());
+
+const TERM_NOTES = {
+  register: { period: "Renew it whenever you like", forever: "Pay once, never renew" },
+  renew: { period: "Added to the time that is left", forever: "Pay once, never renew" }
+} as const;
+
+/** How long to buy the name for. */
+function renderTerms(offer: NameOffer, change: PaidNameChange): string {
+  const rows = (["period", "forever"] as const).map((term) =>
+    renderRow({
+      title: time(offer, term),
+      note: TERM_NOTES[change.kind][term],
+      value: xian(namePrice(offer, term)),
+      endHtml: `<span class="row-check">${term === change.term ? ICONS.check : ""}</span>`,
+      attributes: { "data-name-term": term, "aria-pressed": String(term === change.term) }
+    })
+  );
+  const hint = change.kind === "renew" && change.term === "forever"
+    ? `<p class="hint">Forever costs the full price. The time you already paid for is not deducted.</p>`
+    : "";
+  return renderGroup(rows.join(""), "How long") + hint;
+}
+
+const renderPriceRows = (offer: NameOffer, term: NameTerm) =>
+  renderSummaryRow("Price", xian(namePrice(offer, term))) + renderSummaryRow("Period", time(offer, term));
+
 /** What comes next: the approval, or the review once the registry may take the price. */
-function renderOfferStep(offer: NameOffer, busy: boolean): string {
-  const step = isApproved(offer)
+function renderOfferStep(offer: NameOffer, term: NameTerm, busy: boolean): string {
+  const step = isApproved(offer, term)
     ? { hint: "Step 2 of 2: the registry may take the price from your account. Next you see the fee.", button: "", action: "data-name-review", label: "Review" }
     : {
         hint: "Step 1 of 2: allow the registry to take the price from your account. Each step has a network fee.",
         button: "sign",
         action: "data-name-approve",
-        label: `Approve ${offer.price} XIAN`
+        label: `Approve ${xian(namePrice(offer, term))}`
       };
   return `
     <p class="hint">${step.hint}</p>
@@ -318,7 +365,7 @@ function renderPictureTiles(pictures: NftPicture[] | null, avatar: string | null
 }
 
 function renderReview(model: NamesModel, { change, estimate, chiRate }: Extract<NamesStep, { at: "review" }>): string {
-  const text = CHANGE_TEXT[change.kind];
+  const text = textOf(change);
   const call = callOf(change);
   const picture = change.kind === "picture" ? change.picture : null;
   return subPage(
@@ -332,9 +379,7 @@ function renderReview(model: NamesModel, { change, estimate, chiRate }: Extract<
       </div>
       ${renderCard(
         "Transaction summary",
-        (isPaid(change) && model.offer
-          ? renderSummaryRow("Price", `${model.offer.price} XIAN`) + renderSummaryRow("Period", period(model.offer.days))
-          : "") +
+        (isPaid(change) && model.offer ? renderPriceRows(model.offer, change.term) : "") +
           (picture ? renderSummaryRow("Picture", picture.avatar, { monospace: true }) : "") +
           renderSummaryRow("Contract", call.contract) +
           renderSummaryRow("Function", call.function)
