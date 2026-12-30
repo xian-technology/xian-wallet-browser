@@ -10,6 +10,7 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 - **A name can be yours forever.** When you get or renew a name, you choose between 1 year and
   forever, where the network offers it. A name forever is paid once and has nothing to renew.
+- **Xian Names is under Apps**, where you find, buy and auction names on `names.xian.technology`.
 
 ## 0.8.0 - 2026-12-29
 
