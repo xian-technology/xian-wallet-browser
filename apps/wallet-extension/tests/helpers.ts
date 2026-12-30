@@ -351,6 +351,8 @@ export async function startMockRpcServer(options?: {
   staking?: MockChain;
   /** Type and text of values in the state by their whole key; they may change while the test runs. */
   values?: Record<string, ["int" | "decimal", string]>;
+  /** Whose XIAN that is. Without them it is that of every address, or of the old ones if there are any. */
+  holders?: string[];
   /** Committed XIAN and simulated token balances (decimal text). */
   balances?: Record<string, string>;
   /** Fails every simulated call except balance_of with this result. */
@@ -484,7 +486,7 @@ export async function startMockRpcServer(options?: {
           return;
         }
         if (queryPath.startsWith("/get/currency.balances:")) {
-          const old = options?.oldAddresses, holds = !old || old.includes(queryPath.slice("/get/currency.balances:".length));
+          const holders = options?.holders ?? options?.oldAddresses, holds = !holders || holders.includes(queryPath.slice("/get/currency.balances:".length));
           const balance = holds ? options?.balances?.currency : undefined;
           const value = balance === undefined ? "AA==" : base64(balance);
           setTimeout(() => json(response, 200, { result: { response: { code: 0, info: "decimal", value } } }), options?.balanceDelayMs ?? 0);

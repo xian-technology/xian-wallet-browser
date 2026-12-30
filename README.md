@@ -187,6 +187,10 @@ npm run test:browser --workspace xian-wallet-extension
 npm run test:visual  --workspace xian-wallet-extension
 ```
 
+`apps/wallet-extension/tests/account-setup.spec.ts` walks every way to an account, from the first page to
+a payment: new, recovery phrase, private key, backup file, file of one account, no network.
+The other two wallets have the same file. Extend all three when the setup changes.
+
 To send a real transfer through the extension, set `XIAN_LIVE_SDK_RPC` to a
 disposable free-metered V2 node and `XIAN_WALLET_TEST_FUNDING_KEY` to a funded
 development key:
