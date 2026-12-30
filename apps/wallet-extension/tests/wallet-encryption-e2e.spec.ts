@@ -20,7 +20,8 @@ test("unlocks a current vault without replacing its encrypted record", async () 
       (await chrome.storage.local.get("xianWalletShellState")).xianWalletShellState.wallet
     ) as StoredWalletState;
     expect(stored.walletEncryptionIterations).toBe(600_000);
-    expect(stored).toEqual(envelope.wallet);
+    // The open popup may refresh a balance in between, which notes when it looked.
+    expect({ ...stored, assetNetworkStates: null }).toEqual({ ...envelope.wallet, assetNetworkStates: null });
     await sendRuntimeMessage(popup, { type: "wallet_lock" });
     await expect(sendRuntimeMessage(popup, { type: "wallet_unlock", password })).resolves.toMatchObject({
       publicKey: envelope.wallet.publicKey, unlocked: true
