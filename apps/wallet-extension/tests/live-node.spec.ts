@@ -20,13 +20,6 @@ test("shows and transfers an exact decimal through the extension on a dev node",
   try {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
     await createWalletInPopup(popup, "isolated wallet test");
-    const { publicKey } = await sendRuntimeMessage<{ publicKey: string }>(popup, {
-      type: "wallet_get_popup_state"
-    });
-    const funding = await client.token().transfer({
-      signer, to: publicKey, amount: "10000.125", chi: 20_000, waitForTx: true
-    });
-    expect(funding.receipt?.success).toBe(true);
     await sendRuntimeMessage(popup, {
       type: "wallet_update_settings",
       networkName: "SDK dev node",
@@ -34,6 +27,14 @@ test("shows and transfers an exact decimal through the extension on a dev node",
       rpcUrl,
       dashboardUrl: rpcUrl
     });
+    // The address depends on the account policy of the network, so read it after the change.
+    const { publicKey } = await sendRuntimeMessage<{ publicKey: string }>(popup, {
+      type: "wallet_get_popup_state"
+    });
+    const funding = await client.token().transfer({
+      signer, to: publicKey, amount: "10000.125", chi: 20_000, waitForTx: true
+    });
+    expect(funding.receipt?.success).toBe(true);
     await popup.reload();
     const readWallet = () => sendRuntimeMessage<{ balances: Record<string, string> }>(popup, {
       type: "wallet_get_asset_balances"
