@@ -86,6 +86,8 @@ class Wallet {
   async works(address: string, node: Node, password = PASSWORD) {
     node.holders?.push(address);
     const before = node.broadcastTransactions.length;
+    // A restart before this would cut off what the last button started.
+    await expect(this.page.getByRole("button", { name: "Lock wallet", exact: true })).toBeVisible({ timeout: 15_000 });
     await stopBackground(this.browser.context, this.page);
     await this.page.reload();
     await this.press("Lock wallet");
