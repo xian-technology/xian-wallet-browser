@@ -10,7 +10,7 @@ logic it is built on.
 
 The [user guide](https://docs.xian.technology/tools/xian-wallet-browser) explains
 the wallet screen by screen. The other wallets are
-[`xian-wallet-mobile`](https://github.com/xian-technology/xian-wallet-mobile) and
+[`xian-wallet-app`](https://github.com/xian-technology/xian-wallet-app) and
 [`xian-wallet-cli`](https://github.com/xian-technology/xian-wallet-cli). If you
 build a website, connect to the wallet with
 [`xian-js`](https://github.com/xian-technology/xian-js).
