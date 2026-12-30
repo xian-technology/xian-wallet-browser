@@ -6,6 +6,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-30
+
 ### Added
 
 - **A name can be yours forever.** When you get or renew a name, you choose between 1 year and
