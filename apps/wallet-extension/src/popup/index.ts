@@ -1083,8 +1083,11 @@ function defaultNetworkDraft(state: PopupRuntimeState): NetworkDraft {
 /* ── Refresh ───────────────────────────────────────────────── */
 
 async function refresh(nextFlash?: FlashMessage | null): Promise<void> {
-  if (nextFlash !== undefined) {
-    flash = nextFlash;
+  if (nextFlash) {
+    const { message, tone, ...options } = nextFlash;
+    setFlash(message, tone, options);
+  } else if (nextFlash === null) {
+    clearFlash();
   }
   const state = await sendRuntimeMessage<PopupRuntimeState>({
     type: "wallet_get_popup_state"
@@ -1096,10 +1099,7 @@ async function removeWalletAndApplyState(shellMode: WalletShellMode): Promise<vo
   const removedState = await sendRuntimeMessage<PopupState>({
     type: "wallet_remove"
   });
-  flash = {
-    tone: "info",
-    message: "Wallet removed."
-  };
+  setFlash("Wallet removed.");
   await applyPopupState({
     ...removedState,
     shellMode

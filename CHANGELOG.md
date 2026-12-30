@@ -12,6 +12,11 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
   forever, where the network offers it. A name forever is paid once and has nothing to renew.
 - **Xian Names is under Apps**, where you find, buy and auction names on `names.xian.technology`.
 
+### Fixed
+
+- **Every message leaves by itself.** Some stayed until you did something else, for example after
+  you disconnected an app or changed a network.
+
 ## 0.8.0 - 2026-12-29
 
 ### Added

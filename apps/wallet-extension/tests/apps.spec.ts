@@ -42,6 +42,9 @@ test("shows the connected apps, opens one and ends connections", async () => {
     await sheet.getByRole("button", { name: "Disconnect" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(manage).toHaveCount(3);
+    const message = popup.locator(".flash-toast");
+    await expect(message).toContainText("Disconnected 127.0.0.1");
+    await expect(message, "a message leaves by itself").toHaveCount(0, { timeout: 5_000 });
 
     await popup.getByRole("button", { name: "Disconnect all" }).click();
     await popup.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
