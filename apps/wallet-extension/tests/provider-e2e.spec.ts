@@ -1,7 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import type { PopupState } from "@xian-tech/wallet-core";
 
+import { activityNetworkKey } from "../src/shared/activity";
 import {
   cleanupExtension,
   connect,
@@ -209,6 +211,13 @@ async function waitForInjectedProviderResult(
           },
     requestKey
   );
+}
+
+async function popupActivityKey(page: Page, expectedChain: string): Promise<string> {
+  const state = await sendRuntimeMessage<PopupState>(page, { type: "wallet_get_popup_state" });
+  expect(state.configuredChainId).toBe(expectedChain);
+  if (!state.publicKey) throw new Error("Missing active account for Activity");
+  return activityNetworkKey(state, state.publicKey);
 }
 
 async function readLocalActivityTxs(
@@ -473,14 +482,7 @@ test("approves connect and send-call requests through the injected provider brid
       })
     });
 
-    const popupState = await sendRuntimeMessage<{
-      activeNetworkId?: string;
-      publicKey?: string;
-      rpcUrl: string;
-    }>(popup, {
-      type: "wallet_get_popup_state"
-    });
-    const networkKey = `${popupState.activeNetworkId ?? popupState.rpcUrl}|${popupState.rpcUrl}|${account}`;
+    const networkKey = await popupActivityKey(popup, rpc.chainId);
 
     await expect
       .poll(() => readLocalActivityTxs(popup, networkKey))
@@ -704,12 +706,7 @@ test("reports a direct send that ran out of chi as a state change, not a success
     await expect(toast).toContainText("Transaction failed.", { timeout: 4_000 });
     await expect(toast).toContainText("the chain state changed since the estimate");
     await expect(popup.getByText("Transaction summary")).toBeVisible();
-    const state = await sendRuntimeMessage<{
-      activeNetworkId?: string;
-      publicKey: string;
-      rpcUrl: string;
-    }>(popup, { type: "wallet_get_popup_state" });
-    const networkKey = `${state.activeNetworkId ?? state.rpcUrl}|${state.rpcUrl}|${state.publicKey}`;
+    const networkKey = await popupActivityKey(popup, rpc.chainId);
     await expect.poll(() => readLocalActivityTxs(popup, networkKey)).toEqual([
       expect.objectContaining({ tx_hash: rpc.broadcastHashes[0], local_status: "finalized", success: false })
     ]);
