@@ -30,7 +30,7 @@ jobs:
 
       - name: Check the release
         id: notes
-        uses: xian-technology/xian-meta/.github/actions/check-release@62252d917dbbaecee275061d1ec4d4b1f745a5c4 # main
+        uses: xian-technology/xian-meta/.github/actions/check-release@ad0b80b8e25941ae7380df3da9752b83a325aa83 # main
         with:
           file: xian-wallet-browser/CHANGELOG.md
 
@@ -182,7 +182,7 @@ jobs:
           path: release-dist
 
       - name: Publish wallet-core to npm
-        uses: xian-technology/xian-meta/.github/actions/publish-npm@62252d917dbbaecee275061d1ec4d4b1f745a5c4 # main
+        uses: xian-technology/xian-meta/.github/actions/publish-npm@ad0b80b8e25941ae7380df3da9752b83a325aa83 # main
         with:
           directory: release-dist
           packages: "@xian-tech/wallet-core"
@@ -203,7 +203,7 @@ jobs:
           path: release-dist
 
       - name: Create GitHub release
-        uses: xian-technology/xian-meta/.github/actions/github-release@62252d917dbbaecee275061d1ec4d4b1f745a5c4 # main
+        uses: xian-technology/xian-meta/.github/actions/github-release@ad0b80b8e25941ae7380df3da9752b83a325aa83 # main
         with:
           name: xian-wallet-browser
           notes: ${{ needs.release-context.outputs.notes }}
