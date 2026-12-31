@@ -62,6 +62,12 @@ export function parseIntegerInput(value: string): number | RuntimeBigInt | null 
   return parsed >= minSafe && parsed <= maxSafe ? Number(parsed) : { __big_int__: parsed.toString() };
 }
 
+/** Manual fee limits cross the extension boundary as JavaScript numbers. */
+export function parseManualChi(value: string): number | null {
+  const parsed = parseIntegerInput(value);
+  return typeof parsed === "number" && parsed > 0 ? parsed : null;
+}
+
 export function parseRuntimeNumberInput(value: string): RuntimeNumeric | null {
   const trimmed = value.trim();
   if (INTEGER_PATTERN.test(trimmed)) {

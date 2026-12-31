@@ -7,10 +7,21 @@ import {
   isRecognizedXianRecipient,
   parseArguments,
   parseArgValue,
+  parseManualChi,
   parseRuntimeNumberInput
 } from "./runtime-input";
 
 describe("runtime input parsing", () => {
+  it.each(["", "0", "-1", "5e4", "50000.1", "9007199254740993"])(
+    "rejects a chi limit that is not a positive safe integer: %j",
+    (input) => expect(parseManualChi(input)).toBeNull()
+  );
+
+  it("uses the whole manual chi limit", () => {
+    expect(parseManualChi("1")).toBe(1);
+    expect(parseManualChi(" 050000 ")).toBe(50000);
+  });
+
   it("keeps integer amounts as JSON integers", () => {
     expect(parseRuntimeNumberInput("42")).toBe(42);
     expect(parseRuntimeNumberInput("9007199254740993")).toEqual({ __big_int__: "9007199254740993" });

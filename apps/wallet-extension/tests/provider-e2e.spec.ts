@@ -1505,6 +1505,11 @@ def private_helper():
     await expect(popup.getByLabel("Type of tags")).toHaveValue("list");
     await popup.locator(".arg-value").nth(2).fill('["abc", "def"]');
     await popup.locator("[data-chi-mode='manual']").check();
+    // A number field accepts exponents. The review used to show 50,000 but sign 5.
+    await popup.locator("#send-chi").fill("5e4");
+    await popup.locator("[data-review-tx]").click();
+    await expect(popup.locator(".flash-toast")).toContainText("whole number");
+    await expect(popup.locator("[data-send-tx]")).toHaveCount(0);
     await popup.locator("#send-chi").fill("50000");
     await popup.locator("[data-review-tx]").click();
 
@@ -1528,6 +1533,9 @@ def private_helper():
     await expect(fee.locator(".s-row-key")).toHaveText(["Chi"]);
     await expect(fee.getByText("50,000")).toBeVisible();
     await expect(popup.getByText("[object Object]")).toHaveCount(0);
+    await popup.locator("[data-send-tx]").click();
+    await expect.poll(() => rpc.broadcastTransactions.length).toBe(1);
+    expect(rpc.broadcastTransactions[0]?.payload.chi_supplied).toBe(50000);
   } finally {
     await cleanupExtension(context, userDataDir);
     await rpc.close();

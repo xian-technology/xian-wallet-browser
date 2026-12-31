@@ -8,6 +8,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- A manual chi limit in a contract call must be a positive whole number.
+  The wallet signs the limit shown in the review. Previously, entering
+  `5e4` showed 50,000 but sent a limit of 5.
 - **Max** can send XIAN when more than half the balance is needed for the fee.
 - **Current network** lines up the status and chain ID in one column. The
   setup and edit forms now use the same **Chain ID** label.

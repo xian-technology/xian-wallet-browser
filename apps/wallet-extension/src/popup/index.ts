@@ -35,6 +35,7 @@ import {
   runtimeNumericText,
   isRecognizedXianRecipient,
   parseArguments,
+  parseManualChi,
   parseRuntimeNumberInput,
   type RuntimeArgType
 } from "../runtime-input";
@@ -285,6 +286,7 @@ let sendFunction = "";
 let sendArgs: TxArg[] = [];
 let sendEstimateMode = true;
 let sendManualChi = "";
+let reviewedManualChi: number | null = null;
 let sendParsedKwargs: Record<string, unknown> | null = null;
 let sendReviewedContext: ApprovalContext | null = null;
 let sendEstimate: { estimated: number; supply: number } | null = null;
@@ -340,6 +342,7 @@ function resetSendState(): void {
   sendArgs = [];
   sendEstimateMode = true;
   sendManualChi = "";
+  reviewedManualChi = null;
   sendParsedKwargs = null;
   sendReviewedContext = null;
   sendEstimate = null;
@@ -2602,7 +2605,7 @@ function renderTransferStatement(state: PopupRuntimeState): string {
 
 function renderSendReview(state: PopupRuntimeState): string {
   const entries = Object.entries(sendParsedKwargs ?? {});
-  const chi = sendEstimate ? sendEstimate.estimated : Number(sendManualChi);
+  const chi = sendEstimate?.estimated ?? reviewedManualChi;
   return `
     <div class="page">
       ${renderPageHeader("Review", { "data-edit-tx": true })}
@@ -2619,9 +2622,9 @@ function renderSendReview(state: PopupRuntimeState): string {
         `
       )}
       ${renderFeeCard(formatChiWithXianCost(chi, sendChiRate) ?? "Not provided")}
-      ${sendEstimate
+      ${sendEstimate || reviewedManualChi === null
         ? ""
-        : renderUnusedChiBanner({ supplied: Number(sendManualChi), estimate: sendManualEstimate, chiRate: sendChiRate })}
+        : renderUnusedChiBanner({ supplied: reviewedManualChi, estimate: sendManualEstimate, chiRate: sendChiRate })}
       <footer class="page-actions">
         <button type="button" class="button secondary" data-edit-tx>Edit</button>
         <button type="button" class="button sign" data-send-tx>Send transaction</button>
@@ -3794,8 +3797,9 @@ async function reviewContractCall(state: PopupRuntimeState): Promise<void> {
   } catch (error) {
     return warn(formatError(error));
   }
-  if (!sendEstimateMode && !(parseInt(sendManualChi, 10) > 0)) {
-    return warn("Enter a valid chi limit.");
+  reviewedManualChi = sendEstimateMode ? null : parseManualChi(sendManualChi);
+  if (!sendEstimateMode && reviewedManualChi === null) {
+    return warn("Enter a positive whole number for the chi limit.");
   }
 
   const estimate = sendRuntimeMessage<{ estimated: number; supply: number }>({
@@ -3833,6 +3837,7 @@ function bindSendReview(state: PopupRuntimeState): void {
     sendEstimate = sendManualEstimate;
     sendManualEstimate = null;
     sendManualChi = "";
+    reviewedManualChi = null;
     clearFlash();
     render(state);
   });
@@ -3857,7 +3862,8 @@ function reportFailedSend(state: PopupRuntimeState, error: unknown, resetForm: (
 }
 
 async function sendReviewedTransaction(state: PopupRuntimeState): Promise<void> {
-  if (!sendParsedKwargs || !sendReviewedContext) {
+  const chi = sendEstimate?.supply ?? reviewedManualChi;
+  if (!sendParsedKwargs || !sendReviewedContext || chi === null) {
     return;
   }
   if ((await reconcileLockedState()) || sendStep !== "review") {
@@ -3867,7 +3873,6 @@ async function sendReviewedTransaction(state: PopupRuntimeState): Promise<void> 
   sendStep = "sending";
   render(state);
 
-  const chi = sendEstimateMode && sendEstimate ? sendEstimate.supply : parseInt(sendManualChi, 10) || undefined;
   try {
     const result = await sendRuntimeMessage<SendTransactionResult & Record<string, unknown>>({
       type: "wallet_send_direct_transaction",
