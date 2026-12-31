@@ -1,5 +1,12 @@
 import type { ActivityTx } from "./tx-classify";
-import { normalizedActivityTxHash } from "../shared/activity";
+import { isActivityRecord, normalizedActivityTxHash } from "../shared/activity";
+
+/** Only a valid empty result means the account has no indexed transactions. */
+export function indexedActivityRows(value: unknown): ActivityTx[] {
+  const rows = value && typeof value === "object" && "items" in value ? value.items : value;
+  if (Array.isArray(rows) && rows.every(isActivityRecord)) return rows;
+  throw new Error("Activity is unavailable on this network.");
+}
 
 export function activityTxTimestampMillis(tx: ActivityTx): number {
   const raw = tx.created_at ?? tx.block_time;

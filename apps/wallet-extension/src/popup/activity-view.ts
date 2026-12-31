@@ -91,7 +91,7 @@ function renderActivityRow(tx: ActivityTx): string {
   const time = activityTxTimestampMillis(tx);
   return renderRow({
     title: label,
-    note: activitySubtitle(tx),
+    note: tx.chainUnknown ? `Chain unknown · ${activitySubtitle(tx)}` : activitySubtitle(tx),
     leadHtml: rowIcon(icon),
     value: time > 0 ? new Date(time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : undefined,
     // Only what is not simply done gets a mark in the list.
@@ -219,7 +219,7 @@ function receiptRows(tx: ActivityTx): DetailRow[] {
 export function renderTxDetail(tx: ActivityTx, dashboardUrl: string | undefined): string {
   const { category, label, icon } = classifyTx(tx);
   const kwargs = activityKwargs(tx);
-  const explorer = dashboardUrl ? `${dashboardUrl.replace(/\/+$/, "")}/explorer` : null;
+  const explorer = dashboardUrl && !tx.chainUnknown ? `${dashboardUrl.replace(/\/+$/, "")}/explorer` : null;
   const renderRows = (rows: DetailRow[]) =>
     rows
       .map(({ label: key, value, address }) => {
@@ -245,6 +245,7 @@ export function renderTxDetail(tx: ActivityTx, dashboardUrl: string | undefined)
         <strong>${escapeHtml(label)}</strong>
         ${statusPill(tx)}
       </div>
+      ${tx.chainUnknown ? '<div class="banner banner-warning">This older entry has no saved chain ID.</div>' : ""}
       ${failure ? `<div class="banner banner-danger">${escapeHtml(failure)}</div>` : ""}
       ${summary ? renderCard("", summary) : ""}
       ${others ? renderCard("Other arguments", others) : ""}

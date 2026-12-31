@@ -8,6 +8,11 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- **Activity** distinguishes an unavailable index from an empty account
+  and preserves non-English text in receipts. Transfers and swap reviews
+  show all 30 decimal places when the amount needs them.
+- Changing a preset's chain ID keeps new local submissions separate.
+  Older entries without a saved chain ID remain visible as **Chain unknown**.
 - A late fee estimate no longer opens an outdated review after you edit a
   transfer or contract call, or switch between the two.
 - A manual chi limit in a contract call must be a positive whole number.

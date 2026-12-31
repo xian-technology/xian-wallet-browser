@@ -73,9 +73,20 @@ function groupIntegerDigits(value: string): string {
   return value.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
+/** Reviews and receipts keep all digits. A compact balance uses the display preference. */
+type BalancePrecision = number | "exact" | undefined;
+
+function displayedFraction(digits: string, precision: BalancePrecision): string {
+  if (precision === "exact") return digits.replace(/0+$/, "");
+  const places = typeof precision === "number" && Number.isInteger(precision)
+    ? Math.min(Math.max(precision, 0), 18)
+    : 8;
+  return digits.slice(0, places).replace(/0+$/, "");
+}
+
 export function formatBalance(
   raw: string | null | undefined,
-  decimals: number | undefined
+  decimals: BalancePrecision
 ): string {
   const value = raw?.trim();
   if (!value) {
@@ -87,16 +98,8 @@ export function formatBalance(
     return raw ?? "—";
   }
 
-  const decimalPlaces =
-    typeof decimals === "number" && Number.isInteger(decimals)
-      ? Math.min(Math.max(decimals, 0), 18)
-      : 8;
-  const fraction =
-    decimalPlaces > 0
-      ? parts.fraction.slice(0, decimalPlaces).replace(/0+$/, "")
-      : "";
-  const hasValue =
-    parts.integer !== "0" || [...fraction].some((digit) => digit !== "0");
+  const fraction = displayedFraction(parts.fraction, decimals);
+  const hasValue = parts.integer !== "0" || fraction !== "";
   const sign = parts.negative && hasValue ? "-" : "";
   const groupedInteger = groupIntegerDigits(parts.integer);
 

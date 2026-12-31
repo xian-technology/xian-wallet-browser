@@ -81,7 +81,9 @@ export interface StoredUnlockedSession {
   sessionKey?: string;
 }
 
-export type WalletActivityScope = Readonly<Pick<StoredWalletState, "activeNetworkId" | "rpcUrl" | "publicKey">>;
+export type WalletActivityScope = Readonly<Pick<StoredWalletState, "activeNetworkId" | "rpcUrl" | "publicKey"> & {
+  configuredChainId?: string;
+}>;
 
 export interface WalletActivityCall {
   contract: string;

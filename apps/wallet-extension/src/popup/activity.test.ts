@@ -5,6 +5,7 @@ import {
   activityTxTimestampMillis,
   failedActivityMessage,
   hasIndexedActivityTx,
+  indexedActivityRows,
   mergeActivityTxs,
   OUT_OF_CHI_MESSAGE
 } from "./activity";
@@ -22,6 +23,23 @@ function activityTx(overrides: Partial<ActivityTx> = {}): ActivityTx {
 }
 
 describe("transaction activity", () => {
+  it("accepts empty indexed history and complete rows in either page shape", () => {
+    expect(indexedActivityRows([])).toEqual([]);
+    expect(indexedActivityRows([activityTx()])).toEqual([activityTx()]);
+    expect(indexedActivityRows({ items: [activityTx()] })).toEqual([activityTx()]);
+  });
+
+  it("does not display broken pages as empty or failed transactions as successful", () => {
+    const tx = activityTx();
+    for (const value of [
+      null, { items: null }, [null], [tx, {}], [activityTx({ tx_hash: " " })],
+      ...Object.keys(tx).map((field) => [{ ...tx, [field]: null }]),
+      [{ ...tx, success: "false" }]
+    ]) {
+      expect(() => indexedActivityRows(value)).toThrow("Activity is unavailable");
+    }
+  });
+
   it("keeps waiting for indexed activity when the transaction has only a local row", () => {
     const local = activityTx({ local: true, local_status: "accepted" });
 

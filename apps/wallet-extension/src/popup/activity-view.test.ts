@@ -28,6 +28,13 @@ describe("activityDay", () => {
 });
 
 describe("activitySubtitle", () => {
+  it("keeps all 30 decimal places in the transfer summary and receipt", () => {
+    const amount = "0.000000000000000000000000000001";
+    const payment = tx({ payload: { kwargs: { to: bob, amount: { __fixed__: amount } } } });
+    expect(activitySubtitle(payment)).toContain(amount);
+    expect(renderTxDetail(payment, undefined)).toContain(amount);
+  });
+
   it("says how much went where", () => {
     expect(activitySubtitle(tx())).toMatch(/^5 XIAN to b0b0b0/);
     expect(activitySubtitle(tx({ function: "approve" }))).toMatch(/^5 XIAN for b0b0b0/);
@@ -76,6 +83,14 @@ describe("formatTxArgValue", () => {
 });
 
 describe("renderTxDetail", () => {
+  it("keeps an older local entry visible without linking it to the current explorer", () => {
+    const older = tx({ chainUnknown: true, local: true });
+    expect(renderActivityList([older])).toContain("Chain unknown");
+    const html = renderTxDetail(older, "http://127.0.0.1:8080");
+    expect(html).toContain("no saved chain ID");
+    expect(html).not.toContain("href=");
+  });
+
   it("links addresses and the hash to the explorer when there is one", () => {
     const html = renderTxDetail(tx(), "http://127.0.0.1:8080/");
     expect(html).toContain(`href="http://127.0.0.1:8080/explorer/tx/${"A1".repeat(32)}"`);

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PENDING_SEND_MS } from "@xian-tech/wallet-core";
+import { activityNetworkKey } from "./activity";
 import {
   walletStorageConnectionsChanged,
   walletStorageSigningContextChanged,
@@ -444,6 +445,23 @@ describe("wallet-extension storage", () => {
       }
     });
     expect(approval?.windowId).toBe(42);
+  });
+
+  it("isolates edits of the same network and keeps older submissions without guessing their chain", async () => {
+    const tx = { tx_hash: "old", sender: "alice", contract: "currency", function: "transfer", success: true };
+    const key = (configuredChainId: string) => activityNetworkKey({
+      activeNetworkId: "local", rpcUrl: "http://node", configuredChainId
+    }, "alice");
+    expect(await loadLocalActivityTxs(key("a"))).toEqual([]);
+    await saveLocalActivityTx("local|http://node|alice", tx);
+    for (const chain of ["a", "b"]) {
+      await saveLocalActivityTx(key(chain), { ...tx, tx_hash: chain });
+      expect(await loadLocalActivityTxs(key(chain))).toEqual([
+        expect.objectContaining({ tx_hash: chain }), { ...tx, chainUnknown: true }
+      ]);
+    }
+    expect((await loadLocalActivityTxs(key("a"))).map(row => row.tx_hash)).toEqual(["a", "old"]);
+    expect(await loadLocalActivityTxs("local|http://node|alice")).toEqual([tx]);
   });
 
   it("ignores local activity records without canonical tx_hash", async () => {

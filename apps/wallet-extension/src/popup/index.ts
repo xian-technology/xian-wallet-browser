@@ -41,7 +41,7 @@ import {
   type RuntimeArgType,
   type RuntimeNumeric
 } from "../runtime-input";
-import { activityNetworkKey as activityKey, normalizedActivityTxHash } from "../shared/activity";
+import { accountStorageKey, activityNetworkKey as activityKey, normalizedActivityTxHash } from "../shared/activity";
 import {
   walletStorageConnectionsChanged,
   walletStorageSigningContextChanged,
@@ -195,7 +195,7 @@ import {
   nativeShortfallMessage,
   type NativeSpendShortfall
 } from "./native-fee";
-import { hasIndexedActivityTx, isLocalUnindexedTx, mergeActivityTxs } from "./activity";
+import { hasIndexedActivityTx, indexedActivityRows, isLocalUnindexedTx, mergeActivityTxs } from "./activity";
 import {
   DEFAULT_DEADLINE_MINUTES,
   DEFAULT_SLIPPAGE_BPS,
@@ -1482,8 +1482,14 @@ const pageHost = {
 
 const names = new NamesPage({
   ...pageHost,
-  remembered: async () => loadRememberedNames(openAccountKey()!),
-  remember: async (name) => rememberName(openAccountKey()!, name)
+  remembered: async () => {
+    const key = openAccountKey();
+    return key ? loadRememberedNames(accountStorageKey(key)) : [];
+  },
+  remember: async (name) => {
+    const key = openAccountKey();
+    if (key) await rememberName(accountStorageKey(key), name);
+  }
 });
 
 const staking = new StakingPage(pageHost);
@@ -2056,66 +2062,14 @@ async function loadLocalActivityForKey(networkKey: string): Promise<ActivityTx[]
   }
 }
 
-function normalizeActivityPayload(value: unknown): ActivityTx[] {
-  if (Array.isArray(value)) {
-    return value as ActivityTx[];
-  }
-  if (value && typeof value === "object") {
-    const items = (value as { items?: unknown }).items;
-    return Array.isArray(items) ? (items as ActivityTx[]) : [];
-  }
-  return [];
-}
-
-async function readJsonBodyOrNull(response: Response): Promise<unknown> {
-  const text = await response.text();
-  if (!text.trim()) {
-    return null;
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
-function decodeActivityValue(value: unknown): ActivityTx[] {
-  if (typeof value !== "string" || !value.trim()) {
-    return [];
-  }
-  let decoded = "";
-  try {
-    decoded = atob(value);
-  } catch {
-    return [];
-  }
-  if (!decoded.trim()) {
-    return [];
-  }
-  try {
-    return normalizeActivityPayload(JSON.parse(decoded));
-  } catch {
-    return [];
-  }
-}
-
 async function loadActivityTxsFromRpc(
   rpcUrl: string,
   address: string,
   allowInsecureHttp: boolean
 ): Promise<ActivityTx[]> {
   assertRpcTransportAllowed(rpcUrl, allowInsecureHttp);
-  const resp = await fetch(
-    `${rpcUrl}/abci_query?path=%22/txs_by_sender/${address}/limit=50/offset=0%22`
-  );
-  if (!resp.ok) {
-    throw new Error("Activity is unavailable on this network.");
-  }
-  const data = await readJsonBodyOrNull(resp);
-  return decodeActivityValue(
-    (data as { result?: { response?: { value?: unknown } } } | null)
-      ?.result?.response?.value
-  );
+  const client = new XianClient({ rpcUrl, vmProfile: "xian_vm_v2" });
+  return indexedActivityRows(await client.abciValue(`/txs_by_sender/${address}/limit=50/offset=0`));
 }
 
 function resetActivityState(): void {
@@ -2659,7 +2613,7 @@ function renderSendReview(state: PopupRuntimeState): string {
    ═══════════════════════════════════════════════════════════ */
 
 function formatTradeNumber(value: number | string, maxDecimals = 6): string {
-  if (typeof value === "string") return formatBalance(value, 18);
+  if (typeof value === "string") return formatBalance(value, "exact");
   if (!Number.isFinite(value)) return "0";
   if (value === 0) return "0";
   const abs = Math.abs(value);

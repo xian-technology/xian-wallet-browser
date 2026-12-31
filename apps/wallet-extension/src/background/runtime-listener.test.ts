@@ -642,7 +642,7 @@ describe("background runtime message listener", () => {
 
 describe("worker activity journal", () => {
   const scope = { publicKey: "old-account", activeNetworkId: "old-network", rpcUrl: "http://127.0.0.1:26659" };
-  const networkKey = "old-network|http://127.0.0.1:26659|old-account";
+  const networkKey = "old-network|http://127.0.0.1:26659|old-account|chain:";
   const activity: WalletTransactionActivity = {
     scope, txHash: "HASH", status: "finalized", success: false,
     call: { contract: "currency", function: "transfer", kwargs: { to: "bob", amount: 1 } },

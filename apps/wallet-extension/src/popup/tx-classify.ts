@@ -26,6 +26,7 @@ export interface ActivityTx {
   payload?: ActivityPayload | string | null;
   envelope?: unknown;
   local?: boolean;
+  chainUnknown?: boolean;
   local_status?: StoredLocalActivityTx["local_status"];
 }
 
@@ -120,28 +121,20 @@ export function classifyTx(tx: ActivityTx): TxClassification {
 }
 
 export function formatTxAmount(value: unknown): string | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  if (typeof value === "bigint") {
-    return formatNumber(value);
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return formatNumber(value);
-  }
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed === "" ? null : formatBalance(trimmed, 18);
-  }
-  if (typeof value === "object" && value && "__fixed__" in (value as Record<string, unknown>)) {
-    const fixed = (value as Record<string, unknown>).__fixed__;
-    if (typeof fixed === "string" || typeof fixed === "number") {
-      return formatTxAmount(fixed);
-    }
-  }
-  if (typeof value === "object" && value && "__big_int__" in value && typeof value.__big_int__ === "string") {
-    return value.__big_int__;
-  }
+  if (value == null) return null;
+  if (typeof value === "bigint" || typeof value === "number" && Number.isFinite(value)) return formatNumber(value);
+  if (typeof value === "string") return value.trim() ? formatBalance(value, "exact") : null;
+  if (typeof value === "object") return wrappedAmount(value);
+  return amountText(value);
+}
+
+function wrappedAmount(value: object): string | null {
+  const { __fixed__, __big_int__ } = value as Record<string, unknown>;
+  if (typeof __fixed__ === "string" || typeof __fixed__ === "number") return formatTxAmount(__fixed__);
+  return typeof __big_int__ === "string" ? __big_int__ : amountText(value);
+}
+
+function amountText(value: unknown): string | null {
   try {
     return JSON.stringify(value);
   } catch {

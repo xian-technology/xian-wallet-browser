@@ -19,7 +19,7 @@ import {
   type WalletTransactionActivity
 } from "@xian-tech/wallet-core";
 import type { XianDappPolicy } from "@xian-tech/provider";
-import { normalizedActivityTxHash } from "./activity";
+import { accountStorageKey, isActivityRecord, normalizedActivityTxHash } from "./activity";
 
 import {
   DEFAULT_AUTO_LOCK,
@@ -885,6 +885,7 @@ const LOCAL_ACTIVITY_STORAGE_KEY = "xianWalletLocalActivity";
 const MAX_LOCAL_ACTIVITY_PER_NETWORK = 50;
 
 export interface StoredLocalActivityTx {
+  chainUnknown?: boolean;
   tx_hash: string;
   sender: string;
   contract: string;
@@ -915,21 +916,6 @@ export interface StoredLocalActivityTx {
 
 type LocalActivityStore = Record<string, StoredLocalActivityTx[]>;
 
-function normalizeLocalActivityTx(value: unknown): StoredLocalActivityTx | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-  if (
-    typeof value.tx_hash !== "string" ||
-    typeof value.sender !== "string" ||
-    typeof value.contract !== "string" ||
-    typeof value.function !== "string"
-  ) {
-    return null;
-  }
-  return value as unknown as StoredLocalActivityTx;
-}
-
 function normalizeLocalActivityStore(value: unknown): LocalActivityStore {
   if (!isRecord(value)) {
     return {};
@@ -937,9 +923,7 @@ function normalizeLocalActivityStore(value: unknown): LocalActivityStore {
   return Object.fromEntries(
     Object.entries(value).map(([networkKey, entries]) => [
       networkKey,
-      Array.isArray(entries)
-        ? entries.flatMap((entry) => normalizeLocalActivityTx(entry) ?? [])
-        : []
+      Array.isArray(entries) ? entries.filter(isActivityRecord) : []
     ])
   );
 }
@@ -959,7 +943,12 @@ export async function loadLocalActivityTxs(
   networkKey: string
 ): Promise<StoredLocalActivityTx[]> {
   const store = await loadLocalActivityStore();
-  return store[networkKey] ?? [];
+  const current = store[networkKey] ?? [];
+  const oldKey = accountStorageKey(networkKey);
+  if (oldKey === networkKey || !store[oldKey]) return current;
+  // Keep the original data separate. Only indexed history can confirm its chain.
+  const older = store[oldKey].map(tx => ({ ...tx, chainUnknown: true }));
+  return [...current, ...older];
 }
 
 const LOCAL_ACTIVITY_ORDER = ["pending", "rejected", "accepted", "finalized"] as const;

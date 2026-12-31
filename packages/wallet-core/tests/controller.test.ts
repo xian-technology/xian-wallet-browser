@@ -243,6 +243,9 @@ describe("@xian-tech/wallet-core controller", () => {
     await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
     const secondary = (await controller.addAccount()).popupState;
     await controller.switchAccount(0);
+    await controller.saveNetworkPreset({
+      id: "home", name: "Home", rpcUrl: "http://127.0.0.1:26658", chainId: "xian-local", makeActive: true
+    });
     await controller.saveNetworkPreset({ id: "other", name: "Other", rpcUrl: "http://127.0.0.1:26659" });
     const original = store.current()!;
     const reviewedContext = signingContextForPopup(await controller.getPopupState());
@@ -271,7 +274,7 @@ describe("@xian-tech/wallet-core controller", () => {
     // The browser can end the wallet from here on: the journal already has what may have gone out.
     const txHash = prepareTransaction(vi.mocked(client.broadcastTx).mock.calls[0]![0], "xian_vm_v2").txHash;
     const entry = {
-      scope: { publicKey: original.publicKey, activeNetworkId: original.activeNetworkId, rpcUrl: original.rpcUrl },
+      scope: { publicKey: original.publicKey, activeNetworkId: original.activeNetworkId, rpcUrl: original.rpcUrl, configuredChainId: "xian-local" },
       txHash,
       call: expect.objectContaining({ contract: call.contract, function: call.function, kwargs: call.kwargs })
     };

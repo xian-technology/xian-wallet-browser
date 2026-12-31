@@ -103,7 +103,6 @@ import type {
   StoredWalletState,
   WalletAccount,
   WalletActivityCall,
-  WalletActivityScope,
   WalletBackup,
   WalletBackupPayload,
   WalletKeyChange,
@@ -2851,12 +2850,12 @@ export class WalletController {
     return { ...result, txHash, finalized, receipt: finalized ? result.receipt : undefined };
   }
 
-  private async reportTransactionActivity(state: WalletActivityScope, activity: TransactionActivity): Promise<void> {
+  private async reportTransactionActivity(state: StoredWalletState, activity: TransactionActivity): Promise<void> {
     const { activeNetworkId, rpcUrl, publicKey } = state;
     try {
       await this.options.recordTransactionActivity?.({
         ...publicTransactionActivity(activity),
-        scope: { activeNetworkId, rpcUrl, publicKey }
+        scope: { activeNetworkId, rpcUrl, publicKey, configuredChainId: this.activeNetworkPreset(state).chainId }
       });
     } catch {
       // The local journal is a fallback. Its failure cannot change the transaction result.
@@ -2864,7 +2863,7 @@ export class WalletController {
   }
 
   private async recordSubmissionActivity(
-    state: WalletActivityScope,
+    state: StoredWalletState,
     call: WalletActivityCall,
     result: TransactionSubmission
   ): Promise<TransactionSubmission> {
