@@ -146,6 +146,8 @@ export interface WalletControllerStore extends WalletStateStore {
   deleteRequestState(requestId: string): Promise<void>;
   listRequestStates(): Promise<StoredProviderRequest[]>;
   loadApprovalState(approvalId: string): Promise<PersistedApproval | null>;
+  /** Publish a new approval together with the request it belongs to. */
+  savePendingApproval?(approval: PersistedApproval, request: StoredProviderRequest): Promise<void>;
   saveApprovalState(state: PersistedApproval): Promise<void>;
   deleteApprovalState(approvalId: string): Promise<void>;
   listApprovalStates(): Promise<PersistedApproval[]>;

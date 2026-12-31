@@ -97,6 +97,7 @@ const fakes = vi.hoisted(() => {
     "releaseSendNonce",
     "replaceWalletState",
     "saveApprovalState",
+    "savePendingApproval",
     "saveAutoLock",
     "updateContacts",
     "upsertLocalActivityTx",

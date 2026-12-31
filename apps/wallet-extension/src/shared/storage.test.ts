@@ -17,6 +17,7 @@ import {
   loadUnlockedSession,
   loadWalletShellMode,
   loadApprovalState,
+  listApprovalStates,
   loadContacts,
   updateContacts,
   loadLocalActivityTxs,
@@ -32,6 +33,7 @@ import {
   saveUnlockedSession,
   saveWalletShellMode,
   saveApprovalState,
+  savePendingApproval,
   upsertLocalActivityTx,
   type StoredLocalActivityTx,
   saveRequestState
@@ -163,12 +165,59 @@ describe("wallet-extension storage", () => {
     await expect(loadRememberedNames("local|alice")).resolves.toEqual([]);
   });
 
-  it("atomically claims an approval once and preserves concurrent request writes", async () => {
+  function approvalPair() {
     const request = { requestId: "request", origin: "https://dapp.example", request: { method: "xian_requestAccounts" },
       createdAt: 1, updatedAt: 1, status: "pending" as const, approvalId: "approval" };
     const approval = { id: "approval", requestId: "request",
       record: { id: "approval", kind: "connect" as const, origin: request.origin, request: request.request, createdAt: 1 },
       view: { id: "approval", kind: "connect" as const, origin: request.origin, title: "Connect", description: "Connect request", payload: "{}", createdAt: 1 } };
+    return { approval, request };
+  }
+
+  it("persists a new review and its pending request in one write", async () => {
+    const { approval, request } = approvalPair();
+    const writes = vi.spyOn(chrome.storage.local, "set");
+    await savePendingApproval(approval, request);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(await loadRequestState(request.requestId)).toEqual(request);
+    expect(await loadApprovalState(approval.id)).toEqual(approval);
+  });
+
+  it("only reopens reviews linked to an active request after a restart", async () => {
+    const { approval, request } = approvalPair();
+    await saveApprovalState(approval);
+    expect(await listApprovalStates()).toEqual([]);
+    await saveRequestState(request);
+    await saveApprovalState(approval);
+    expect(await listApprovalStates()).toEqual([approval]);
+    await claimApprovalExecution("approval", 2);
+    // A window attachment started before the claim and finished afterwards.
+    await saveApprovalState({ ...approval, windowId: 42 });
+    expect(await listApprovalStates()).toEqual([]);
+    expect(await loadApprovalState(approval.id)).toBeNull();
+  });
+
+  it.each([{ approvalId: "other" }, { origin: "https://other.example" }])(
+    "does not claim a stale review after the request changed to %o", async change => {
+      const { approval, request } = approvalPair();
+      await saveRequestState({ ...request, ...change });
+      await saveApprovalState(approval);
+      expect(await claimApprovalExecution("approval", 2)).toBeNull();
+      expect((await loadRequestState(request.requestId))?.execution).toBeUndefined();
+    }
+  );
+
+  it("skips a review whose displayed origin differs from the request", async () => {
+    const { approval, request } = approvalPair();
+    await savePendingApproval({
+      ...approval, view: { ...approval.view, origin: "https://other.example" }
+    }, request);
+    expect(await listApprovalStates()).toEqual([]);
+    expect(await claimApprovalExecution("approval", 2)).toBeNull();
+  });
+
+  it("atomically claims an approval once and preserves concurrent request writes", async () => {
+    const { approval, request } = approvalPair();
     await Promise.all([saveRequestState(request), saveApprovalState(approval)]);
     const claims = await Promise.all([claimApprovalExecution("approval", 2), claimApprovalExecution("approval", 3)]);
     expect(claims.filter(Boolean)).toHaveLength(1);
@@ -401,9 +450,13 @@ describe("wallet-extension storage", () => {
       }
     });
 
+    await saveRequestState({
+      requestId: "request-2", approvalId: "approval-1", origin: "https://app.example",
+      request: { method: "xian_sendCall" }, createdAt: 3, updatedAt: 3, status: "pending"
+    });
     await saveApprovalState({
       id: "approval-1",
-      requestId: "request-1",
+      requestId: "request-2",
       record: {
         id: "approval-1",
         origin: "https://app.example",

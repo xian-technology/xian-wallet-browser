@@ -2,6 +2,7 @@ import { parseKnownChains, parseLastChains } from "@xian-tech/client";
 import {parsePrivateProfiles} from "@xian-tech/client/matrict-product";
 import {
   DEFAULT_NETWORK_PRESETS,
+  isAwaitingApproval,
   isValidWalletKdfIterations,
   DEFAULT_DASHBOARD_URL,
   DEFAULT_RPC_URL,
@@ -506,19 +507,21 @@ function normalizeRequestStates(value: unknown): Record<string, StoredProviderRe
   );
 }
 
-function normalizeApprovals(value: unknown): Record<string, PersistedApproval> {
+function isApprovalEntry(id: string, entry: unknown): entry is PersistedApproval {
+  return isRecord(entry) && entry.id === id && typeof entry.requestId === "string" &&
+    isRecord(entry.record) && entry.record.id === id && typeof entry.record.origin === "string" &&
+    isRecord(entry.view) && entry.view.id === id && entry.view.origin === entry.record.origin;
+}
+
+function normalizeApprovals(value: unknown, requests: Record<string, StoredProviderRequest>): Record<string, PersistedApproval> {
   if (!isRecord(value)) {
     return {};
   }
   return Object.fromEntries(
-    Object.entries(value).filter(([, entry]) => {
-      return (
-        isRecord(entry) &&
-        typeof entry.id === "string" &&
-        typeof entry.requestId === "string" &&
-        isRecord(entry.record) &&
-        isRecord(entry.view)
-      );
+    Object.entries(value).filter(([id, entry]) => {
+      if (!isApprovalEntry(id, entry)) return false;
+      // A previous worker could stop between writes or attach a window after a claim.
+      return isAwaitingApproval(requests[entry.requestId], id, entry.record.origin);
     }) as Array<[string, PersistedApproval]>
   );
 }
@@ -553,11 +556,12 @@ async function loadEnvelope(): Promise<WalletStorageEnvelope> {
     isRecord(decoded) &&
     decoded.version === STORAGE_SCHEMA_VERSION
   ) {
+    const providerRequests = normalizeRequestStates(decoded.providerRequests);
     return {
       version: STORAGE_SCHEMA_VERSION,
       wallet: normalizeWalletState(decoded.wallet),
-      providerRequests: normalizeRequestStates(decoded.providerRequests),
-      approvals: normalizeApprovals(decoded.approvals),
+      providerRequests,
+      approvals: normalizeApprovals(decoded.approvals, providerRequests),
       sendNonces: normalizeSendNonces(decoded.sendNonces)
     };
   }
@@ -734,6 +738,16 @@ export async function loadApprovalState(
   approvalId: string
 ): Promise<PersistedApproval | null> {
   return (await loadEnvelope()).approvals[approvalId] ?? null;
+}
+
+export async function savePendingApproval(
+  approval: PersistedApproval, request: StoredProviderRequest
+): Promise<void> {
+  await updateEnvelope(envelope => ({
+    ...envelope,
+    providerRequests: { ...envelope.providerRequests, [request.requestId]: request },
+    approvals: { ...envelope.approvals, [approval.id]: approval }
+  }));
 }
 
 export async function saveApprovalState(state: PersistedApproval): Promise<void> {
@@ -952,7 +966,7 @@ export async function claimApprovalExecution(approvalId: string, startedAt: numb
   await updateEnvelope((envelope) => {
     const approval = envelope.approvals[approvalId];
     const request = approval && envelope.providerRequests[approval.requestId];
-    if (!approval || !request || request.status !== "pending" || request.execution) return envelope;
+    if (!approval || !request) return envelope;
     const executing = { ...request, execution: { startedAt } };
     const approvals = { ...envelope.approvals };
     delete approvals[approvalId];

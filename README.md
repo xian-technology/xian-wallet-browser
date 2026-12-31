@@ -112,6 +112,11 @@ review. If another wallet page changes the account or network, the review must b
 done again. Advanced call arguments keep their exact values. Transfers and calls
 use `xian_vm_v2`; enter exact amounts as decimal text.
 
+**Site approvals.** A retry of a pending request shares the original review.
+After a restart the wallet reopens only reviews still linked to a waiting
+request. If the wallet cannot remember your choice to trust a site, the
+current transaction keeps its result. You may need to approve the next call.
+
 **Pending transactions.** If a transfer, call or swap is pending, the popup closes
 the review. Check Activity for the outcome before you prepare another one. When a
 site asks for a receipt and the wait times out, it gets the observed admission and

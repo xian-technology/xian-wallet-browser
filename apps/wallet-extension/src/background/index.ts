@@ -29,6 +29,7 @@ import {
   loadWalletShellMode,
   saveUnlockedSession,
   saveApprovalState,
+  savePendingApproval,
   claimApprovalExecution,
   saveRequestState,
   saveWalletState,
@@ -168,6 +169,7 @@ const controller = new WalletController({
     listRequestStates,
     loadApprovalState,
     saveApprovalState,
+    savePendingApproval,
     claimApprovalExecution,
     deleteApprovalState,
     listApprovalStates

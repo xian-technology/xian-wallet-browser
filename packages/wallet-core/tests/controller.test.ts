@@ -3773,6 +3773,69 @@ describe("approval execution recovery", () => {
     });
   });
 
+  it("keeps an approved send fulfilled if saving the optional trust rule fails", async () => {
+    const { controller, client, store, options } = await pendingSendApproval();
+    options.createId.mockReturnValue("policy");
+    const save = store.saveState;
+    vi.spyOn(store, "saveState").mockImplementation(async (state) => {
+      if (state.trustedDappPolicies?.length) throw new Error("storage full");
+      await save(state);
+    });
+
+    await controller.resolveApproval("send", true, { trust: true });
+
+    const restarted = new WalletController(options);
+    expect(await restarted.getProviderRequestStatus("send-request")).toMatchObject({
+      status: "fulfilled", result: { txHash: "TX", admission: "accepted" }
+    });
+    expect(store.current()?.trustedDappPolicies ?? []).toHaveLength(0);
+    const request = store.currentRequests()["send-request"].request;
+    expect(await restarted.startProviderRequest("next", ORIGIN, request)).toMatchObject({ status: "pending" });
+    expect(client.sendTx).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a trusted send accepted if saving its last-used time fails", async () => {
+    const { controller, client, store, options } = await pendingSendApproval();
+    options.createId.mockReturnValue("policy");
+    await controller.resolveApproval("send", true, { trust: true });
+    const request = store.currentRequests()["send-request"].request;
+    const save = store.saveState;
+    vi.spyOn(store, "saveState").mockImplementation(async (state) => {
+      if (state.trustedDappPolicies?.[0]?.useCount) throw new Error("storage full");
+      await save(state);
+    });
+
+    expect(await controller.startProviderRequest("next", ORIGIN, request)).toMatchObject({
+      status: "fulfilled", result: { txHash: "TX", admission: "accepted" }
+    });
+    expect(client.sendTx).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens one review for concurrent retries with the same request ID", async () => {
+    const { controller, client, store, options } = await pendingSendApproval();
+    options.createId.mockReturnValueOnce("first").mockReturnValueOnce("second");
+    const request = store.currentRequests()["send-request"].request;
+    const retry = () => controller.startProviderRequest("retry", ORIGIN, request);
+    const responses = await Promise.all([retry(), retry()]);
+    expect(responses).toEqual(Array(2).fill({ status: "pending", approvalId: "first" }));
+    expect(Object.keys(store.currentApprovals())).toEqual(["send", "first"]);
+    await controller.resolveApproval("first", true);
+    expect(client.sendTx).toHaveBeenCalledTimes(1);
+    expect(await controller.getProviderRequestStatus("retry")).toMatchObject({ status: "fulfilled" });
+  });
+
+  it("consumes the interruption notice after a restart before signing", async () => {
+    const { client, store, options } = await pendingSendApproval();
+    const pending = await store.loadRequestState("send-request");
+    await store.saveRequestState({ ...pending!, execution: { startedAt: 1 } });
+    const restarted = new WalletController(options);
+    expect(await restarted.getProviderRequestStatus("send-request", { consume: true })).toMatchObject({
+      status: "rejected", error: { name: "SubmissionInterruptedError" }
+    });
+    expect(await restarted.getProviderRequestStatus("send-request")).toEqual({ status: "not_found" });
+    expect(client.sendTx).not.toHaveBeenCalled();
+  });
+
   it("recovers a persisted execution after restart without signing a replacement", async () => {
     const { client, store, options } = await pendingSendApproval();
     const pending = await store.loadRequestState("send-request");

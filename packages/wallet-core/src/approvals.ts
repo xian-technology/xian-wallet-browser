@@ -6,12 +6,21 @@ import type {
   ApprovalKind,
   ApprovalTrustSuggestion,
   ApprovalView,
-  PendingApprovalRecord
+  PendingApprovalRecord,
+  StoredProviderRequest
 } from "./types.js";
 import {
   HIDDEN_CHARACTERS_WARNING,
   revealHiddenCharacters
 } from "./text-safety.js";
+
+/** Only a pending request can own a review and only until it is claimed. */
+export function isAwaitingApproval(
+  request: StoredProviderRequest | undefined, approvalId: string, origin: string
+): boolean {
+  return request?.status === "pending" && !request.execution &&
+    request.approvalId === approvalId && request.origin === origin;
+}
 
 function prettyJson(value: unknown): string {
   return JSON.stringify(JSON.parse(encodeRuntime(value)), null, 2);

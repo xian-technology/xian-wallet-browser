@@ -57,7 +57,7 @@ import {
   type XianWatchAssetRequest
 } from "@xian-tech/provider";
 
-import { approvalKindFromMethod, buildApprovalView } from "./approvals.js";
+import { approvalKindFromMethod, buildApprovalView, isAwaitingApproval } from "./approvals.js";
 import { UNCOLLECTED_ANSWER_TTL_MS, assertRequestId, plainProviderRequest } from "./provider-request.js";
 import { assertSimulationSucceeds } from "./simulation.js";
 import {
@@ -2352,27 +2352,28 @@ export class WalletController {
     }
 
     const value = await this.executeApprovedRequest(origin, request, undefined, undefined, context);
-    await this.touchTrustedDappPolicy(match.policy.id);
+    // The usage count is informational. A failed write cannot undo a send.
+    await this.touchTrustedDappPolicy(match.policy.id).catch(() => undefined);
     return {
       kind: "result",
       value
     };
   }
 
-  private async createTrustedDappPolicyForApproval(
+  private async rememberApprovalPolicy(
     approval: PersistedApproval,
     argumentScope: XianDappPolicyArgumentScope
-  ): Promise<XianDappPolicy | null> {
+  ): Promise<void> {
     const context = approval.context;
     if (!context?.network.chainId) {
-      return null;
+      return;
     }
     const chi = parseXianDappAction(approval.record.request)?.chi;
     if (chi == null || chi === "") {
-      return null;
+      return;
     }
     const activeChainId = context.network.chainId;
-    return createXianDappPolicyForRequest({
+    const policy = createXianDappPolicyForRequest({
       id: this.createId(),
       origin: approval.record.origin,
       account: context.account,
@@ -2382,6 +2383,7 @@ export class WalletController {
       expiresAt: this.now() + TRUSTED_DAPP_POLICY_TTL_MS,
       argumentScope
     });
+    if (policy) await this.upsertTrustedDappPolicy(policy);
   }
 
   private async updateWatchedAssets(
@@ -3245,15 +3247,20 @@ export class WalletController {
       context
     };
 
+    const pending: StoredProviderRequest = {
+      ...requestState,
+      request,
+      updatedAt: this.now(),
+      status: "pending",
+      approvalId: record.id
+    };
     try {
-      await this.store.saveApprovalState(approval);
-      await this.store.saveRequestState({
-        ...requestState,
-        request,
-        updatedAt: this.now(),
-        status: "pending",
-        approvalId: record.id
-      });
+      if (this.store.savePendingApproval) {
+        await this.store.savePendingApproval(approval, pending);
+      } else {
+        await this.store.saveApprovalState(approval);
+        await this.store.saveRequestState(pending);
+      }
       await this.options.onApprovalRequested?.(record.id, view);
       return {
         status: "pending",
@@ -4645,39 +4652,49 @@ export class WalletController {
     // goes straight back to the page, which never asks for it again.
     try {
       assertRequestId(requestId);
-      const existing = await this.store.loadRequestState(requestId);
-      if (existing) {
-        return await this.repeatedRequestResult(existing, origin);
-      }
-      const plain = plainProviderRequest(request);
-      const dappMetadata =
-        normalizeConnectedDappMetadataEntry(options?.dappMetadata) ?? undefined;
-      const immediate = await this.executeImmediateRequest(
-        await this.loadWalletState(),
-        origin,
-        plain,
-        dappMetadata
+      return await this.runAutomaticSendExclusive(`request\u0000${requestId}`, () =>
+        this.startUniqueRequest(requestId, origin, request, options?.dappMetadata)
       );
-      if (immediate.kind === "result") {
-        return { status: "fulfilled", result: immediate.value };
-      }
-
-      return await this.runAutomaticSendExclusive(`approvals\u0000${origin}`, async () => {
-        await this.assertApprovalCapacity(origin, plain.method);
-        await this.discardUncollectedAnswers();
-        return this.createApprovalRequest({
-          requestId,
-          origin,
-          request: plain,
-          dappMetadata,
-          createdAt: this.now(),
-          updatedAt: this.now(),
-          status: "pending"
-        }, immediate.context);
-      });
     } catch (error) {
       return { status: "rejected", error: serializeError(error) };
     }
+  }
+
+  private async startUniqueRequest(
+    requestId: string,
+    origin: string,
+    request: XianProviderRequest,
+    metadata?: WalletConnectedDappMetadata
+  ): Promise<ProviderRequestStartResult> {
+    const existing = await this.store.loadRequestState(requestId);
+    if (existing) {
+      return await this.repeatedRequestResult(existing, origin);
+    }
+    const plain = plainProviderRequest(request);
+    const dappMetadata =
+      normalizeConnectedDappMetadataEntry(metadata) ?? undefined;
+    const immediate = await this.executeImmediateRequest(
+      await this.loadWalletState(),
+      origin,
+      plain,
+      dappMetadata
+    );
+    if (immediate.kind === "result") {
+      return { status: "fulfilled", result: immediate.value };
+    }
+    return this.runAutomaticSendExclusive(`approvals\u0000${origin}`, async () => {
+      await this.assertApprovalCapacity(origin, plain.method);
+      await this.discardUncollectedAnswers();
+      return this.createApprovalRequest({
+        requestId,
+        origin,
+        request: plain,
+        dappMetadata,
+        createdAt: this.now(),
+        updatedAt: this.now(),
+        status: "pending"
+      }, immediate.context);
+    });
   }
 
   /** Deletes answers whose page closed before collecting them. */
@@ -4695,30 +4712,27 @@ export class WalletController {
     options?: { consume?: boolean; origin?: string }
   ): Promise<ProviderRequestStatusResult> {
     const state = await this.store.loadRequestState(requestId);
-    if (!state) {
-      return {
-        status: "not_found"
-      };
+    if (!state || (options?.origin && state.origin !== options.origin)) {
+      return { status: "not_found" };
     }
-    if (options?.origin && state.origin !== options.origin) {
-      return {
-        status: "not_found"
-      };
+    const result = await this.providerRequestResult(state);
+    if (options?.consume && result.status !== "pending") {
+      await this.store.deleteRequestState(requestId);
     }
+    return result;
+  }
 
+  private async providerRequestResult(state: StoredProviderRequest): Promise<ProviderRequestStatusResult> {
     if (state.status === "pending" && state.execution && !isApprovalResolutionActive(this.store, state.approvalId)) {
-      if (state.execution.txHash) {
-        const result = await this.fulfillRequest(state, {
+      return state.execution.txHash
+        ? await this.fulfillRequest(state, {
           status: "pending", txHash: state.execution.txHash,
           admission: "unknown", submitted: true, finalized: false
+        })
+        : await this.rejectRequest(state, {
+          name: "SubmissionInterruptedError",
+          message: "Wallet execution was interrupted before the transaction was prepared"
         });
-        if (options?.consume) await this.store.deleteRequestState(requestId);
-        return result;
-      }
-      return this.rejectRequest(state, {
-        name: "SubmissionInterruptedError",
-        message: "Wallet execution was interrupted before the transaction was prepared"
-      });
     }
 
     if (state.status === "pending") {
@@ -4726,10 +4740,6 @@ export class WalletController {
         status: "pending",
         approvalId: state.approvalId
       };
-    }
-
-    if (options?.consume) {
-      await this.store.deleteRequestState(requestId);
     }
 
     if (state.status === "fulfilled") {
@@ -4788,29 +4798,32 @@ export class WalletController {
     finally { release(); }
   }
 
+  private async claimApproval(approvalId: string) {
+    if (this.store.claimApprovalExecution) {
+      return this.store.claimApprovalExecution(approvalId, this.now());
+    }
+    const approval = await this.store.loadApprovalState(approvalId);
+    if (!approval) return null;
+    const request = await this.store.loadRequestState(approval.requestId);
+    if (!request) {
+      await this.store.deleteApprovalState(approval.id);
+      throw new Error("approval request is no longer active");
+    }
+    if (!isAwaitingApproval(request, approvalId, approval.record.origin)) return null;
+    const executing = { ...request, execution: { startedAt: this.now() } };
+    await this.store.saveRequestState(executing);
+    await this.store.deleteApprovalState(approvalId);
+    return { approval, request: executing };
+  }
+
   private async resolveClaimedApproval(
     approvalId: string,
     approved: boolean,
     options?: { trust?: boolean | XianDappPolicyArgumentScope }
   ): Promise<null> {
-    const claimed = await this.store.claimApprovalExecution?.(approvalId, this.now());
-    if (this.store.claimApprovalExecution && !claimed) return null;
-    const approval = claimed?.approval ?? await this.store.loadApprovalState(approvalId);
-    if (!approval) {
-      return null;
-    }
-    const requestState = claimed?.request ?? await this.store.loadRequestState(approval.requestId);
-    if (!requestState) {
-      await this.store.deleteApprovalState(approval.id);
-      throw new Error("approval request is no longer active");
-    }
-
-    if (!claimed) {
-      if (requestState.status !== "pending" || requestState.execution) return null;
-      requestState.execution = { startedAt: this.now() };
-      await this.store.saveRequestState(requestState);
-      await this.store.deleteApprovalState(approvalId);
-    }
+    const claimed = await this.claimApproval(approvalId);
+    if (!claimed) return null;
+    const { approval, request: requestState } = claimed;
 
     if (!approved) {
       await this.rejectRequest(
@@ -4828,21 +4841,18 @@ export class WalletController {
         approval
       );
       await this.fulfillRequest(requestState, result);
-      const trustScope = normalizeApprovalTrustScope(options?.trust);
-      if (trustScope) {
-        const policy = await this.createTrustedDappPolicyForApproval(
-          approval,
-          trustScope
-        );
-        if (policy) {
-          await this.upsertTrustedDappPolicy(policy);
-        }
-      }
-      return null;
     } catch (error) {
       await this.rejectRequest(requestState, error);
       return null;
     }
+
+    // The optional rule applies to future calls. Never replace a fulfilled
+    // request with a rejection if the wallet cannot remember that rule.
+    const trustScope = normalizeApprovalTrustScope(options?.trust);
+    if (trustScope) {
+      await this.rememberApprovalPolicy(approval, trustScope).catch(() => undefined);
+    }
+    return null;
   }
 
   async dismissApproval(

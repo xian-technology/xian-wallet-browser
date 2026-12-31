@@ -8,6 +8,11 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- A site gets the transaction result even when the wallet cannot save a
+  trust rule or its usage count after sending.
+- Concurrent retries of a pending site request open one approval. A restart
+  skips orphaned reviews and clears interrupted requests after the site
+  collects the error.
 - Private payment details in Activity keep only public facts, including
   on older local records and failed indexed allowances.
 - **Activity** distinguishes an unavailable index from an empty account
