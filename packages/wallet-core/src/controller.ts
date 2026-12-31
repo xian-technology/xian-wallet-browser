@@ -3081,15 +3081,20 @@ export class WalletController {
     requestState: StoredProviderRequest,
     result: unknown
   ): Promise<ProviderRequestStatusResult> {
-    const nextState: StoredProviderRequest = {
-      ...requestState,
-      execution: (await this.store.loadRequestState(requestState.requestId))?.execution,
-      updatedAt: this.now(),
-      status: "fulfilled",
-      result,
-      error: undefined
-    };
-    await this.store.saveRequestState(nextState);
+    try {
+      await this.store.saveRequestState({
+        ...requestState,
+        execution: (await this.store.loadRequestState(requestState.requestId))?.execution,
+        updatedAt: this.now(),
+        status: "fulfilled",
+        result,
+        error: undefined
+      });
+    } catch (error) {
+      // The prepared hash is already durable. A poll can recover it as pending.
+      // Writing a rejection here would turn a storage outage into a second payment.
+      if (!isRecord(result) || !result.submitted || !result.txHash) throw error;
+    }
     const waiter = this.requestWaiters.get(requestState.requestId);
     if (waiter) {
       this.requestWaiters.delete(requestState.requestId);
@@ -3261,14 +3266,21 @@ export class WalletController {
         await this.store.saveApprovalState(approval);
         await this.store.saveRequestState(pending);
       }
-      await this.options.onApprovalRequested?.(record.id, view);
-      return {
-        status: "pending",
-        approvalId: record.id
-      };
     } catch (error) {
       await this.store.deleteApprovalState(record.id);
       await this.store.deleteRequestState(requestState.requestId);
+      throw error;
+    }
+    try {
+      await this.options.onApprovalRequested?.(record.id, view);
+      return { status: "pending", approvalId: record.id };
+    } catch (error) {
+      // A side panel can answer before the separate review window finishes opening.
+      // Only remove a request if we won the claim against that answer.
+      if (!await this.dismissApproval(record.id, error)) {
+        return this.repeatedRequestResult(pending, pending.origin);
+      }
+      await this.store.deleteRequestState(pending.requestId);
       throw error;
     }
   }
@@ -4881,16 +4893,18 @@ export class WalletController {
     request: XianProviderRequest
   ): Promise<unknown> {
     const requestId = this.createId();
-    const start = await this.startProviderRequest(requestId, origin, request);
-    if (start.status === "fulfilled") {
-      return start.result;
-    }
-    if (start.status === "rejected") {
-      throw hydrateError(start.error);
-    }
-
+    // Review callbacks may resolve or reject the request before start returns.
     return new Promise<unknown>((resolve, reject) => {
       this.requestWaiters.set(requestId, { resolve, reject });
+      void this.startProviderRequest(requestId, origin, request).then(start => {
+        if (start.status === "pending") return;
+        this.requestWaiters.delete(requestId);
+        if (start.status === "fulfilled") resolve(start.result);
+        else reject(hydrateError(start.error));
+      }).catch(error => {
+        this.requestWaiters.delete(requestId);
+        reject(error);
+      });
     });
   }
 }

@@ -28,6 +28,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - **Max** can send XIAN when more than half the balance is needed for the fee.
 - **Current network** lines up the status and chain ID in one column. The
   setup and edit forms now use the same **Chain ID** label.
+- A site receives the result of an approved request even when the wallet
+  cannot save its final status. If the review window fails to open, the
+  site gets an error instead of waiting.
 
 ## 0.9.0 - 2026-12-30
 

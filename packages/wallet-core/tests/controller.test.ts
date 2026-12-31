@@ -3719,6 +3719,68 @@ describe("sender-bound calls", () => {
 });
 
 describe("approval execution recovery", () => {
+  it.each(["read", "write"])("keeps a broadcast recoverable when the final answer %s fails", async failure => {
+    const { controller, client, store, options } = await pendingSendApproval();
+    const send = client.sendTx!;
+    client.sendTx = vi.fn(async request => {
+      await request.onPreparedTransaction!({ txHash: "TX", json: "signed-json", rpcHex: "hex" });
+      const result = await send(request);
+      const operation = failure === "read" ? "loadRequestState" : "saveRequestState";
+      vi.spyOn(store, operation).mockRejectedValueOnce(new Error("storage unavailable"));
+      return result;
+    });
+
+    await controller.resolveApproval("send", true);
+
+    const restarted = new WalletController(options);
+    expect(await restarted.getProviderRequestStatus("send-request")).toMatchObject({
+      status: "fulfilled", result: { txHash: "TX", submitted: true }
+    });
+    expect(client.sendTx).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the result when a window fails to attach after approval", async () => {
+    const { controller, client, store, options } = await pendingSendApproval();
+    options.createId.mockReturnValue("inline");
+    options.onApprovalRequested.mockImplementationOnce(async () => {
+      await controller.resolveApproval("inline", true);
+      throw new Error("review window closed");
+    });
+
+    const request = store.currentRequests()["send-request"].request;
+    const start = await controller.startProviderRequest("inline-request", ORIGIN, request);
+    expect(start).toMatchObject({ status: "fulfilled", result: { txHash: "TX" } });
+    expect(await controller.getProviderRequestStatus("inline-request")).toMatchObject({ status: "fulfilled" });
+    expect(client.sendTx).toHaveBeenCalledTimes(1);
+  });
+
+  it("cleans up a review when its window never opens", async () => {
+    const { controller, client, store, options } = await pendingSendApproval();
+    options.createId.mockReturnValue("inline");
+    options.onApprovalRequested.mockRejectedValueOnce(new Error("cannot open window"));
+    const request = store.currentRequests()["send-request"].request;
+
+    expect(await controller.startProviderRequest("inline-request", ORIGIN, request)).toMatchObject({
+      status: "rejected", error: { message: "cannot open window" }
+    });
+    expect(await controller.getProviderRequestStatus("inline-request")).toEqual({ status: "not_found" });
+    expect(await store.loadApprovalState("inline")).toBeNull();
+    expect(client.sendTx).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("delivers an inline decision (%s) before the approval handler returns", async approved => {
+    const { controller, store, options } = await pendingSendApproval();
+    options.createId.mockReturnValueOnce("inline-request").mockReturnValueOnce("inline");
+    options.onApprovalRequested.mockImplementationOnce(async () => {
+      await controller.resolveApproval("inline", approved);
+    });
+    const answer = vi.fn();
+    const request = store.currentRequests()["send-request"].request;
+    void controller.handleProviderRequest(ORIGIN, request).then(answer, answer);
+    await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+    expect(answer).toHaveBeenCalledWith(approved ? expect.objectContaining({ txHash: "TX" }) : expect.any(Error));
+  });
+
   it("returns observed admission to a dapp when an approved call's receipt is delayed", async () => {
     const { controller, client, options } = await pendingSendApproval(undefined, {
       waitForTx: true, timeoutMs: 200, pollIntervalMs: 50
