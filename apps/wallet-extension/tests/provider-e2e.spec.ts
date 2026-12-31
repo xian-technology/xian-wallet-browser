@@ -53,6 +53,14 @@ async function readProviderEventLog(
   );
 }
 
+async function expectLatestChainChange(page: Page, chainId: string): Promise<void> {
+  // Switching networks can also change the address, emitting accountsChanged next.
+  await expect.poll(async () => {
+    const events = await readProviderEventLog(page);
+    return events.filter(({ event }) => event === "chainChanged").at(-1)?.args;
+  }).toEqual([chainId]);
+}
+
 async function setUnlockedSessionExpiry(
   page: Page,
   expiresAt: number
@@ -1721,12 +1729,7 @@ test("requires connected-origin approval before switching the wallet chain", asy
       status: "fulfilled",
       result: null
     });
-    await expect
-      .poll(async () => (await readProviderEventLog(dappPage)).at(-1))
-      .toEqual({
-        event: "chainChanged",
-        args: [testRpc.chainId]
-      });
+    await expectLatestChainChange(dappPage, testRpc.chainId);
   } finally {
     await cleanupExtension(context, userDataDir);
     await dapp.close();
@@ -1892,15 +1895,7 @@ test("pushes chainChanged events to connected pages when the active network pres
       presetId: "testnet-preset"
     });
 
-    await expect
-      .poll(async () => {
-        const events = await readProviderEventLog(dappPage);
-        return events.at(-1);
-      })
-      .toEqual({
-        event: "chainChanged",
-        args: [testRpc.chainId]
-      });
+    await expectLatestChainChange(dappPage, testRpc.chainId);
 
     await startInjectedProviderRequest(dappPage, "chain-id", {
       method: "xian_chainId"
