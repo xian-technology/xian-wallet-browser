@@ -22,6 +22,7 @@ import {
   type WalletAssetBalanceRuntimeResult,
   type WalletCreateRuntimeResult,
   type WalletDexSnapshotRuntimeResult,
+  type WalletSendDirectTransactionRuntimeMessage,
   type WalletActivityChangedRuntimeMessage
 } from "../shared/messages";
 import { loadCurrency, saveCurrency } from "../shared/currency";
@@ -37,7 +38,8 @@ import {
   parseArguments,
   parseManualChi,
   parseRuntimeNumberInput,
-  type RuntimeArgType
+  type RuntimeArgType,
+  type RuntimeNumeric
 } from "../runtime-input";
 import { activityNetworkKey as activityKey, normalizedActivityTxHash } from "../shared/activity";
 import {
@@ -190,7 +192,8 @@ import {
 import {
   NATIVE_TOKEN_CONTRACT,
   estimateSpend,
-  nativeShortfallMessage
+  nativeShortfallMessage,
+  type NativeSpendShortfall
 } from "./native-fee";
 import { hasIndexedActivityTx, isLocalUnindexedTx, mergeActivityTxs } from "./activity";
 import {
@@ -276,7 +279,7 @@ let simpleAmount = "";
 /** What Max filled in. As long as this is what is asked for, the fee may come out of it. */
 let filledByMax = { token: "", amount: "" };
 let simpleReviewLoading = false;
-let simpleReviewRequestId = 0;
+let sendReviewRequestId = 0;
 
 // Contacts
 let contacts: Contact[] = [];
@@ -328,6 +331,11 @@ let tradeKwargsForReview: Record<string, unknown> | null = null;
 let tradeReviewedContext: ApprovalContext | null = null;
 let tradeApprovalNotice: string | null = null;
 
+function cancelSendReview(): void {
+  sendReviewRequestId++;
+  simpleReviewLoading = false;
+}
+
 function resetSendState(): void {
   sendMode = "simple";
   sendStep = "draft";
@@ -335,8 +343,7 @@ function resetSendState(): void {
   simpleTo = "";
   simpleRecipient = null;
   simpleAmount = "";
-  simpleReviewLoading = false;
-  simpleReviewRequestId++;
+  cancelSendReview();
   sendContract = "";
   sendFunction = "";
   sendArgs = [];
@@ -1034,6 +1041,7 @@ async function withErrorFlash<T>(action: () => Promise<T>): Promise<T | undefine
 /* ── State setters ─────────────────────────────────────────── */
 
 function setActiveTab(tab: PopupTab): void {
+  if (activeTab === "send" && tab !== "send") cancelSendReview();
   activeTab = tab;
   overlay = null;
   selectedAsset = null;
@@ -2355,125 +2363,138 @@ function renderSimpleSend(state: PopupRuntimeState): string {
   `;
 }
 
+function latestSendState(state: PopupRuntimeState): PopupRuntimeState {
+  return currentState?.unlocked ? currentState : state;
+}
+
+function transferAmount(state: PopupRuntimeState): RuntimeNumeric | null {
+  simpleTo = normalizeXianRecipient(simpleTo);
+  const amount = parseRuntimeNumberInput(simpleAmount);
+  if (!simpleTo) {
+    setFlash("Enter a name or an address.", "warning");
+  } else if (/^xmi1:/i.test(simpleTo)) {
+    setFlash(simpleToken === "currency"
+      ? "This is a private XIAN invoice. Choose Send privately to pay it."
+      : "This invoice is for native XIAN. Select XIAN to send privately.", "warning");
+  } else if (amount == null || !isPositiveRuntimeAmount(amount)) {
+    setFlash(amountHint(simpleAmount), "warning");
+  } else {
+    return amount;
+  }
+  render(state);
+  return null;
+}
+
+async function transferRecipient(
+  requestId: number, state: PopupRuntimeState, confirmedUnrecognized?: boolean
+): Promise<NamedAccount | null> {
+  const typed = simpleTo;
+  const recipient = await sendRuntimeMessage<NamedAccount | null>({ type: "wallet_lookup_account", text: typed })
+    ?? { account: typed, name: null, image: null };
+  if (requestId !== sendReviewRequestId) return null;
+  if (recipient.account === state.publicKey) {
+    setFlash("You can't send tokens to your own address.", "warning");
+  } else if (!confirmedUnrecognized && !isRecognizedXianRecipient(recipient.account)) {
+    overlay = { kind: "recipient", recipient: typed };
+  } else {
+    return recipient;
+  }
+  simpleReviewLoading = false;
+  render(latestSendState(state));
+  return null;
+}
+
+function estimateTransfer(state: PopupRuntimeState, to: string, amount: RuntimeNumeric) {
+  const contract = simpleToken;
+  return estimateSpend({
+    balance: contract === NATIVE_TOKEN_CONTRACT ? state.assetBalances[NATIVE_TOKEN_CONTRACT] : null,
+    amount: runtimeNumericText(amount),
+    estimate: (value) => sendRuntimeMessage<{ estimated: number; supply: number }>({
+      type: "wallet_estimate_transaction",
+      contract,
+      function: "transfer",
+      kwargs: { to, amount: parseRuntimeNumberInput(value) }
+    }),
+    chiRate: sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" })
+  });
+}
+
+function beginSendReview() {
+  const requestId = ++sendReviewRequestId;
+  return {
+    requestId,
+    cancelled: async () => (await reconcileLockedState()) || requestId !== sendReviewRequestId
+  };
+}
+
+function transferTimeout(requestId: number, state: PopupRuntimeState) {
+  return setTimeout(() => {
+    if (requestId !== sendReviewRequestId) return;
+    cancelSendReview();
+    setFlash("Estimation timed out. Try again.", "warning");
+    render(state);
+  }, 15000);
+}
+
 async function reviewSimpleSend(
   state: PopupRuntimeState,
   options: { confirmedUnrecognized?: boolean } = {}
 ): Promise<void> {
-  if (simpleReviewLoading) {
-    return;
-  }
-  if (await reconcileLockedState()) {
-    return;
-  }
-  const activeState = currentState?.unlocked ? currentState : state;
-  simpleTo = normalizeXianRecipient(simpleTo);
-  if (!simpleTo) {
-    setFlash("Enter a name or an address.", "warning");
-    render(activeState);
-    return;
-  }
-  if (/^xmi1:/i.test(simpleTo)) {
-    setFlash(simpleToken === "currency"
-      ? "This is a private XIAN invoice. Choose Send privately to pay it."
-      : "This invoice is for native XIAN. Select XIAN to send privately.", "warning");
-    render(activeState);
-    return;
-  }
-  const amount = parseRuntimeNumberInput(simpleAmount);
-  if (amount == null || !isPositiveRuntimeAmount(amount)) {
-    setFlash(amountHint(simpleAmount), "warning");
-    render(activeState);
-    return;
-  }
-
-  sendContract = simpleToken;
-  sendFunction = "transfer";
-  sendReviewedContext = signingContextForPopup(activeState);
-  sendEstimateMode = true;
+  if (simpleReviewLoading) return;
+  const review = beginSendReview();
+  if (await review.cancelled()) return;
+  const activeState = latestSendState(state);
+  const amount = transferAmount(activeState);
+  if (amount === null) return;
   simpleReviewLoading = true;
-  const requestId = ++simpleReviewRequestId;
   clearFlash();
   render(activeState);
 
-  const timeout = setTimeout(() => {
-    if (requestId !== simpleReviewRequestId) {
-      return;
-    }
-    simpleReviewRequestId++;
-    simpleReviewLoading = false;
-    setFlash("Estimation timed out. Try again.", "warning");
-    render(activeState);
-  }, 15000);
-
-  const typed = simpleTo;
+  const timeout = transferTimeout(review.requestId, activeState);
   try {
-    const recipient = await sendRuntimeMessage<NamedAccount | null>({ type: "wallet_lookup_account", text: typed })
-      ?? { account: typed, name: null, image: null };
-    if (requestId !== simpleReviewRequestId) {
-      return;
-    }
-    const isOwn = recipient.account === activeState.publicKey;
-    if (isOwn || (!options.confirmedUnrecognized && !isRecognizedXianRecipient(recipient.account))) {
-      clearTimeout(timeout);
-      simpleReviewLoading = false;
-      if (isOwn) {
-        setFlash("You can't send tokens to your own address.", "warning");
-      } else {
-        overlay = { kind: "recipient", recipient: typed };
-      }
-      render(currentState?.unlocked ? currentState : activeState);
-      return;
-    }
-    simpleRecipient = recipient;
-    sendParsedKwargs = { to: recipient.account, amount };
-
-    const spend = await estimateSpend({
-      balance: simpleToken === NATIVE_TOKEN_CONTRACT ? activeState.assetBalances[NATIVE_TOKEN_CONTRACT] : null,
-      amount: runtimeNumericText(amount),
-      estimate: (value) => sendRuntimeMessage<{ estimated: number; supply: number }>({
-        type: "wallet_estimate_transaction",
-        contract: simpleToken,
-        function: "transfer",
-        kwargs: { to: recipient.account, amount: parseRuntimeNumberInput(value) }
-      }),
-      chiRate: sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" })
-    });
-    if (requestId !== simpleReviewRequestId) {
-      return;
-    }
-    if (await reconcileLockedState()) {
-      clearTimeout(timeout);
-      simpleReviewLoading = false;
-      return;
-    }
-    clearTimeout(timeout);
-    simpleReviewLoading = false;
-    const { shortfall } = spend;
-    if (shortfall && shortfall.max !== "0" && isMax(simpleToken, simpleAmount)) {
-      simpleAmount = shortfall.max;
-      return await reviewSimpleSend(activeState, options);
-    }
-    if (shortfall) {
-      setFlash(nativeShortfallMessage(shortfall), "warning");
-      render(currentState?.unlocked ? currentState : activeState);
-      return;
-    }
-    sendEstimate = spend.estimate;
-    sendChiRate = spend.chiRate;
-    sendStep = "review";
-    render(currentState?.unlocked ? currentState : activeState);
+    await prepareTransfer(review, activeState, amount, options);
   } catch (error) {
-    if (requestId !== simpleReviewRequestId) {
-      return;
-    }
-    clearTimeout(timeout);
+    if (await review.cancelled()) return;
     simpleReviewLoading = false;
-    if (await reconcileLockedState()) {
-      return;
-    }
     setFlash(formatError(error), "danger");
-    render(currentState?.unlocked ? currentState : activeState);
+    render(latestSendState(activeState));
+  } finally {
+    clearTimeout(timeout);
   }
+}
+
+async function prepareTransfer(
+  review: ReturnType<typeof beginSendReview>, state: PopupRuntimeState, amount: RuntimeNumeric,
+  options: { confirmedUnrecognized?: boolean }
+): Promise<void> {
+  const recipient = await transferRecipient(review.requestId, state, options.confirmedUnrecognized);
+  if (!recipient || review.requestId !== sendReviewRequestId) return;
+  const spend = await estimateTransfer(state, recipient.account, amount);
+  if (await review.cancelled()) return;
+  simpleReviewLoading = false;
+  if (spend.shortfall) return reviewShortfall(state, spend.shortfall, options);
+  sendContract = simpleToken;
+  sendFunction = "transfer";
+  sendReviewedContext = signingContextForPopup(state);
+  sendEstimateMode = true;
+  simpleRecipient = recipient;
+  sendParsedKwargs = { to: recipient.account, amount };
+  sendEstimate = spend.estimate;
+  sendChiRate = spend.chiRate;
+  sendStep = "review";
+  render(latestSendState(state));
+}
+
+function reviewShortfall(
+  state: PopupRuntimeState, shortfall: NativeSpendShortfall,
+  options: { confirmedUnrecognized?: boolean }
+): Promise<void> | void {
+  if (shortfall.max !== "0" && isMax(simpleToken, simpleAmount)) {
+    simpleAmount = shortfall.max;
+    return reviewSimpleSend(state, options);
+  }
+  setFlash(nativeShortfallMessage(shortfall), "warning");
+  render(latestSendState(state));
 }
 
 function renderArgValueInput(arg: TxArg): string {
@@ -2555,7 +2576,7 @@ function renderChiMode(mode: "estimate" | "manual", label: string): string {
 
 function renderSendDraft(): string {
   return `
-    <div class="page">
+    <div class="page" data-contract-draft>
       ${renderPageHeader("Contract call", { "data-switch-simple": true })}
       <label>
         Contract
@@ -3702,15 +3723,21 @@ function bindTrade(state: PopupRuntimeState): void {
 
 /* ── Send ──────────────────────────────────────────────────── */
 
+function editTransfer(): void {
+  const wasLoading = simpleReviewLoading;
+  cancelSendReview();
+  if (wasLoading) renderKeepingInput();
+}
+
 function bindSimpleSend(state: PopupRuntimeState): void {
   // A review being prepared is for what the form said before.
+  root.querySelectorAll("#simple-to, #simple-amount").forEach((field) => field.addEventListener("input", editTransfer));
   const change = (apply: () => void) => {
-    simpleReviewRequestId++;
-    simpleReviewLoading = false;
+    cancelSendReview();
     captureSimpleSendFormState();
     apply();
     overlay = null;
-    render(currentState?.unlocked ? currentState : state);
+    render(latestSendState(state));
   };
   onClick("[data-toggle-token-picker]", () => openOverlay({ kind: "sendToken" }));
   onClick("[data-pick-token]", (row) => change(() => (simpleToken = row.dataset.pickToken!)));
@@ -3743,6 +3770,7 @@ function bindSimpleSend(state: PopupRuntimeState): void {
   });
   onClick("[data-switch-advanced]", () => change(() => (sendMode = "advanced")));
   onClick("[data-switch-simple]", () => {
+    cancelSendReview();
     captureSendFormState();
     sendMode = "simple";
     render(state);
@@ -3750,7 +3778,10 @@ function bindSimpleSend(state: PopupRuntimeState): void {
 }
 
 function bindContractCall(state: PopupRuntimeState): void {
-  if (activeTab === "send" && sendMode === "advanced" && sendStep === "draft" && sendContract.trim()) {
+  const form = root.querySelector("[data-contract-draft]");
+  if (!form) return;
+  form.addEventListener("input", cancelSendReview);
+  if (sendContract.trim()) {
     void Promise.resolve().then(() => loadContractMethodsForSend(sendContract, state));
   }
   root.querySelector("#send-contract")?.addEventListener("blur", () => {
@@ -3779,56 +3810,74 @@ function bindContractCall(state: PopupRuntimeState): void {
   onClick("[data-review-tx]", () => void reviewContractCall(state));
 }
 
-async function reviewContractCall(state: PopupRuntimeState): Promise<void> {
-  captureSendFormState();
-  if (await reconcileLockedState()) {
-    return;
+function contractCallDraft(state: PopupRuntimeState) {
+  if (!sendContract || !sendFunction) throw new Error("Contract and function are required.");
+  const manualChi = sendEstimateMode ? null : parseManualChi(sendManualChi);
+  if (!sendEstimateMode && manualChi === null) {
+    throw new Error("Enter a positive whole number for the chi limit.");
   }
-  const warn = (message: string) => {
-    setFlash(message, "warning");
-    render(state);
-  };
-  if (!sendContract || !sendFunction) {
-    return warn("Contract and function are required.");
-  }
-  try {
-    sendParsedKwargs = parseArguments(sendArgs);
-    sendReviewedContext = signingContextForPopup(state);
-  } catch (error) {
-    return warn(formatError(error));
-  }
-  reviewedManualChi = sendEstimateMode ? null : parseManualChi(sendManualChi);
-  if (!sendEstimateMode && reviewedManualChi === null) {
-    return warn("Enter a positive whole number for the chi limit.");
-  }
-
-  const estimate = sendRuntimeMessage<{ estimated: number; supply: number }>({
-    type: "wallet_estimate_transaction",
+  return {
     contract: sendContract,
     function: sendFunction,
-    kwargs: sendParsedKwargs
-  });
-  const chiRate = sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" });
+    kwargs: parseArguments(sendArgs),
+    context: signingContextForPopup(state),
+    manualChi
+  };
+}
+
+async function reviewContractCall(state: PopupRuntimeState): Promise<void> {
+  const { cancelled } = beginSendReview();
+  captureSendFormState();
+  if (await cancelled()) return;
+  let call;
   try {
-    if (sendEstimateMode) {
-      [sendEstimate, sendChiRate] = await Promise.all([estimate, chiRate]);
-    } else {
-      sendEstimate = null;
-      // Only to tell what the limit's unused chi costs: no simulation, no warning.
-      [sendManualEstimate, sendChiRate] = await Promise.all([estimate.catch(() => null), chiRate.catch(() => null)]);
-    }
-    if (await reconcileLockedState()) {
-      return;
-    }
-    sendStep = "review";
-    clearFlash();
+    call = contractCallDraft(state);
   } catch (error) {
-    if (await reconcileLockedState()) {
-      return;
-    }
+    setFlash(formatError(error), "warning");
+    render(state);
+    return;
+  }
+
+  try {
+    const [estimate, rate] = await estimateContractCall(call);
+    if (await cancelled()) return;
+    showCallReview(call, estimate, rate);
+  } catch (error) {
+    if (await cancelled()) return;
     setFlash(formatError(error), "danger");
   }
-  render(currentState?.unlocked ? currentState : state);
+  render(latestSendState(state));
+}
+
+function showCallReview(
+  call: ReturnType<typeof contractCallDraft>,
+  estimate: typeof sendEstimate,
+  rate: number | null
+): void {
+  sendContract = call.contract;
+  sendFunction = call.function;
+  sendParsedKwargs = call.kwargs;
+  sendReviewedContext = call.context;
+  reviewedManualChi = call.manualChi;
+  sendEstimate = call.manualChi === null ? estimate : null;
+  sendManualEstimate = call.manualChi === null ? null : estimate;
+  sendChiRate = rate;
+  sendStep = "review";
+  clearFlash();
+}
+
+function estimateContractCall(call: ReturnType<typeof contractCallDraft>) {
+  const estimate = sendRuntimeMessage<{ estimated: number; supply: number }>({
+    type: "wallet_estimate_transaction",
+    contract: call.contract,
+    function: call.function,
+    kwargs: call.kwargs
+  });
+  const chiRate = sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" });
+  // A manual limit only needs the estimate to warn about unused chi.
+  return call.manualChi === null
+    ? Promise.all([estimate, chiRate])
+    : Promise.all([estimate.catch(() => null), chiRate.catch(() => null)]);
 }
 
 function bindSendReview(state: PopupRuntimeState): void {
@@ -3861,46 +3910,49 @@ function reportFailedSend(state: PopupRuntimeState, error: unknown, resetForm: (
   setActiveTab("activity");
 }
 
-async function sendReviewedTransaction(state: PopupRuntimeState): Promise<void> {
+function reviewedTransaction(): WalletSendDirectTransactionRuntimeMessage | null {
   const chi = sendEstimate?.supply ?? reviewedManualChi;
-  if (!sendParsedKwargs || !sendReviewedContext || chi === null) {
-    return;
-  }
-  if ((await reconcileLockedState()) || sendStep !== "review") {
-    return;
-  }
+  if (!sendParsedKwargs || !sendReviewedContext || chi === null) return null;
+  return {
+    type: "wallet_send_direct_transaction",
+    reviewedContext: sendReviewedContext,
+    contract: sendContract,
+    function: sendFunction,
+    kwargs: sendParsedKwargs,
+    chi
+  };
+}
 
+async function sendReviewedTransaction(state: PopupRuntimeState): Promise<void> {
+  if ((await reconcileLockedState()) || sendStep !== "review") return;
+  const request = reviewedTransaction();
+  if (!request) return;
   sendStep = "sending";
   render(state);
 
   try {
-    const result = await sendRuntimeMessage<SendTransactionResult & Record<string, unknown>>({
-      type: "wallet_send_direct_transaction",
-      reviewedContext: sendReviewedContext,
-      contract: sendContract,
-      function: sendFunction,
-      kwargs: sendParsedKwargs,
-      chi
-    });
-    const notificationState = currentState?.unlocked ? currentState : state;
-    const { generation, sentFlashShown } = showSubmittedTransactionFlash(notificationState, result);
-
-    if (shouldCloseReview(result)) {
-      resetSendState();
-      activeTab = "home";
-    } else {
-      sendStep = "review";
-    }
-    void refresh();
-    render(currentState?.unlocked ? currentState : state);
-    scheduleTransactionStatusFlash(notificationState, result, generation, sentFlashShown ? 1600 : 0);
+    const result = await sendRuntimeMessage<SendTransactionResult & Record<string, unknown>>(request);
+    reportSentTransaction(state, result);
   } catch (error) {
     sendStep = "review";
-    if (await reconcileLockedState()) {
-      return;
-    }
-    reportFailedSend(currentState?.unlocked ? currentState : state, error, resetSendState);
+    if (await reconcileLockedState()) return;
+    reportFailedSend(latestSendState(state), error, resetSendState);
   }
+}
+
+function reportSentTransaction(state: PopupRuntimeState, result: SendTransactionResult & Record<string, unknown>): void {
+  const notificationState = latestSendState(state);
+  const { generation, sentFlashShown } = showSubmittedTransactionFlash(notificationState, result);
+
+  if (shouldCloseReview(result)) {
+    resetSendState();
+    activeTab = "home";
+  } else {
+    sendStep = "review";
+  }
+  void refresh();
+  render(latestSendState(state));
+  scheduleTransactionStatusFlash(notificationState, result, generation, sentFlashShown ? 1600 : 0);
 }
 
 /* ── Activity, apps and requests ───────────────────────────── */

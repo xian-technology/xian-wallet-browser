@@ -3,7 +3,7 @@ import { cleanupExtension, createWalletInPopup, launchExtension, openExtensionPa
 
 const TO = "ab".repeat(32);
 
-type HeldPage = { hold(): void; release(): void; releaseMethods(): void; xian: string };
+type HeldPage = { hold(): void; release(): void; releaseMethods(): void; releaseEstimate?(): void; xian: string };
 
 /**
  * What the popup asks about the DEX and the account's history is answered only
@@ -24,7 +24,17 @@ async function answerLate(popup: Page): Promise<void> {
     });
     const runtime = (window as never as { chrome: { runtime: { sendMessage(message: { type?: string }, answer: (response: unknown) => void): void } } }).chrome.runtime;
     const send = runtime.sendMessage.bind(runtime), load = window.fetch.bind(window);
+    let popupState: unknown;
     runtime.sendMessage = (message, answer) => {
+      if (message.type === "wallet_get_popup_state") {
+        if (page.releaseEstimate) return answer(popupState);
+        return send(message, (result) => { popupState = result; answer(result); });
+      }
+      if (message.type === "wallet_get_chi_rate") return answer({ ok: true, result: 500 });
+      if (message.type === "wallet_estimate_transaction") {
+        page.releaseEstimate = () => answer({ ok: true, result: { estimated: 300, supply: 302 } });
+        return;
+      }
       if (message.type === "wallet_get_contract_methods") return void methods.then(() => send(message, answer));
       if (message.type !== "wallet_get_dex_snapshot") return send(message, answer);
       void released.then(() => answer({
@@ -107,7 +117,33 @@ test("keeps what is typed while the wallet still loads", async () => {
       await popup.locator(".arg-value").fill("typed early");
       await releaseAndRedraw(popup, ".arg-value");
       await expect(popup.locator(".arg-value")).toHaveValue("typed early");
+      await popup.locator("[data-review-tx]").click();
+      await popup.waitForFunction(() => !!(window as never as HeldPage).releaseEstimate);
+      await popup.locator("#send-chi").fill("600");
+      await popup.evaluate(() => (window as never as HeldPage).releaseEstimate!());
+      await expect(popup.locator("#send-chi")).toHaveValue("600", { timeout: 3000 });
+      await popup.evaluate(() => { delete (window as never as HeldPage).releaseEstimate; });
+      await popup.locator("[data-review-tx]").click();
+      await popup.waitForFunction(() => !!(window as never as HeldPage).releaseEstimate);
       await popup.locator("[data-switch-simple]").click();
+      await popup.locator("#simple-amount").fill("3.4");
+      await popup.evaluate(() => (window as never as HeldPage).releaseEstimate!());
+      await expect(popup.locator("#simple-amount")).toHaveValue("3.4", { timeout: 3000 });
+      await expect(popup.locator("[data-send-tx]")).toHaveCount(0);
+      await popup.locator("[data-back-home]").click();
+    });
+
+    await test.step("a change to the transfer while its fee is being estimated", async () => {
+      await popup.evaluate(() => { delete (window as never as HeldPage).releaseEstimate; });
+      await popup.locator("[data-go-send]").click();
+      await popup.locator("#simple-to").fill(TO);
+      await popup.locator("#simple-amount").fill("0.1");
+      await popup.locator("[data-review-simple]").click();
+      await popup.waitForFunction(() => !!(window as never as HeldPage).releaseEstimate);
+      await popup.locator("#simple-amount").fill("0.2");
+      await popup.evaluate(() => (window as never as HeldPage).releaseEstimate!());
+      await expect(popup.locator("#simple-amount")).toHaveValue("0.2", { timeout: 3000 });
+      await expect(popup.locator("[data-review-simple]")).toBeEnabled({ timeout: 3000 });
       await popup.locator("[data-back-home]").click();
     });
 

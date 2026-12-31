@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- A late fee estimate no longer opens an outdated review after you edit a
+  transfer or contract call, or switch between the two.
 - A manual chi limit in a contract call must be a positive whole number.
   The wallet signs the limit shown in the review. Previously, entering
   `5e4` showed 50,000 but sent a limit of 5.
