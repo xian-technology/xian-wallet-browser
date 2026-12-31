@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { indexedActivityRows } from "./activity";
 import { activityDay, activitySubtitle, renderActivityList, renderTxDetail } from "./activity-view";
 import { formatTxArgValue, type ActivityTx } from "./tx-classify";
 
@@ -116,6 +117,25 @@ describe("renderTxDetail", () => {
     const pool = tx({ contract: "con_native_shielded_pool", function: "pay", success: false, result: "secret detail" });
     expect(renderTxDetail(pool, undefined)).toContain("private pool transaction failed");
     expect(renderTxDetail(pool, undefined)).not.toContain("secret detail");
+  });
+
+  it("only shows public facts on indexed private approvals and failed payments", () => {
+    const pool = "con_native_shielded_pool";
+    const rows = indexedActivityRows([
+      tx({
+        function: "approve", success: false, result: "sensitive message",
+        payload: JSON.stringify({ kwargs: { to: pool, amount: 12, extra: "sensitive memo" } })
+      }),
+      tx({
+        contract: pool, function: "pay", success: false, result: "sensitive failure",
+        payload: { kwargs: { record: "sensitive record", extra: "sensitive data" } }
+      })
+    ]);
+    const allowance = renderTxDetail(rows[0]!, undefined);
+    const payment = renderTxDetail(rows[1]!, undefined);
+    expect(allowance).toContain("12 XIAN");
+    expect(payment).toContain("private pool transaction failed");
+    expect(allowance + payment).not.toContain("sensitive");
   });
 
   it("covers every kind of transaction", () => {

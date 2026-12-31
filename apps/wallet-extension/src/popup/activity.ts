@@ -1,10 +1,9 @@
-import type { ActivityTx } from "./tx-classify";
-import { isActivityRecord, normalizedActivityTxHash } from "../shared/activity";
+import { isActivityRecord, normalizedActivityTxHash, publicActivity, type ActivityTx } from "../shared/activity";
 
 /** Only a valid empty result means the account has no indexed transactions. */
 export function indexedActivityRows(value: unknown): ActivityTx[] {
   const rows = value && typeof value === "object" && "items" in value ? value.items : value;
-  if (Array.isArray(rows) && rows.every(isActivityRecord)) return rows;
+  if (Array.isArray(rows) && rows.every(isActivityRecord)) return rows.map(publicActivity);
   throw new Error("Activity is unavailable on this network.");
 }
 

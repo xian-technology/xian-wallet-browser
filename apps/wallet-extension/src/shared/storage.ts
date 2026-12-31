@@ -15,11 +15,10 @@ import {
   type WalletAssetNetworkState,
   type WalletAssetNetworkStates,
   type WalletConnectedDappMetadata,
-  type WalletNetworkPreset,
-  type WalletTransactionActivity
+  type WalletNetworkPreset
 } from "@xian-tech/wallet-core";
 import type { XianDappPolicy } from "@xian-tech/provider";
-import { accountStorageKey, isActivityRecord, normalizedActivityTxHash } from "./activity";
+import { accountStorageKey, isActivityRecord, normalizedActivityTxHash, publicActivity, type ActivityTx } from "./activity";
 
 import {
   DEFAULT_AUTO_LOCK,
@@ -884,36 +883,7 @@ export async function saveDexAvailability(
 const LOCAL_ACTIVITY_STORAGE_KEY = "xianWalletLocalActivity";
 const MAX_LOCAL_ACTIVITY_PER_NETWORK = 50;
 
-export interface StoredLocalActivityTx {
-  chainUnknown?: boolean;
-  tx_hash: string;
-  sender: string;
-  contract: string;
-  function: string;
-  success: boolean;
-  created_at?: string | null;
-  block_height?: number | null;
-  block_hash?: string | null;
-  block_time?: string | number | null;
-  tx_index?: number | null;
-  nonce?: number | null;
-  status_code?: number | null;
-  chi_used?: number | null;
-  result?: unknown;
-  payload?: {
-    sender?: string;
-    nonce?: number;
-    contract?: string;
-    function?: string;
-    kwargs?: Record<string, unknown>;
-    [key: string]: unknown;
-  } | null;
-  kwargs?: Record<string, unknown>;
-  envelope?: unknown;
-  local?: boolean;
-  local_status?: WalletTransactionActivity["status"];
-}
-
+export type StoredLocalActivityTx = ActivityTx;
 type LocalActivityStore = Record<string, StoredLocalActivityTx[]>;
 
 function normalizeLocalActivityStore(value: unknown): LocalActivityStore {
@@ -923,7 +893,7 @@ function normalizeLocalActivityStore(value: unknown): LocalActivityStore {
   return Object.fromEntries(
     Object.entries(value).map(([networkKey, entries]) => [
       networkKey,
-      Array.isArray(entries) ? entries.filter(isActivityRecord) : []
+      Array.isArray(entries) ? entries.filter(isActivityRecord).map(publicActivity) : []
     ])
   );
 }
@@ -970,7 +940,7 @@ export function upsertLocalActivityTx(
     const previous = current.find(matches);
     const next = entry(previous);
     if (!next || (previous && localActivityRank(previous) > localActivityRank(next))) return;
-    store[networkKey] = [next, ...current.filter(item => !matches(item))].slice(0, MAX_LOCAL_ACTIVITY_PER_NETWORK);
+    store[networkKey] = [publicActivity(next), ...current.filter(item => !matches(item))].slice(0, MAX_LOCAL_ACTIVITY_PER_NETWORK);
     await saveLocalActivityStore(store);
   });
 }

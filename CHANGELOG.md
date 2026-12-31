@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- Private payment details in Activity keep only public facts, including
+  on older local records and failed indexed allowances.
 - **Activity** distinguishes an unavailable index from an empty account
   and preserves non-English text in receipts. Transfers and swap reviews
   show all 30 decimal places when the amount needs them.

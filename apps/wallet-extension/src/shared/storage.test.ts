@@ -464,6 +464,26 @@ describe("wallet-extension storage", () => {
     expect(await loadLocalActivityTxs("local|http://node|alice")).toEqual([tx]);
   });
 
+  it("keeps earlier private entries visible but drops their raw details from the next saved journal", async () => {
+    const key = "local|http://node|alice";
+    const pending = {
+      tx_hash: "old", sender: "alice", contract: "con_native_shielded_pool", function: "pay",
+      success: false, local: true, local_status: "pending", created_at: "2026-01-03T00:00:00Z"
+    } satisfies StoredLocalActivityTx;
+    storage.xianWalletLocalActivity = {
+      [key]: [{
+        ...pending, payload: { kwargs: { record: "sensitive proof" } },
+        result: { message: "sensitive message" }, envelope: "sensitive transaction"
+      }]
+    };
+    const visible = await loadLocalActivityTxs(key + "|chain:a");
+    expect(visible).toMatchObject([{ ...pending, chainUnknown: true }]);
+    expect(JSON.stringify(visible)).not.toContain("sensitive");
+    await saveLocalActivityTx(key + "|chain:b", { ...pending, tx_hash: "new", contract: "con_other" });
+    expect(JSON.stringify(storage.xianWalletLocalActivity)).not.toContain("sensitive");
+    expect(await loadLocalActivityTxs(key)).toMatchObject([pending]);
+  });
+
   it("ignores local activity records without canonical tx_hash", async () => {
     storage.xianWalletLocalActivity = {
       "local|http://127.0.0.1:26657|sender": [
