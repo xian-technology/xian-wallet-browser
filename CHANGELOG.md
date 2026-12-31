@@ -6,6 +6,11 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+### Fixed
+
+- **Current network** lines up the status and chain ID in one column. The
+  setup and edit forms now use the same **Chain ID** label.
+
 ## 0.9.0 - 2026-12-30
 
 ### Added

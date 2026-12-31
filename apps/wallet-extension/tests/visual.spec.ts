@@ -149,6 +149,19 @@ test("captures popup and approval visuals for the wallet extension", async ({}, 
       path: testInfo.outputPath("popup-security.png"),
       fullPage: true
     });
+    await popup.getByRole("button", { name: /^Networks/ }).click();
+    const network = popup.locator("section").filter({ hasText: "Current network" });
+    const values = network.locator(".s-row-val");
+    await expect(values).toHaveCount(2);
+    const left = await values.evaluateAll(items => items.map(item => {
+      const text = document.createRange();
+      text.selectNodeContents(item);
+      return text.getBoundingClientRect().left;
+    }));
+    expect(left[0]).toBe(left[1]);
+    await network.screenshot({ path: testInfo.outputPath("current-network.png") });
+    await popup.getByRole("button", { name: "Edit Test network" }).click();
+    await expect(popup.getByLabel("Chain ID", { exact: true })).toHaveValue(node.chainId);
     await closeApprovalPages(context, approvalPage);
   } finally {
     await cleanupExtension(context, userDataDir);

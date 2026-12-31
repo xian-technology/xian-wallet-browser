@@ -149,7 +149,8 @@ export function renderNetworksPage(state: PopupRuntimeState): string {
       ${renderCard(
         "Current network",
         renderSummaryRow("Status", status.label) +
-          renderSummaryRow("Chain ID", state.chainId ?? "Unknown", { monospace: true })
+          renderSummaryRow("Chain ID", state.chainId ?? "Unknown", { monospace: true }),
+        "current-network"
       )}
     `
   );
@@ -168,7 +169,7 @@ export function renderNetworkForm(draft: NetworkDraft): string {
         <input id="network-rpc-url" class="mono" value="${escapeAttribute(draft.rpcUrl)}" required spellcheck="false" />
       </label>
       <label>
-        Expected chain ID
+        Chain ID
         <input id="network-chain-id" class="mono" value="${escapeAttribute(draft.chainId)}" placeholder="Optional, e.g. xian-local-1" spellcheck="false" />
       </label>
       <label>

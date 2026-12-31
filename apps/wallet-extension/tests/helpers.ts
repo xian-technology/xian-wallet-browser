@@ -225,7 +225,7 @@ export async function connect(popup: Page, node?: { url: string; chainId?: strin
     await popup.locator("#connect-rpc-url").fill(node.url);
     await popup.getByText("More settings").click();
     await popup.locator("#connect-name").fill("Test network");
-    await popup.locator("#connect-chain-id").fill(node.chainId ?? "");
+    await popup.getByLabel("Chain ID", { exact: true }).fill(node.chainId ?? "");
     await popup.locator("#connect-dashboard-url").fill(node.url);
     await popup.getByRole("button", { name: "Connect" }).click();
   }

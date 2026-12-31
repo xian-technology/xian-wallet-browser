@@ -188,7 +188,7 @@ export function renderConnectScreen(tried?: Pick<WalletNetworkPreset, "name" | "
             <input id="connect-name" ${filled(tried && tried.name !== nodeName(tried.rpcUrl) ? tried.name : "")} placeholder="How the wallet calls the network" />
           </label>
           <label>
-            Expected chain ID
+            Chain ID
             <input id="connect-chain-id" ${filled(tried?.chainId)} class="mono" placeholder="Optional" autocomplete="off" spellcheck="false" />
           </label>
           <label>

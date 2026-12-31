@@ -1011,6 +1011,15 @@ input:checked ~ .switch::after {
   font-size: 12.5px;
 }
 
+.current-network .s-row-key {
+  width: 5em;
+}
+
+.current-network .s-row-val {
+  flex: 1;
+  text-align: left;
+}
+
 .s-row-warning .s-row-val {
   color: var(--warning);
 }
