@@ -95,6 +95,19 @@ describe("estimateSpend", () => {
     await expect(ask(node(500), "5000")).resolves.toMatchObject({ shortfall: { max: "499.358" } });
   });
 
+  it("finds a spendable Max when even half the balance plus the fee would fail", async () => {
+    const estimate = node(1);
+    const { shortfall } = await ask(estimate, "1", "1");
+    expect(shortfall).toEqual({ fee: "0.64", max: "0.358" });
+    await expect(ask(estimate, shortfall!.max, "1")).resolves.toMatchObject({ shortfall: null });
+  });
+
+  it("does not simulate the same minimum amount twice when the fee cannot fit", async () => {
+    const estimate = node(0.00000002);
+    await expect(ask(estimate, "0.00000002", "0.00000002")).rejects.toThrow("Not enough coins to send.");
+    expect(estimate).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps the reason of a call that fails for another one", async () => {
     const refuses = async () => { throw new Error("Paused."); };
     await expect(ask(refuses, "500")).rejects.toThrow("Paused.");

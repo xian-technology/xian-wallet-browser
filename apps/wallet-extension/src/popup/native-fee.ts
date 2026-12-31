@@ -80,7 +80,7 @@ export interface SpendEstimate<E> {
 /**
  * Estimates a call that spends `amount`. `balance` is the XIAN balance when it
  * spends XIAN, else null. The node sets the fee aside before it simulates, so a
- * call that lacks only the fee fails there: half of what there is then tells the fee.
+ * call that lacks only the fee needs a smaller simulation to find the fee.
  */
 export async function estimateSpend<E extends { supply: number }>(input: {
   balance: string | null | undefined;
@@ -98,7 +98,13 @@ export async function estimateSpend<E extends { supply: number }>(input: {
   } catch (error) {
     const [wanted, held] = [unitsOf(amount), unitsOf(balance)];
     if (wanted == null || held == null) throw error;
-    const part = await spend(fixedText((wanted < held ? wanted : held) / 2n)).catch(() => null);
+    // Half usually gives a usable swap quote. If even that leaves too little
+    // for the fee, try the smallest amount Max can suggest.
+    const half = (wanted < held ? wanted : held) / 2n;
+    let part = await spend(fixedText(half)).catch(() => null);
+    if (!part && half > SUGGESTED_STEP) {
+      part = await spend(fixedText(SUGGESTED_STEP)).catch(() => null);
+    }
     if (!part?.shortfall) throw error;
     return part;
   }

@@ -8,6 +8,7 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ### Fixed
 
+- **Max** can send XIAN when more than half the balance is needed for the fee.
 - **Current network** lines up the status and chain ID in one column. The
   setup and edit forms now use the same **Chain ID** label.
 
