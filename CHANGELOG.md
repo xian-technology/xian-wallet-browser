@@ -13,7 +13,16 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
   it against the node before signing, even if the URL has stayed the same.
 - In `@xian-tech/wallet-core`, replace `WalletController.getChiRate()` with
   `getFeePolicy()`. The policy includes the fee mode, a decimal string for
-  the exact rate, and the per-transaction chi limit.
+  the exact rate, and the per-transaction chi limit. Custom network clients
+  should supply the new policy reader for estimates before simulation.
+- Handle the new `unconfigured` network status when a preset has no
+  expected chain ID. Ask the user to confirm the ID before signing.
+
+### Added
+
+- Apps using `@xian-tech/wallet-core` can display the estimated execution
+  fee separately from the XIAN balance needed for the full chi budget.
+  Fee policies preserve large rates across browser messages.
 
 ### Changed
 
