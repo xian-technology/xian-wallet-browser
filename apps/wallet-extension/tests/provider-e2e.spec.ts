@@ -844,10 +844,49 @@ test("refuses a direct send whose simulation fails, before signing", async () =>
   }
 });
 
+test("free Max sends the entire XIAN balance and respects the chain limit", async () => {
+  const rpc = await startMockRpcServer({
+    balances: { currency: "100" }, chiRate: 20, chiEstimate: 255, feeMode: "free_metered", maxTxChi: 256
+  });
+  const { popup, context, userDataDir } = await openDirectSend(rpc);
+  try {
+    await popup.locator("#simple-to").fill("b".repeat(64));
+    await popup.locator("[data-max-amount]").click();
+    await expect(popup.locator("#simple-amount")).toHaveValue("100");
+    await popup.getByRole("button", { name: "Review" }).click();
+    await expect(popup.getByText("255 (0 XIAN)")).toBeVisible();
+    await expect(popup.getByText("256 (0 XIAN)")).toBeVisible();
+    await popup.locator("[data-send-tx]").click();
+    await expect.poll(() => rpc.broadcastTransactions.length).toBe(1);
+    expect(rpc.broadcastTransactions[0]?.payload.chi_supplied).toBe(256);
+    expect(String(rpc.broadcastTransactions[0]?.payload.kwargs.amount)).toBe("100");
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
+test("Max never assumes a free network while the policy is unavailable", async () => {
+  const rpc = await startMockRpcServer({ balances: { currency: "100" }, chiEstimate: 255 });
+  const { popup, context, userDataDir } = await openDirectSend(rpc);
+  try {
+    await popup.locator("#simple-to").fill("b".repeat(64));
+    await popup.locator("[data-max-amount]").click();
+    await expect(popup.locator("#simple-amount")).toHaveValue("100");
+    await popup.getByRole("button", { name: "Review" }).click();
+    await expect(popup.locator(".flash-toast")).toContainText("Max needs the network fee policy");
+    await expect(popup.locator("[data-send-tx]")).toHaveCount(0);
+  } finally {
+    await cleanupExtension(context, userDataDir);
+    await rpc.close();
+  }
+});
+
 test("refuses a XIAN send that leaves no balance for the fee, and takes the fee out of Max", async () => {
   const rpc = await startMockRpcServer({
     chiRate: 20,
     chiEstimate: 255,
+    legacySimulation: true,
     balances: { currency: "100" }
   });
   const { popup, context, userDataDir } = await reviewDirectSend(rpc, "100");

@@ -9,7 +9,7 @@ test("activity distinguishes a missing index from an empty account and displays 
   try {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
     await createWalletInPopup(popup, "correct horse battery");
-    await sendRuntimeMessage(popup, { type: "wallet_update_settings", networkName: "Local", rpcUrl: node.url, dashboardUrl: node.url });
+    await sendRuntimeMessage(popup, { type: "wallet_update_settings", networkName: "Local", expectedChainId: node.chainId, rpcUrl: node.url, dashboardUrl: node.url });
     const encoded = (data: unknown) => ({ code: 0, value: Buffer.from(JSON.stringify(data)).toString("base64") });
     let response: object = { code: 1, log: "BDS not ready", value: "AA==" };
     await popup.route(/txs_by_sender/, route => route.fulfill({ json: { result: { response } } }));

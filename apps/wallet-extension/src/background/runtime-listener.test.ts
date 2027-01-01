@@ -24,7 +24,7 @@ const CONTROLLER_METHODS = [
   "exportWallet",
   "getApprovalView",
   "getAssetBalanceSnapshot",
-  "getChiRate",
+  "getFeePolicy",
   "lookupAccount",
   "getNameOffer",
   "getNames",
@@ -270,7 +270,7 @@ const CONTROLLER_PASSTHROUGH = {
     "estimateTransactionChi",
     [{ contract: "currency", function: "transfer", kwargs: { amount: 1 } }]
   ],
-  wallet_get_chi_rate: [{ type: "wallet_get_chi_rate" }, "getChiRate", []],
+  wallet_get_fee_policy: [{ type: "wallet_get_fee_policy" }, "getFeePolicy", []],
   wallet_lookup_account: [{ type: "wallet_lookup_account", text: "alice" }, "lookupAccount", ["alice"]],
   wallet_get_name_offer: [{ type: "wallet_get_name_offer" }, "getNameOffer", []],
   wallet_get_names: [{ type: "wallet_get_names", remembered: ["alice"] }, "getNames", [["alice"]]],

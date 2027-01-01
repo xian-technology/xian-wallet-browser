@@ -2,7 +2,7 @@ import {
   STAKING_TEXT, chooseStakeAmount, isStakeAllowed, requireStakingRoom, stakeAmountText, stakingActionCall, stakingCalls, stakingRefusal,
   type StakeAmountAction, type StakingAction, type StakingOverview
 } from "@xian-tech/client";
-import { signingContextForPopup } from "@xian-tech/wallet-core";
+import { signingContextForPopup, sdkFeePolicy, type WalletFeeEstimate, type WalletFeePolicy } from "@xian-tech/wallet-core";
 
 import { NATIVE_TOKEN_CONTRACT, nativeSpendShortfall } from "./native-fee";
 import { ROWS_AT_ONCE, type StakingModel, type StakingStep } from "./staking-view";
@@ -27,7 +27,7 @@ export type StakingHost = PageHost;
 export class StakingPage extends StepPage<StakingStep> {
   private overview: StakingOverview | null | undefined;
   private received: string | null | undefined;
-  private chiRate: number | null = null;
+  private feePolicy: WalletFeePolicy | null = null;
   private limit = ROWS_AT_ONCE;
   /** Whether the validator on the page was picked from the list of all. */
   private choosing = false;
@@ -39,7 +39,8 @@ export class StakingPage extends StepPage<StakingStep> {
   model(): StakingModel {
     return {
       balance: this.host.state().assetBalances[NATIVE_TOKEN_CONTRACT] ?? null,
-      chiRate: this.chiRate,
+      feePolicy: this.feePolicy && sdkFeePolicy(this.feePolicy),
+      chiRate: this.feePolicy?.txFeeMode === "paid_metered" ? BigInt(this.feePolicy.chiRate) : null,
       step: this.step,
       overview: this.overview,
       received: this.received,
@@ -52,7 +53,7 @@ export class StakingPage extends StepPage<StakingStep> {
   protected forget(): void {
     this.overview = undefined;
     this.received = undefined;
-    this.chiRate = null;
+    this.feePolicy = null;
     this.limit = ROWS_AT_ONCE;
     this.choosing = false;
   }
@@ -60,9 +61,9 @@ export class StakingPage extends StepPage<StakingStep> {
   protected async read(current: () => boolean): Promise<void> {
     try {
       const overview = await this.host.request<StakingOverview | null>({ type: "wallet_get_staking" });
-      const chiRate = await this.host.request<number | null>({ type: "wallet_get_chi_rate" });
+      const feePolicy = await this.host.request<WalletFeePolicy | null>({ type: "wallet_get_fee_policy" });
       if (!current()) return;
-      Object.assign(this, { overview, chiRate, error: null });
+      Object.assign(this, { overview, feePolicy, error: null });
     } catch (error) {
       if (!current()) return;
       this.error = messageOf(error);
@@ -183,7 +184,7 @@ export class StakingPage extends StepPage<StakingStep> {
     const from = this.step;
     await this.work(async (current) => {
       const context = signingContextForPopup(this.host.state());
-      let estimate: { estimated: number; supply: number };
+      let estimate: WalletFeeEstimate;
       try {
         estimate = await this.host.request({ type: "wallet_estimate_transaction", ...stakingActionCall(action) });
       } catch (error) {
@@ -194,8 +195,9 @@ export class StakingPage extends StepPage<StakingStep> {
         throw new Error(refusal);
       }
       if (!current()) return;
+      this.feePolicy = estimate.feePolicy;
       this.requireBalance(action, estimate.supply);
-      this.go({ at: "review", action, from, estimate, chiRate: this.chiRate, context });
+      this.go({ at: "review", action, from, estimate, context });
     });
   }
 
@@ -205,7 +207,7 @@ export class StakingPage extends StepPage<StakingStep> {
       requireStakingRoom(this.model(), action, chi);
       return;
     }
-    const shortfall = nativeSpendShortfall({ balance: this.model().balance, amount: "0", chi, chiRate: this.chiRate });
+    const shortfall = nativeSpendShortfall({ balance: this.model().balance, amount: "0", chi, feePolicy: this.feePolicy });
     if (shortfall) throw new Error(`Your balance does not cover the network fee of ${shortfall.fee} XIAN.`);
   }
 

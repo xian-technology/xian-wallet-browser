@@ -1,4 +1,4 @@
-import { formatNumber, unusedChiCost, unusedChiWarning } from "@xian-tech/wallet-core";
+import { type WalletFeePolicy, formatNumber, unusedChiCost, unusedChiWarning } from "@xian-tech/wallet-core";
 
 import { escapeHtml } from "../shared/format";
 
@@ -10,7 +10,7 @@ import { escapeHtml } from "../shared/format";
 export function renderUnusedChiBanner(input: {
   supplied: number;
   estimate: { estimated: number; supply: number } | null;
-  chiRate: number | null;
+  feePolicy: WalletFeePolicy | null;
 }): string {
   if (!input.estimate) {
     return "";
@@ -20,7 +20,7 @@ export function renderUnusedChiBanner(input: {
     estimated: input.estimate.estimated,
     margin: input.estimate.supply - input.estimate.estimated
   });
-  const warning = cost ? unusedChiWarning(cost, input.chiRate) : null;
+  const warning = cost ? unusedChiWarning(cost, input.feePolicy) : null;
   if (!cost || !warning) {
     return "";
   }

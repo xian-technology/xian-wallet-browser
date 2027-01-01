@@ -22,6 +22,8 @@ import {
 import { parseWatchedAsset } from "./watched-asset.js";
 import {
   chiToSupply,
+  MAX_TX_CHI,
+  type XianFeePolicy,
   createXianMessageSigningPayload,
   fixedValueText,
   prepareTransaction,
@@ -61,6 +63,7 @@ import {
 
 import { approvalKindFromMethod, buildApprovalView, isAwaitingApproval } from "./approvals.js";
 import { UNCOLLECTED_ANSWER_TTL_MS, assertRequestId, plainProviderRequest } from "./provider-request.js";
+import { readFeePolicy, walletFeeEstimate, type WalletFeeEstimate, type WalletFeePolicy } from "./fees.js";
 import { assertSimulationSucceeds } from "./simulation.js";
 import {
   DEFAULT_NETWORK_PRESETS,
@@ -192,7 +195,9 @@ function matchingReceipt(txHash: string | undefined, receipt?: TransactionReceip
     receipt.txHash?.toUpperCase() === txHash.toUpperCase();
 }
 
-function rejectedSubmission(result: TransactionSubmission): boolean {
+function rejectedSubmission(result: TransactionSubmission, prepared?: WalletActivityCall): boolean {
+  // A signed private payment without a definitive response still owns its nonce.
+  if (result.admission === "unknown" && prepared && isPrivatePaymentCall(prepared)) return false;
   return result.admission === "rejected" || !result.submitted;
 }
 
@@ -212,7 +217,7 @@ export interface WalletNetworkClient {
   getChainId(): Promise<string>;
   getNonce?(sender: string): Promise<number | bigint>;
   resetNonceReservation?(sender: string, chainId?: string): Promise<void>;
-  getChiRate?(): Promise<number | string | bigint | null>;
+  getFeePolicy?(): Promise<XianFeePolicy>;
   getState?(contract: string, variable: string, keys?: string[]): Promise<unknown>;
   call?(request: {
     sender: string;
@@ -352,12 +357,32 @@ function parseIntentNumber(
   throw new TypeError(`${fieldName} must be a non-negative integer`);
 }
 
+/** Local checks may be displayed verbatim. RPC errors must not carry a private record into a site or popup. */
+class PrivateCallIssue extends Error {}
+
+function callFailure(call: WalletActivityCall, error: unknown): never {
+  if (!isPrivatePaymentCall(call) || error instanceof PrivateCallIssue || error instanceof ProviderUnauthorizedError) throw error;
+  if (error instanceof ProviderChainMismatchError) {
+    throw new ProviderChainMismatchError("Verify the expected chain ID for this private transaction.");
+  }
+  throw Error("Could not verify this private transaction. Check its status before trying again.");
+}
+
+function verifyPrivateBudget(chi: number | bigint, cap: number): void {
+  try {
+    requirePrivatePaymentChi(Number(chi), cap);
+  } catch (error) {
+    // The SDK validates two numbers locally and never reads the node here.
+    throw new PrivateCallIssue(error instanceof Error ? error.message : "Invalid private transaction budget.");
+  }
+}
+
 function requirePrivateCallBudget(intent: Pick<XianTransactionIntent, "contract" | "function" | "kwargs"> & {
   chi?: unknown;
   chiSupplied?: unknown;
 }): void {
   if (intent.chi == null && intent.chiSupplied == null && isPrivatePaymentCall(intent)) {
-    throw Error("Supply an explicit fee budget for this private XIAN transaction.");
+    throw new PrivateCallIssue("Supply an explicit fee budget for this private XIAN transaction.");
   }
 }
 
@@ -379,29 +404,22 @@ function sendCallTarget(request: XianProviderRequest): SendCallTarget | null {
   return { firstParam, intent: intent as SendCallTarget["intent"] };
 }
 
-// A send-call without chi: the wallet estimates chi for it before review.
-function sendCallIntentWithoutChi(request: XianProviderRequest): SendCallTarget | null {
-  const target = sendCallTarget(request);
-  return target && target.intent.chi == null && target.intent.chiSupplied == null ? target : null;
-}
-
-// A send-call whose site chose the chi limit: the wallet simulates it so the
-// review can say what the unused chi costs.
-function sendCallIntentWithSiteChi(request: XianProviderRequest): SendCallTarget | null {
-  const target = sendCallTarget(request);
-  return target && typeof (target.intent.chiSupplied ?? target.intent.chi) === "number" ? target : null;
-}
-
-/** The chi to supply for a positive estimate, or null (none, or above the per-transaction limit). */
-function supplyFor(estimated: number, call: SendCallTarget["intent"]): number | null {
-  if (!Number.isFinite(estimated) || estimated <= 0) {
-    return null;
+/** Apply the margin only to automatically chosen budgets. */
+function quotedCall(
+  request: XianProviderRequest, target: SendCallTarget,
+  estimate: Awaited<ReturnType<WalletNetworkClient["estimateChi"]>> | null,
+  feePolicy: WalletFeePolicy | null
+) {
+  const { intent, firstParam } = target;
+  if (!estimate || (intent.chiSupplied ?? intent.chi) != null) {
+    return { request, feePolicy, estimatedChi: estimate?.estimated };
   }
-  try {
-    return chiToSupply(estimated, undefined, call);
-  } catch {
-    return null;
-  }
+  assertSimulationSucceeds(estimate.simulation);
+  const estimated = estimate.estimated;
+  if (!Number.isSafeInteger(estimated) || estimated <= 0) return { request, feePolicy };
+  if (!feePolicy && estimated > MAX_TX_CHI) return { request, feePolicy };
+  const chi = chiToSupply(estimated, feePolicy?.maxTxChi, intent);
+  return { request: withSendCallIntent(request, firstParam, { ...intent, chi }), feePolicy, estimatedChi: estimated };
 }
 
 function withSendCallIntent(
@@ -1163,7 +1181,7 @@ export class WalletController {
     const pin = state.privateProfiles?.find(p => p.network === state.activeNetworkId)?.pin;
     const preset = this.activeNetworkPreset(state);
     if (!pin || new URL(state.rpcUrl).href !== pin.rpc_url || preset.chainId !== pin.chain_id) {
-      throw Error("Verify the current private network profile.");
+      throw new PrivateCallIssue("Verify the current private network profile.");
     }
     const lease = JSON.stringify([
       this.sessionGeneration, state.privateContextRevision, this.accountContext(state), pin
@@ -1174,7 +1192,7 @@ export class WalletController {
   private async privateFeeCap(pin: Parameters<PrivateWalletPlatform["feeCap"]>[0]): Promise<number> {
     if (!this.options.privateEngine) throw Error("Private engine unavailable");
     return this.options.privateEngine.feeCap(pin).catch(() => {
-      throw Error("Could not verify the private fee limit with the validating node.");
+      throw new PrivateCallIssue("Could not verify the private fee limit with the validating node.");
     });
   }
 
@@ -1238,7 +1256,9 @@ export class WalletController {
         history: async (pin) => {
           if (!this.options.privateEngine)
             throw Error("Private engine unavailable");
-          return this.options.privateEngine.history(pin).catch(() => {
+          return this.options.privateEngine.history(pin).catch((error) => {
+            if (error instanceof Error && error.message === "native pool capability or scope mismatch")
+              throw Error("Private network profile mismatch. Check the pool and chain ID.");
             throw Error("Could not verify private payment history with the validating node.");
           });
         },
@@ -1250,11 +1270,16 @@ export class WalletController {
         feeCap: (pin) => this.privateFeeCap(pin),
         discover: async (rpcUrl) => {
           if (!this.options.privateEngine?.discover) throw Error("Private engine unavailable");
-          return this.options.privateEngine.discover(rpcUrl).catch(() => {
+          return this.options.privateEngine.discover(rpcUrl).catch((error) => {
+            if (error instanceof Error && error.message === "This network has no private XIAN.")
+              throw Error("This network has no private XIAN.");
             throw Error("Could not verify the private pool on this network.");
           });
         },
-        chiRate: () => this.getChiRate(),
+        chiRate: async () => {
+          const policy = await this.getFeePolicy();
+          return policy?.txFeeMode === "paid_metered" ? BigInt(policy.chiRate) : null;
+        },
         funds: async (sender) => {
           const client = this.currentClient(await current());
           if (!client.getState) throw Error("Current RPC cannot read public balances");
@@ -2503,6 +2528,25 @@ export class WalletController {
     };
   }
 
+  private confirmOrCreatePreset(
+    sanitized: WalletNetworkPresetInput,
+    presetId: string,
+    existingPreset?: WalletNetworkPreset
+  ): WalletNetworkPreset {
+    if (existingPreset?.builtin && existingPreset.chainId) {
+      throw new Error("built-in network presets cannot be edited");
+    }
+
+    // Only the ID can be confirmed on an older built-in preset. Keep its
+    // identity so that its journal and private recovery profile stay visible.
+    return existingPreset?.builtin
+      ? { ...existingPreset, chainId: sanitized.chainId }
+      : normalizePresetInputValue(
+          { ...sanitized, id: presetId, builtin: false, strictAccounts: existingPreset?.strictAccounts },
+          { id: presetId, name: sanitized.name, rpcUrl: sanitized.rpcUrl }
+        );
+  }
+
   private upsertNetworkPresetInState(
     state: StoredWalletState,
     input: WalletNetworkPresetInput
@@ -2513,18 +2557,7 @@ export class WalletController {
     const existingPreset = normalized.networkPresets.find(
       (preset) => preset.id === presetId
     );
-    if (existingPreset?.builtin && existingPreset.chainId) {
-      throw new Error("built-in network presets cannot be edited");
-    }
-
-    // Only the ID can be confirmed on an older built-in preset. Keep its
-    // identity so that its journal and private recovery profile stay visible.
-    const nextPreset = existingPreset?.builtin
-      ? { ...existingPreset, chainId: sanitized.chainId }
-      : normalizePresetInputValue(
-          { ...sanitized, id: presetId, builtin: false, strictAccounts: existingPreset?.strictAccounts },
-          { id: presetId, name: sanitized.name, rpcUrl: sanitized.rpcUrl }
-        );
+    const nextPreset = this.confirmOrCreatePreset(sanitized, presetId, existingPreset);
 
     const nextPresets = normalized.networkPresets.filter(
       (preset) => preset.id !== presetId
@@ -2774,11 +2807,11 @@ export class WalletController {
         const { state: current, pin, lease } = await this.currentPrivateNetwork();
         if (!this.options.privateEngine || pin.chain_id !== activeChainId ||
             this.accountContext(current) !== this.accountContext(state)) {
-          throw Error("Verify the current private network profile.");
+          throw new PrivateCallIssue("Verify the current private network profile.");
         }
         const cap = await this.privateFeeCap(pin);
         const chi = tx.payload.chi_supplied;
-        requirePrivatePaymentChi(typeof chi === "bigint" ? Number(chi) : chi, cap);
+        verifyPrivateBudget(chi, cap);
         if ((await this.currentPrivateNetwork()).lease !== lease) {
           throw Error("Wallet changed while checking the private fee budget.");
         }
@@ -2857,11 +2890,11 @@ export class WalletController {
     if (result.admission === "unknown" && identity.payload) {
       // The stored nonce decides when to send again; the client would wait forever.
       const { sender, chain_id: chainId } = identity.payload;
-      await client.resetNonceReservation?.(sender, chainId);
+      await client.resetNonceReservation?.(sender, chainId).catch(() => undefined);
     }
     const txHash = identity.txHash ?? result.txHash;
     const finalized = matchingReceipt(txHash, result.receipt);
-    if (identity.key && identity.txHash && (finalized || rejectedSubmission(result))) {
+    if (identity.key && identity.txHash && (finalized || rejectedSubmission(result, identity.payload))) {
       await this.store.releaseSendNonce(identity.key, identity.txHash).catch(() => undefined);
     }
     return { ...result, txHash, finalized, receipt: finalized ? result.receipt : undefined };
@@ -2914,7 +2947,7 @@ export class WalletController {
         // Before it goes out: the browser can end the wallet before the answer comes.
         await this.reportTransactionActivity(state, { txHash: prepared.txHash, status: "pending", success: false, call });
       }
-    });
+    }).catch(error => callFailure(call, error));
     const submission = await this.recordSubmissionActivity(state, call, result);
     const { txHash } = submission;
     if (!waitForReceipt || rejectedSubmission(submission) || submission.finalized || !txHash) {
@@ -3052,7 +3085,8 @@ export class WalletController {
         this.requireConnectedOrigin(state, origin);
         await this.requireUnlockedSigner();
         const { tx } = firstParamObject(request.params);
-        return this.signPreparedTransaction(state, tx as XianUnsignedTransaction);
+        const transaction = tx as XianUnsignedTransaction;
+        return this.signPreparedTransaction(state, transaction).catch(error => callFailure(transaction.payload, error));
       }
 
       case "xian_sendTransaction": {
@@ -3154,64 +3188,24 @@ export class WalletController {
     };
   }
 
-  /**
-   * The request with the chi the wallet supplies for its simulated cost;
-   * unchanged when it cannot be estimated. A call whose simulation fails is
-   * refused: sending it would execute, fail and pay its chi.
-   */
-  private async requestWithEstimatedSendCallChi(
-    request: XianProviderRequest,
-    account: string | undefined
-  ): Promise<XianProviderRequest> {
-    const target = sendCallIntentWithoutChi(request);
+  /** Run at most one simulation. Its fee policy, cap and usage belong to one review. */
+  private async approvalFees(request: XianProviderRequest, account?: string) {
+    const target = sendCallTarget(request);
     if (!account || !target) {
-      return request;
+      const prepared = request.method === "xian_signTransaction" || request.method === "xian_sendTransaction";
+      return { request, feePolicy: prepared ? await this.getFeePolicy() : null };
     }
-    const kwargs = isRecord(target.intent.kwargs) ? target.intent.kwargs : {};
-    requirePrivateCallBudget({ ...target.intent, kwargs });
-    const estimate = await this.estimateSendCall(account, target.intent, kwargs);
-    if (estimate === null) {
-      return request;
-    }
-    assertSimulationSucceeds(estimate.simulation);
-    const chi = supplyFor(estimate.estimated, target.intent);
-    return chi === null
-      ? request
-      : withSendCallIntent(request, target.firstParam, { ...target.intent, kwargs, chi });
-  }
-
-  /** The simulated chi of a send-call whose site chose the chi, or null. */
-  private async estimateSiteChosenChi(
-    request: XianProviderRequest,
-    account: string | undefined
-  ): Promise<number | null> {
-    const target = sendCallIntentWithSiteChi(request);
-    if (!account || !target) {
-      return null;
-    }
-    const kwargs = isRecord(target.intent.kwargs) ? target.intent.kwargs : {};
-    if (isPrivatePaymentCall({ ...target.intent, kwargs })) return null;
-    const estimate = await this.estimateSendCall(account, target.intent, kwargs);
-    return estimate?.estimated ?? null;
-  }
-
-  /** The simulation of a send-call, or null when it cannot be run. */
-  private async estimateSendCall(
-    account: string,
-    intent: SendCallTarget["intent"],
-    kwargs: Record<string, unknown>
-  ): Promise<{ estimated: number; simulation?: Record<string, unknown> } | null> {
-    try {
-      const state = this.requireStoredWallet(await this.loadWalletState());
-      return await this.currentClient(state).estimateChi({
-        sender: account,
-        contract: intent.contract,
-        function: intent.function,
-        kwargs
-      });
-    } catch {
-      return null;
-    }
+    const { intent, firstParam } = target;
+    const kwargs = isRecord(intent.kwargs) ? intent.kwargs : {};
+    const call = { ...intent, kwargs };
+    requirePrivateCallBudget(call);
+    if (isPrivatePaymentCall(call)) return { request, feePolicy: await this.getFeePolicy() };
+    const client = this.currentClient(this.requireStoredWallet(await this.loadWalletState()));
+    const estimate = await client.estimateChi({
+      sender: account, contract: intent.contract, function: intent.function, kwargs
+    }).catch(() => null);
+    const feePolicy = await readFeePolicy(client, estimate?.simulation);
+    return quotedCall(request, { firstParam, intent: call }, estimate, feePolicy);
   }
 
   private async assertApprovalCapacity(origin: string, method: string): Promise<void> {
@@ -3236,7 +3230,7 @@ export class WalletController {
     requestState: StoredProviderRequest,
     context: ApprovalContext
   ): Promise<ProviderRequestStartResult> {
-    const request = await this.requestWithEstimatedSendCallChi(requestState.request, context.account);
+    const { request, feePolicy, estimatedChi } = await this.approvalFees(requestState.request, context.account);
     const record: PendingApprovalRecord = {
       id: this.createId(),
       origin: requestState.origin,
@@ -3244,18 +3238,12 @@ export class WalletController {
       request,
       createdAt: this.now()
     };
-    const chiRate =
-      record.kind === "signTransaction" ||
-      record.kind === "sendTransaction" ||
-      record.kind === "sendCall"
-        ? await this.getChiRate()
-        : null;
     const view = buildApprovalView(record, {
       account: context.account,
       chainId: context.network.chainId,
       targetChainId: context.targetNetwork?.chainId,
-      chiRate,
-      estimatedChi: await this.estimateSiteChosenChi(request, context.account),
+      feePolicy,
+      estimatedChi,
       payout: await describeTreasuryPayout(parseXianDappAction(request), async (contract, variable, keys) =>
         this.currentClient(this.requireStoredWallet(await this.loadWalletState())).getState!(contract, variable, keys))
     });
@@ -3452,12 +3440,10 @@ export class WalletController {
         this.requireConnectedOrigin(walletState, origin);
         await this.requireNewKeysForSite(walletState);
         const { intent } = firstParamObject(request.params);
+        const call = intent as XianTransactionIntent;
         return {
           kind: "result",
-          value: await this.prepareTransaction(
-            walletState,
-            intent as XianTransactionIntent
-          )
+          value: await this.prepareTransaction(walletState, call).catch(error => callFailure(call, error))
         };
       }
 
@@ -3670,7 +3656,7 @@ export class WalletController {
     contract: string;
     function: string;
     kwargs: Record<string, unknown>;
-  }): Promise<{ estimated: number; supply: number }> {
+  }): Promise<WalletFeeEstimate> {
     if (isPrivatePaymentCall(request)) {
       throw Error("Use the private XIAN wallet to review fees for this transaction.");
     }
@@ -3684,22 +3670,12 @@ export class WalletController {
       kwargs: request.kwargs
     });
     assertSimulationSucceeds(simulation);
-    return { estimated, supply: chiToSupply(estimated, undefined, request) };
+    return walletFeeEstimate(estimated, await readFeePolicy(client, simulation), request);
   }
 
-  async getChiRate(): Promise<number | null> {
+  async getFeePolicy(): Promise<WalletFeePolicy | null> {
     const state = await this.loadWalletState();
-    if (!state) return null;
-    try {
-      const client = this.currentClient(state);
-      if (typeof client.getChiRate !== "function") {
-        return null;
-      }
-      const rate = await client.getChiRate();
-      return rate != null ? Number(rate) : null;
-    } catch {
-      return null;
-    }
+    return state ? readFeePolicy(this.currentClient(state)) : null;
   }
 
   /** Who a name or an account is on the network in use; null for a name nobody has. */

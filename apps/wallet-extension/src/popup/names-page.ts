@@ -1,6 +1,6 @@
 import { fixedUnits } from "@xian-tech/dex";
 import { nameCalls, namePrice, xianName, type NameOffer, type NameStanding, type NameTerm, type NftPicture } from "@xian-tech/client";
-import { signingContextForPopup, type WalletNames } from "@xian-tech/wallet-core";
+import { signingContextForPopup, type WalletNames, type WalletFeeEstimate } from "@xian-tech/wallet-core";
 
 import { NATIVE_TOKEN_CONTRACT, nativeSpendShortfall } from "./native-fee";
 import { callOf, isApproved, isPaid, textOf, xian, type NameChange, type NamesModel, type NamesStep } from "./names-view";
@@ -187,17 +187,14 @@ export class NamesPage extends StepPage<NamesStep, NamesHost> {
     if (this.owned?.names.some(({ name, expires }) => name === change.name && expires === null)) return;
     await this.work(async (current) => {
       const context = signingContextForPopup(this.host.state());
-      const [estimate, chiRate] = await Promise.all([
-        this.host.request<{ estimated: number; supply: number }>({ type: "wallet_estimate_transaction", ...callOf(change) }),
-        this.host.request<number | null>({ type: "wallet_get_chi_rate" })
-      ]);
+      const estimate = await this.host.request<WalletFeeEstimate>({ type: "wallet_estimate_transaction", ...callOf(change) });
       if (!current()) return;
       const amount = isPaid(change) && offer ? namePrice(offer, change.term) : "0";
-      const shortfall = nativeSpendShortfall({ balance: this.model().balance, amount, chi: estimate.supply, chiRate });
+      const shortfall = nativeSpendShortfall({ balance: this.model().balance, amount, chi: estimate.supply, feePolicy: estimate.feePolicy });
       if (shortfall) {
         this.host.say(`Your balance does not cover this and the network fee of ${shortfall.fee} XIAN.`);
       } else {
-        this.go({ at: "review", change, from, estimate, chiRate, context });
+        this.go({ at: "review", change, from, estimate, context });
       }
     });
   }

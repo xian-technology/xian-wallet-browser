@@ -1,3 +1,4 @@
+import { formatChiWithXianCost, formatNumber, formatXianFee, type WalletFeeEstimate } from "@xian-tech/wallet-core";
 import { escapeAttribute, escapeHtml } from "./format";
 import { ICONS } from "./icons";
 
@@ -122,8 +123,20 @@ export function renderCard(title: string, bodyHtml: string, className = ""): str
   `;
 }
 
-export function renderFeeCard(value: string): string {
-  return renderCard("Transaction fee", renderSummaryRow("Chi", value), "transaction-fee-card");
+export function renderFeeCard(value: string, budget?: string): string {
+  const maximum = budget ? renderSummaryRow("Budget", budget) : "";
+  return renderCard("Transaction fee", renderSummaryRow("Chi", value) + maximum, "transaction-fee-card");
+}
+
+/** Execution cost for the simulated call, then what the sender must reserve. */
+export function renderEstimatedFee(estimate: WalletFeeEstimate): string {
+  const { estimated, estimatedFee, feePolicy, supply } = estimate;
+  const chi = formatNumber(estimated);
+  if (!feePolicy || estimatedFee == null) return renderFeeCard(`${chi} (fee unavailable)`);
+  const prefix = feePolicy.txFeeMode === "paid_metered" ? "~" : "";
+  const fee = `${chi} (${prefix}${formatXianFee(estimatedFee)})`;
+  const budget = formatChiWithXianCost(supply, feePolicy);
+  return renderFeeCard(fee, budget && budget !== fee ? budget : undefined);
 }
 
 /** The first action dismisses the dialog: Escape and a click beside it do the same. */

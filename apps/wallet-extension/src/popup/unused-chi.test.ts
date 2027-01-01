@@ -1,3 +1,4 @@
+const paid = { txFeeMode: "paid_metered", chiRate: "20", maxTxChi: 200_000 } as const;
 import { describe, expect, it } from "vitest";
 
 import { renderUnusedChiBanner } from "./unused-chi";
@@ -9,7 +10,7 @@ describe("renderUnusedChiBanner", () => {
     const html = renderUnusedChiBanner({
       supplied: 600,
       estimate: { estimated: 400, supply: 402 },
-      chiRate: 20
+      feePolicy: paid
     });
 
     expect(html).toContain('class="banner banner-warning');
@@ -23,7 +24,7 @@ describe("renderUnusedChiBanner", () => {
     const html = renderUnusedChiBanner({
       supplied: 50_000,
       estimate: { estimated: 312, supply: 314 },
-      chiRate: 20
+      feePolicy: paid
     });
 
     expect(html).toContain('class="banner banner-danger');
@@ -32,12 +33,12 @@ describe("renderUnusedChiBanner", () => {
 
   it("accepts the margin the estimate itself includes", () => {
     const estimate = { estimated: 4_968, supply: 5_088 };
-    expect(renderUnusedChiBanner({ supplied: 5_088, estimate, chiRate: 20 })).toBe("");
-    expect(renderUnusedChiBanner({ supplied: 5_090, estimate, chiRate: 20 })).toContain("leaves 122 chi unused");
+    expect(renderUnusedChiBanner({ supplied: 5_088, estimate, feePolicy: paid })).toBe("");
+    expect(renderUnusedChiBanner({ supplied: 5_090, estimate, feePolicy: paid })).toContain("leaves 122 chi unused");
   });
 
   it("shows nothing near the estimate or without a simulation", () => {
-    expect(renderUnusedChiBanner({ supplied: 402, estimate: { estimated: 400, supply: 402 }, chiRate: 20 })).toBe("");
-    expect(renderUnusedChiBanner({ supplied: 50_000, estimate: null, chiRate: 20 })).toBe("");
+    expect(renderUnusedChiBanner({ supplied: 402, estimate: { estimated: 400, supply: 402 }, feePolicy: paid })).toBe("");
+    expect(renderUnusedChiBanner({ supplied: 50_000, estimate: null, feePolicy: paid })).toBe("");
   });
 });

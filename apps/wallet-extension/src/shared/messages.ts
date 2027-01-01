@@ -235,8 +235,8 @@ export interface WalletEstimateTransactionRuntimeMessage {
   kwargs: Record<string, unknown>;
 }
 
-export interface WalletGetChiRateRuntimeMessage {
-  type: "wallet_get_chi_rate";
+export interface WalletGetFeePolicyRuntimeMessage {
+  type: "wallet_get_fee_policy";
 }
 
 export interface WalletSendDirectTransactionRuntimeMessage {
@@ -442,7 +442,7 @@ export type RuntimeMessage =
   | WalletUpdateAssetsRuntimeMessage
   | WalletUpdateAssetDecimalsRuntimeMessage
   | WalletEstimateTransactionRuntimeMessage
-  | WalletGetChiRateRuntimeMessage
+  | WalletGetFeePolicyRuntimeMessage
   | WalletSendDirectTransactionRuntimeMessage
   | WalletGetContractMethodsRuntimeMessage
   | WalletGetDexSnapshotRuntimeMessage

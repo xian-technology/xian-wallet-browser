@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { chromium, expect, type BrowserContext, type Page } from "@playwright/test";
 import type { mockStaking } from "./mock-staking";
-import { XianClient, decodeSubmittedTransaction, type XianSignedTransaction } from "@xian-tech/client";
+import { XianClient, executionFee, decodeSubmittedTransaction, type XianSignedTransaction } from "@xian-tech/client";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionDir = path.resolve(__dirname, "../dist");
@@ -290,10 +290,17 @@ function applyNameTransaction(names: MockNames, state: { approved: string }, { p
 /** A contract that answers calls and state reads, and changes with every transaction. */
 type MockChain = Pick<ReturnType<typeof mockStaking>, "simulate" | "state" | "apply">;
 
+interface MockFee {
+  chiRate?: number | string | null;
+  feeMode?: "paid_metered" | "free_metered";
+  maxTxChi?: number;
+  legacySimulation?: boolean;
+}
+
 /** The mock simulator's answer: a balance_of from `balances`, else the estimate (or failure). */
 function simulationValue(
   payloadHex: string,
-  options?: {
+  options?: MockFee & {
     chiEstimate?: number | null;
     balances?: Record<string, string>;
   /** How long the node takes for a balance of XIAN. */
@@ -327,16 +334,23 @@ function simulationValue(
   if (options?.chiEstimate == null) {
     return null;
   }
-  return base64(
-    JSON.stringify(
-      options.simulationFailure === undefined
-        ? { status: 0, chi_used: options.chiEstimate }
-        : { status: 1, chi_used: options.chiEstimate, result: options.simulationFailure }
-    )
-  );
+  const answerFee = options.chiRate == null || options.legacySimulation ? null : {
+    txFeeMode: options.feeMode ?? "paid_metered",
+    chiRate: BigInt(options.chiRate),
+    maxTxChi: options.maxTxChi ?? 200_000
+  };
+  return base64(JSON.stringify({
+    status: options.simulationFailure === undefined ? 0 : 1,
+    chi_used: options.chiEstimate,
+    result: options.simulationFailure,
+    ...(answerFee && {
+      tx_fee_mode: answerFee.txFeeMode, chi_rate: String(answerFee.chiRate), max_tx_chi: answerFee.maxTxChi,
+      estimated_fee: executionFee(options.chiEstimate, answerFee)
+    })
+  }));
 }
 
-export async function startMockRpcServer(options?: {
+export async function startMockRpcServer(options?: MockFee & {
   accountRegistry?: true | "strict";
   /** Addresses of the old network that may get new keys. Needs the strict registry. */
   oldAddresses?: string[];
@@ -349,7 +363,6 @@ export async function startMockRpcServer(options?: {
     Array<{ name: string; arguments?: Array<{ name: string; type: string }> }>
   >;
   contractSources?: Record<string, string | null>;
-  chiRate?: number | string | null;
   chiEstimate?: number | null;
   /** The network's name registry; without it, the network has none. */
   names?: MockNames;
@@ -477,18 +490,15 @@ export async function startMockRpcServer(options?: {
           });
           return;
         }
-        if (queryPath === "/get/chi_cost.S:value") {
-          json(response, 200, {
-            result: {
-              response: {
-                code: 0,
-                value:
-                  options?.chiRate == null
-                    ? null
-                    : base64(String(options.chiRate))
-              }
-            }
-          });
+        if (queryPath === "/get/__fee_policy" || queryPath === "/get/chi_cost.S:value") {
+          const policy = queryPath === "/get/__fee_policy";
+          const value = policy ? JSON.stringify({
+            tx_fee_mode: options?.feeMode ?? "paid_metered", max_tx_chi: options?.maxTxChi ?? 200_000, max_block_chi: 1_000_000
+          }) : String(options?.chiRate);
+          json(response, 200, { result: { response: {
+            code: 0, key: base64(queryPath.slice("/get/".length)), info: policy ? "dict" : "int", height: "1",
+            value: options?.chiRate == null ? null : base64(value)
+          } } });
           return;
         }
         if (queryPath.startsWith("/get/currency.balances:")) {

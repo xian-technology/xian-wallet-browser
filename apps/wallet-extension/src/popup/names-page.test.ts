@@ -35,10 +35,9 @@ function network() {
     wallet_get_name_standing: () => chain.standing,
     wallet_get_name_pictures: () => [picture],
     wallet_get_name_picture: ({ text }) => (text === "con_nft/1" ? picture : null),
-    wallet_get_chi_rate: () => 25,
     wallet_estimate_transaction: () => {
       if (chain.failEstimate) throw new Error("Name already exists");
-      return { estimated: 100, supply: 102 };
+      return { estimated: 100, supply: 102, estimatedFee: "4", feePolicy: { txFeeMode: "paid_metered", chiRate: "25", maxTxChi: 200_000 } };
     },
     wallet_send_direct_transaction: ({ contract, function: name, kwargs, chi }) => {
       chain.sent.push({ contract, function: name, kwargs, chi });
@@ -78,7 +77,7 @@ describe("registering a name", () => {
 
     await page.approve();
     expect(chain.sent).toEqual([{ ...nameCalls.approve("5"), chi: undefined }]);
-    expect(page.step).toMatchObject({ at: "review", estimate: { supply: 102 }, chiRate: 25 });
+    expect(page.step).toMatchObject({ at: "review", estimate: { supply: 102, feePolicy: { chiRate: "25" } } });
     expect(remembered).toEqual([]);
 
     await page.send();

@@ -30,9 +30,10 @@ async function answerLate(popup: Page): Promise<void> {
         if (page.releaseEstimate) return answer(popupState);
         return send(message, (result) => { popupState = result; answer(result); });
       }
-      if (message.type === "wallet_get_chi_rate") return answer({ ok: true, result: 500 });
+      const feePolicy = { txFeeMode: "paid_metered", chiRate: "500", maxTxChi: 200_000 };
+      if (message.type === "wallet_get_fee_policy") return answer({ ok: true, result: feePolicy });
       if (message.type === "wallet_estimate_transaction") {
-        page.releaseEstimate = () => answer({ ok: true, result: { estimated: 300, supply: 302 } });
+        page.releaseEstimate = () => answer({ ok: true, result: { estimated: 300, supply: 302, estimatedFee: "0.6", feePolicy } });
         return;
       }
       if (message.type === "wallet_get_contract_methods") return void methods.then(() => send(message, answer));
@@ -76,7 +77,7 @@ test("keeps what is typed while the wallet still loads", async () => {
   try {
     const popup = await openExtensionPage(context, extensionId, "popup.html");
     await createWalletInPopup(popup, "correct horse battery");
-    await sendRuntimeMessage(popup, { type: "wallet_update_settings", networkName: "Local", rpcUrl: node.url, dashboardUrl: node.url });
+    await sendRuntimeMessage(popup, { type: "wallet_update_settings", networkName: "Local", expectedChainId: node.chainId, rpcUrl: node.url, dashboardUrl: node.url });
     await answerLate(popup);
     await popup.reload();
 

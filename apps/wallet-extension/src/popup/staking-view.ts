@@ -23,13 +23,13 @@ import {
   type StakingReviewRow,
   type StakingValidator
 } from "@xian-tech/client";
-import { formatChiWithXianCost, truncateAddress, type ApprovalContext } from "@xian-tech/wallet-core";
+import { sdkFeePolicy, type WalletFeeEstimate, truncateAddress, type ApprovalContext } from "@xian-tech/wallet-core";
 
 import { renderAccountSeal } from "../shared/account-seal";
 import { renderSeal } from "../shared/brand";
 import { escapeHtml } from "../shared/format";
 import { ICONS } from "../shared/icons";
-import { renderCard, renderEmpty, renderFeeCard, renderGroup, renderPageHeader, renderRow, renderSummaryRow, rowIcon } from "../shared/ui";
+import { renderCard, renderEmpty, renderEstimatedFee, renderGroup, renderPageHeader, renderRow, renderSummaryRow, rowIcon } from "../shared/ui";
 
 /** Rows of a long list that are drawn at once. */
 export const ROWS_AT_ONCE = 25;
@@ -46,8 +46,7 @@ export type StakingStep =
       at: "review";
       action: StakingAction;
       from: StakingStep;
-      estimate: { estimated: number; supply: number };
-      chiRate: number | null;
+      estimate: WalletFeeEstimate;
       context: ApprovalContext;
     }
   | { at: "sending"; label: string };
@@ -314,8 +313,11 @@ function renderAllow(model: StakingModel, overview: StakingOverview, validator: 
 }
 
 function renderReview(model: StakingModel, overview: StakingOverview, step: Extract<StakingStep, { at: "review" }>): string {
-  const { action, estimate, chiRate } = step;
-  const review = stakingReview(overview, action, { chi: estimate.supply, chiRate, balance: model.balance });
+  const { action, estimate } = step;
+  const feePolicy = estimate.feePolicy && sdkFeePolicy(estimate.feePolicy);
+  const review = stakingReview(overview, action, {
+    chi: estimate.supply, feePolicy, chiRate: feePolicy?.chiRate ?? null, balance: model.balance
+  });
   if (!review) return subPage("Review", warning("This has changed in the meantime. Go back and look again."));
   const call = stakingActionCall(action);
   return subPage(
@@ -325,7 +327,7 @@ function renderReview(model: StakingModel, overview: StakingOverview, step: Extr
       ${renderFacts(review.facts)}
       ${review.warnings.map(warning).join("")}
       ${renderCard("Transaction summary", review.rows.map(renderReviewRow).join("") + renderSummaryRow("Contract", call.contract) + renderSummaryRow("Function", call.function))}
-      ${renderFeeCard(formatChiWithXianCost(estimate.estimated, chiRate) ?? "Not available")}
+      ${renderEstimatedFee(estimate)}
       ${action.kind === "stake" ? `<p class="hint">Step 2 of 2: this stakes the amount.</p>` : ""}
       ${renderActions(STAKING_TEXT[action.kind].title, "data-stake-send", model.busy)}
     `

@@ -17,7 +17,7 @@ const model: NamesModel = {
   busy: false
 };
 const html = (change: Partial<NamesModel> = {}) => renderNames({ ...model, ...change });
-const review = { at: "review", from: { at: "list" }, estimate: { estimated: 100, supply: 102 }, chiRate: 25, context: {} as never } as const;
+const review = { at: "review", from: { at: "list" }, estimate: { estimated: 100, supply: 102, estimatedFee: "4", feePolicy: { txFeeMode: "paid_metered", chiRate: "25", maxTxChi: 200_000 } }, context: {} as never } as const;
 
 beforeEach(() => { vi.useFakeTimers({ now: Date.UTC(2026, 11, 23, 12) }); });
 afterEach(() => { vi.useRealTimers(); });

@@ -1,3 +1,4 @@
+import { budgetXian, formatXianFee } from "@xian-tech/wallet-core";
 import { typeCommasAsPoints } from "@xian-tech/client";
 import {
   describePrivatePayment,
@@ -380,8 +381,9 @@ function fact(list: HTMLElement, label: string, value: string | Node) {
 function feeText({ chi, chiRate }: PrivatePaymentReview): string {
   const amount = `${chi.toLocaleString("en-US")} chi`;
   if (!chiRate) return amount;
-  const xian = (chi / chiRate).toLocaleString("en-US", { maximumFractionDigits: 2 });
-  return `${xian} XIAN (${amount})`;
+  // Private reviews have already passed the validating node's paid-only fee cap.
+  const xian = budgetXian(chi, { txFeeMode: "paid_metered", maxTxChi: chi, chiRate: String(chiRate) });
+  return `${formatXianFee(xian)} (${amount})`;
 }
 function fullInvoice(invoice: string) {
   const details = document.createElement("details"),

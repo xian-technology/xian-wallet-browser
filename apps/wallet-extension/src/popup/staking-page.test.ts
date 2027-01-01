@@ -44,8 +44,8 @@ function network() {
   const answers: Record<string, (message: any) => unknown> = {
     wallet_get_staking: () => structuredClone(chain.overview),
     wallet_get_staking_rewards: () => chain.received,
-    wallet_get_chi_rate: () => chain.chiRate,
-    wallet_estimate_transaction: () => ({ estimated: 3_000, supply: 3_002 }),
+    wallet_get_fee_policy: () => chain.chiRate ? { txFeeMode: "paid_metered", chiRate: String(chain.chiRate), maxTxChi: 200_000 } : null,
+    wallet_estimate_transaction: () => ({ estimated: 3_000, supply: 3_002, estimatedFee: "6", feePolicy: answers.wallet_get_fee_policy!({}) }),
     wallet_send_direct_transaction: ({ contract, function: name, kwargs, chi }) => {
       chain.sent.push({ contract, function: name, kwargs, chi });
       if (chain.result.finalized) effects[name]?.(kwargs);
@@ -74,7 +74,7 @@ describe("staking", () => {
   it("allows the exact amount, shows the exact fee, and stakes once", async () => {
     const { chain, page, host, announced } = network();
     await page.open();
-    expect(page.model()).toMatchObject({ overview: { validators: [{ name: "Berlin" }, { name: "Paris" }] }, received: "1.5", chiRate: 500, step: { at: "list" } });
+    expect(page.model()).toMatchObject({ overview: { validators: [{ name: "Berlin" }, { name: "Paris" }] }, received: "1.5", chiRate: 500n, step: { at: "list" } });
 
     page.openValidator(BERLIN);
     page.openAmount("stake");
@@ -85,7 +85,7 @@ describe("staking", () => {
 
     await page.allow();
     expect(chain.sent).toEqual([{ ...stakingCalls.approve("100.5"), chi: undefined }]);
-    expect(page.step).toMatchObject({ at: "review", action, estimate: { supply: 3_002 }, chiRate: 500 });
+    expect(page.step).toMatchObject({ at: "review", action, estimate: { supply: 3_002, feePolicy: { chiRate: "500" } } });
 
     await page.send();
     expect(chain.sent[1]).toEqual({ ...stakingCalls.stake(BERLIN, "100.5"), chi: 3_002 });
@@ -105,6 +105,21 @@ describe("staking", () => {
     await page.enter("100.5");
     expect(page.step).toMatchObject({ at: "review", action: { kind: "stake", amount: "100.5" } });
     expect(chain.sent).toEqual([]);
+  });
+
+  it("stakes the full balance when neither staking nor withdrawal needs a fee", async () => {
+    const { chain, page, answers } = network();
+    const feePolicy = { txFeeMode: "free_metered", chiRate: "500", maxTxChi: 3_001 };
+    answers.wallet_get_fee_policy = () => feePolicy;
+    answers.wallet_estimate_transaction = () => ({ estimated: 3_000, supply: 3_001, estimatedFee: "0", feePolicy });
+    chain.overview!.approved = "1000";
+    await page.open();
+    page.openValidator(BERLIN);
+    page.openAmount("stake");
+    await page.enter("1000");
+    expect(page.step).toMatchObject({ at: "review", action: { amount: "1000" }, estimate: { estimatedFee: "0" } });
+    await page.send();
+    expect(chain.sent).toEqual([{ ...stakingCalls.stake(BERLIN, "1000"), chi: 3_001 }]);
   });
 
   it("keeps enough for the fees of taking it out again", async () => {

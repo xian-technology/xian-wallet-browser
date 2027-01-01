@@ -12,6 +12,12 @@ export function transactionActivityStatus(
   return result.admission === "unknown" ? "pending" : result.admission;
 }
 
+function submissionStatus(call: WalletActivityCall, result: TransactionSubmission) {
+  // A saved private transaction can be recovered until its outcome is known.
+  const refused = !result.submitted && !result.finalized && !isPrivatePaymentCall(call);
+  return refused ? "rejected" : transactionActivityStatus(result);
+}
+
 export function activityFromSubmission(
   call: WalletActivityCall,
   result: TransactionSubmission
@@ -19,9 +25,7 @@ export function activityFromSubmission(
   const { txHash: receiptHash, success, message, execution } = result.receipt ?? {};
   const txHash = (result.txHash ?? receiptHash)?.trim();
   if (!txHash) return null;
-  // A saved private transaction can be recovered until its outcome is known.
-  const refused = !result.submitted && !result.finalized && !isPrivatePaymentCall(call);
-  const status = refused ? "rejected" : transactionActivityStatus(result);
+  const status = submissionStatus(call, result);
   return {
     txHash,
     status,
@@ -55,5 +59,8 @@ export function publicSubmission(call: WalletActivityCall, result: TransactionSu
     return { ...outcome, receipt: { success: receipt.success, txHash, response: {} } };
   }
   if (admission === "accepted") return outcome;
-  return { ...outcome, message: privatePaymentMessage(admission, result.message) };
+  // Generic sends use submitted to close the review once a transaction can
+  // still land. The private wallet also retains the original result for recovery.
+  const pending = admission === "unknown" && Boolean(txHash);
+  return { ...outcome, submitted: submitted || pending, message: privatePaymentMessage(admission, result.message) };
 }

@@ -10,6 +10,8 @@ import {
   type WalletDexTokenInfo,
   type PopupState,
   type WalletDetectedAsset,
+  type WalletFeeEstimate,
+  type WalletFeePolicy,
   type WalletUpgrade
 } from "@xian-tech/wallet-core";
 
@@ -112,6 +114,7 @@ import {
   renderDialog,
   renderEmpty,
   renderFeeCard,
+  renderEstimatedFee,
   renderGroup,
   renderIconButton,
   renderPageHeader,
@@ -191,6 +194,7 @@ import {
 } from "./transaction-status";
 import {
   NATIVE_TOKEN_CONTRACT,
+  MaxAmount,
   estimateSpend,
   nativeShortfallMessage,
   type NativeSpendShortfall
@@ -277,7 +281,8 @@ let simpleTo = "";
 let simpleRecipient: NamedAccount | null = null;
 let simpleAmount = "";
 /** What Max filled in. As long as this is what is asked for, the fee may come out of it. */
-let filledByMax = { token: "", amount: "" };
+const sendMaximum = new MaxAmount();
+const tradeMaximum = new MaxAmount();
 let simpleReviewLoading = false;
 let sendReviewRequestId = 0;
 
@@ -292,10 +297,10 @@ let sendManualChi = "";
 let reviewedManualChi: number | null = null;
 let sendParsedKwargs: Record<string, unknown> | null = null;
 let sendReviewedContext: ApprovalContext | null = null;
-let sendEstimate: { estimated: number; supply: number } | null = null;
+let sendEstimate: WalletFeeEstimate | null = null;
 // The simulation of a call sent with a manual chi limit, to say what its unused chi costs.
-let sendManualEstimate: { estimated: number; supply: number } | null = null;
-let sendChiRate: number | null = null;
+let sendManualEstimate: WalletFeeEstimate | null = null;
+let sendFeePolicy: WalletFeePolicy | null = null;
 let argIdCounter = 0;
 let contractMethods: ContractMethod[] = [];
 let contractMethodsLoading = false;
@@ -324,8 +329,7 @@ let tradeToToken = "";
 let tradeAmount = "";
 let tradeSlippageBps = DEFAULT_SLIPPAGE_BPS;
 let tradeDeadlineMinutes = DEFAULT_DEADLINE_MINUTES;
-let tradeEstimate: { estimated: number; supply: number } | null = null;
-let tradeChiRate: number | null = null;
+let tradeEstimate: WalletFeeEstimate | null = null;
 let tradeQuoteForReview: DexQuote | null = null;
 let tradeKwargsForReview: Record<string, unknown> | null = null;
 let tradeReviewedContext: ApprovalContext | null = null;
@@ -343,6 +347,7 @@ function resetSendState(): void {
   simpleTo = "";
   simpleRecipient = null;
   simpleAmount = "";
+  sendMaximum.clear();
   cancelSendReview();
   sendContract = "";
   sendFunction = "";
@@ -354,7 +359,7 @@ function resetSendState(): void {
   sendReviewedContext = null;
   sendEstimate = null;
   sendManualEstimate = null;
-  sendChiRate = null;
+  sendFeePolicy = null;
   contractMethods = [];
   contractMethodsLoading = false;
   contractMethodsError = null;
@@ -366,8 +371,8 @@ function resetTradeForm(): void {
   tradeFromToken = "currency";
   tradeToToken = "";
   tradeAmount = "";
+  tradeMaximum.clear();
   tradeEstimate = null;
-  tradeChiRate = null;
   tradeQuoteForReview = null;
   tradeKwargsForReview = null;
   tradeReviewedContext = null;
@@ -522,7 +527,7 @@ async function loadTradeSnapshot(
       return;
     }
     captureTradeFormState();
-    const wantsAll = isMax(tradeFromToken, tradeAmount);
+    const wantsAll = tradeMaximum.matches(tradeFromToken, tradeAmount);
     tradeSnapshot = snapshot;
     tradeSnapshotNetworkKey = networkKey;
     if (wantsAll) tradeMax();
@@ -2364,13 +2369,13 @@ function estimateTransfer(state: PopupRuntimeState, to: string, amount: RuntimeN
   return estimateSpend({
     balance: contract === NATIVE_TOKEN_CONTRACT ? state.assetBalances[NATIVE_TOKEN_CONTRACT] : null,
     amount: runtimeNumericText(amount),
-    estimate: (value) => sendRuntimeMessage<{ estimated: number; supply: number }>({
+    estimate: (value) => sendRuntimeMessage<WalletFeeEstimate>({
       type: "wallet_estimate_transaction",
       contract,
       function: "transfer",
       kwargs: { to, amount: parseRuntimeNumberInput(value) }
     }),
-    chiRate: sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" })
+    max: contract === NATIVE_TOKEN_CONTRACT && sendMaximum.matches(simpleToken, simpleAmount)
   });
 }
 
@@ -2435,7 +2440,7 @@ async function prepareTransfer(
   simpleRecipient = recipient;
   sendParsedKwargs = { to: recipient.account, amount };
   sendEstimate = spend.estimate;
-  sendChiRate = spend.chiRate;
+  sendFeePolicy = spend.estimate.feePolicy;
   sendStep = "review";
   render(latestSendState(state));
 }
@@ -2444,7 +2449,7 @@ function reviewShortfall(
   state: PopupRuntimeState, shortfall: NativeSpendShortfall,
   options: { confirmedUnrecognized?: boolean }
 ): Promise<void> | void {
-  if (shortfall.max !== "0" && isMax(simpleToken, simpleAmount)) {
+  if (sendMaximum.adjust(simpleToken, simpleAmount, shortfall.max)) {
     simpleAmount = shortfall.max;
     return reviewSimpleSend(state, options);
   }
@@ -2581,7 +2586,7 @@ function renderTransferStatement(state: PopupRuntimeState): string {
 
 function renderSendReview(state: PopupRuntimeState): string {
   const entries = Object.entries(sendParsedKwargs ?? {});
-  const chi = sendEstimate?.estimated ?? reviewedManualChi;
+  const manual = formatChiWithXianCost(reviewedManualChi, sendFeePolicy) ?? "Not provided";
   return `
     <div class="page">
       ${renderPageHeader("Review", { "data-edit-tx": true })}
@@ -2597,10 +2602,10 @@ function renderSendReview(state: PopupRuntimeState): string {
             : `<p class="muted">No arguments</p>`}
         `
       )}
-      ${renderFeeCard(formatChiWithXianCost(chi, sendChiRate) ?? "Not provided")}
+      ${sendEstimate ? renderEstimatedFee(sendEstimate) : renderFeeCard(sendFeePolicy ? manual : manual + " (fee unavailable)")}
       ${sendEstimate || reviewedManualChi === null
         ? ""
-        : renderUnusedChiBanner({ supplied: reviewedManualChi, estimate: sendManualEstimate, chiRate: sendChiRate })}
+        : renderUnusedChiBanner({ supplied: reviewedManualChi, estimate: sendManualEstimate, feePolicy: sendFeePolicy })}
       <footer class="page-actions">
         <button type="button" class="button secondary" data-edit-tx>Edit</button>
         <button type="button" class="button sign" data-send-tx>Send transaction</button>
@@ -2850,7 +2855,6 @@ function renderTradeReview(state: PopupRuntimeState): string {
   const to = tokenSymbol(tokenByContract(tradeSnapshot, tradeToToken));
   const minOut = (tradeKwargsForReview.amountOutMin as { __fixed__: string }).__fixed__;
   const impact = Number(quote.priceImpact) * 100;
-  const fee = tradeEstimate ? formatChiWithXianCost(tradeEstimate.estimated, tradeChiRate) : null;
 
   return `
     <div class="page">
@@ -2869,7 +2873,7 @@ function renderTradeReview(state: PopupRuntimeState): string {
           ${renderSummaryRow("Function", tradeSwapFunction(tradeSnapshot, quote))}
         `
       )}
-      ${renderFeeCard(fee ?? "Not available")}
+      ${tradeEstimate ? renderEstimatedFee(tradeEstimate) : renderFeeCard("Not available")}
       <footer class="page-actions">
         <button type="button" class="button secondary" data-edit-trade>Edit</button>
         <button type="button" class="button sign" data-send-trade>Send swap</button>
@@ -2993,16 +2997,11 @@ async function handleTradeApproval(state: PopupRuntimeState): Promise<void> {
   }
 }
 
-/** Whether the amount still is what Max filled in: then it follows the balance, and the fee can come out of it. */
-function isMax(token: string, amount: string): boolean {
-  return filledByMax.token === token && filledByMax.amount === amount;
-}
-
 function tradeMax(): void {
   const token = tokenByContract(tradeSnapshot, tradeFromToken);
   if (token?.balance) {
     tradeAmount = token.balance;
-    filledByMax = { token: token.contract, amount: tradeAmount };
+    tradeMaximum.fill(token.contract, tradeAmount);
     // A redraw keeps what the field says.
     const field = root.querySelector<HTMLInputElement>("#trade-amount");
     if (field) field.value = tradeAmount;
@@ -3054,13 +3053,12 @@ async function handleTradeReview(state: PopupRuntimeState): Promise<void> {
   tradeQuoteForReview = quote;
   tradeKwargsForReview = kwargs;
   tradeEstimate = null;
-  tradeChiRate = null;
   clearFlash();
   try {
     const spend = await estimateSpend({
       balance: fromToken?.contract === NATIVE_TOKEN_CONTRACT ? fromToken.balance : null,
       amount: quote.amountIn,
-      estimate: (value) => sendRuntimeMessage<{ estimated: number; supply: number }>({
+      estimate: (value) => sendRuntimeMessage<WalletFeeEstimate>({
         type: "wallet_estimate_transaction",
         contract: DEX_ROUTER,
         function: fn,
@@ -3068,13 +3066,13 @@ async function handleTradeReview(state: PopupRuntimeState): Promise<void> {
           ? kwargs
           : buildTradeSwapKwargs(state, buildDexQuote(snapshot, tradeFromToken, tradeToToken, value)!)
       }),
-      chiRate: sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" })
+      max: fromToken?.contract === NATIVE_TOKEN_CONTRACT && tradeMaximum.matches(tradeFromToken, tradeAmount)
     });
     if (await reconcileLockedState()) {
       return;
     }
     const { shortfall } = spend;
-    if (shortfall && shortfall.max !== "0" && isMax(tradeFromToken, tradeAmount)) {
+    if (shortfall && tradeMaximum.adjust(tradeFromToken, tradeAmount, shortfall.max)) {
       tradeAmount = shortfall.max;
       render(currentState?.unlocked ? currentState : state);
       return await handleTradeReview(currentState?.unlocked ? currentState : state);
@@ -3085,7 +3083,6 @@ async function handleTradeReview(state: PopupRuntimeState): Promise<void> {
       return;
     }
     tradeEstimate = spend.estimate;
-    tradeChiRate = spend.chiRate;
     tradeStep = "review";
     render(currentState?.unlocked ? currentState : state);
   } catch (error) {
@@ -3707,7 +3704,7 @@ function bindSimpleSend(state: PopupRuntimeState): void {
       if (balance != null) {
         change(() => {
           simpleAmount = balance;
-          filledByMax = { token: simpleToken, amount: simpleAmount };
+          sendMaximum.fill(simpleToken, simpleAmount);
         });
       }
     })();
@@ -3794,9 +3791,9 @@ async function reviewContractCall(state: PopupRuntimeState): Promise<void> {
   }
 
   try {
-    const [estimate, rate] = await estimateContractCall(call);
+    const { estimate, feePolicy } = await estimateContractCall(call);
     if (await cancelled()) return;
-    showCallReview(call, estimate, rate);
+    showCallReview(call, estimate, feePolicy);
   } catch (error) {
     if (await cancelled()) return;
     setFlash(formatError(error), "danger");
@@ -3807,7 +3804,7 @@ async function reviewContractCall(state: PopupRuntimeState): Promise<void> {
 function showCallReview(
   call: ReturnType<typeof contractCallDraft>,
   estimate: typeof sendEstimate,
-  rate: number | null
+  feePolicy: WalletFeePolicy | null
 ): void {
   sendContract = call.contract;
   sendFunction = call.function;
@@ -3816,23 +3813,25 @@ function showCallReview(
   reviewedManualChi = call.manualChi;
   sendEstimate = call.manualChi === null ? estimate : null;
   sendManualEstimate = call.manualChi === null ? null : estimate;
-  sendChiRate = rate;
+  sendFeePolicy = feePolicy;
   sendStep = "review";
   clearFlash();
 }
 
-function estimateContractCall(call: ReturnType<typeof contractCallDraft>) {
-  const estimate = sendRuntimeMessage<{ estimated: number; supply: number }>({
+async function estimateContractCall(call: ReturnType<typeof contractCallDraft>) {
+  const estimate = sendRuntimeMessage<WalletFeeEstimate>({
     type: "wallet_estimate_transaction",
     contract: call.contract,
     function: call.function,
     kwargs: call.kwargs
   });
-  const chiRate = sendRuntimeMessage<number | null>({ type: "wallet_get_chi_rate" });
-  // A manual limit only needs the estimate to warn about unused chi.
-  return call.manualChi === null
-    ? Promise.all([estimate, chiRate])
-    : Promise.all([estimate.catch(() => null), chiRate.catch(() => null)]);
+  // A manual limit can still be reviewed when simulation is unavailable.
+  const quoted = await (call.manualChi === null ? estimate : estimate.catch(() => null));
+  const feePolicy = quoted ? quoted.feePolicy : await sendRuntimeMessage<WalletFeePolicy | null>({ type: "wallet_get_fee_policy" });
+  if (feePolicy && call.manualChi !== null && call.manualChi > feePolicy.maxTxChi) {
+    throw Error(`The network allows at most ${formatNumber(feePolicy.maxTxChi)} chi per transaction.`);
+  }
+  return { estimate: quoted, feePolicy };
 }
 
 function bindSendReview(state: PopupRuntimeState): void {

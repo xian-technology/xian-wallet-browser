@@ -1,6 +1,7 @@
 import { chiEstimateMargin, encodeRuntime } from "@xian-tech/client";
 import { isTreasuryPayoutCall, type TreasuryPayoutView, type XianProviderRequest } from "@xian-tech/provider";
 
+import { budgetXian, formatXianFee, type WalletFeePolicy } from "./fees.js";
 import type {
   ApprovalDetail,
   ApprovalKind,
@@ -93,7 +94,7 @@ function formatChiAmount(value: unknown, chi: number | null): string {
 
 export function formatChiWithXianCost(
   value: unknown,
-  chiRate: number | null | undefined
+  feePolicy: WalletFeePolicy | number | null | undefined
 ): string | null {
   if (
     value == null ||
@@ -105,6 +106,16 @@ export function formatChiWithXianCost(
 
   const chi = numericValue(value);
   const formattedChi = formatChiAmount(value, chi);
+  if (feePolicy && typeof feePolicy === "object" && chi !== null) {
+    const amount = budgetXian(chi, feePolicy);
+    const prefix = feePolicy.txFeeMode === "paid_metered" ? "~" : "";
+    return `${formattedChi} (${prefix}${formatXianFee(amount)})`;
+  }
+  return legacyChiCost(formattedChi, chi, typeof feePolicy === "number" ? feePolicy : null);
+}
+
+// Existing library callers may still pass an explicit numeric rate.
+function legacyChiCost(formattedChi: string, chi: number | null, chiRate: number | null): string {
   const cost = xianCost(chi, chiRate);
   return cost == null ? formattedChi : `${formattedChi} (~${formatNumber(cost)} XIAN)`;
 }
@@ -153,12 +164,12 @@ export function unusedChiCost(input: {
 /** The sentence that tells the user what the unused chi costs, or null when nothing does. */
 export function unusedChiWarning(
   cost: UnusedChiCost,
-  chiRate: number | null | undefined
+  feePolicy: WalletFeePolicy | number | null | undefined
 ): string | null {
-  if (cost.severity === "none") {
+  if (cost.severity === "none" || !feePolicy || (typeof feePolicy === "object" && feePolicy.txFeeMode === "free_metered")) {
     return null;
   }
-  const extra = formatChiWithXianCost(cost.extraChi, chiRate);
+  const extra = formatChiWithXianCost(cost.extraChi, feePolicy);
   const needed = `${formatNumber(cost.estimated)} chi`;
   if (cost.severity === "high") {
     const multiple = formatNumber(Math.round(cost.supplied / cost.estimated));
@@ -283,6 +294,8 @@ export interface ApprovalViewOptions {
   account?: string;
   chainId?: string;
   targetChainId?: string;
+  feePolicy?: WalletFeePolicy | null;
+  /** @deprecated Pass the complete policy when available. */
   chiRate?: number | null;
   /** The simulated chi of a transaction whose chi limit the site chose. */
   estimatedChi?: number | null;
@@ -456,7 +469,7 @@ function preparedTransactionDetails(
     compactDetail("Nonce", txPayload.nonce),
     compactDetail(
       "Chi",
-      formatChiWithXianCost(txPayload.chi_supplied, options?.chiRate),
+      formatChiWithXianCost(txPayload.chi_supplied, options?.feePolicy ?? options?.chiRate),
       { tone: chiTone }
     ),
     ...argumentDetails(txPayload.kwargs)
@@ -552,7 +565,7 @@ function sendCallChiDetail(
 ): ApprovalDetail | null {
   return chi == null || chi === ""
     ? compactDetail("Chi", "Not estimated", { tone: "danger" })
-    : compactDetail("Chi", formatChiWithXianCost(chi, options?.chiRate), {
+    : compactDetail("Chi", formatChiWithXianCost(chi, options?.feePolicy ?? options?.chiRate), {
         tone: unusedCost?.severity === "high" ? "danger" : "warning"
       });
 }
@@ -563,6 +576,7 @@ function siteChiCost(
   intent: Record<string, unknown>,
   options: ApprovalViewOptions | undefined
 ): UnusedChiCost | null {
+  if (options?.feePolicy?.txFeeMode === "free_metered") return null;
   return typeof chi === "number" && typeof options?.estimatedChi === "number"
     ? unusedChiCost({
         supplied: chi,
@@ -583,7 +597,7 @@ function sendCallView(
   const unusedCost = siteChiCost(chi, intent, options);
   const chiDetail = sendCallChiDetail(chi, options, unusedCost);
   const chiKnown = chi != null && chi !== "";
-  const unusedWarning = unusedCost ? unusedChiWarning(unusedCost, options?.chiRate) : null;
+  const unusedWarning = unusedCost ? unusedChiWarning(unusedCost, options?.feePolicy ?? options?.chiRate) : null;
   return {
     title: "Send contract call",
     description:

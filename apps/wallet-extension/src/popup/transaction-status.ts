@@ -1,3 +1,4 @@
+import { privatePaymentMessage } from "@xian-tech/client";
 import { transactionActivityStatus } from "@xian-tech/wallet-core";
 import type { TransactionSubmission } from "@xian-tech/provider";
 import { failureMessage } from "./activity";
@@ -58,7 +59,9 @@ function submissionStatus(
   if (status === "rejected" || !result.submitted) {
     return failedStatus(labels, failureMessage(result.message)?.trim() ?? null);
   }
-  return { message: "Transaction pending.", tone: "info", icon: "info" };
+  const unknown = privatePaymentMessage("unknown");
+  const message = result.message === unknown ? unknown : "Transaction pending.";
+  return { message, tone: "info", icon: "info" };
 }
 
 /** The final flash for a send: an executed failure (e.g. out of chi) wins over finalized. */

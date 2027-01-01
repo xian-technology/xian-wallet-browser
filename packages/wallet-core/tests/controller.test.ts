@@ -31,6 +31,10 @@ import {
 
 const PRIVATE_KEY = "11".repeat(32);
 const LOCAL_CHAIN = "xian-local-1";
+const sdkPolicy = (chiRate: bigint, maxTxChi = 200_000) => ({ txFeeMode: "paid_metered", chiRate, maxTxChi } as const);
+const freeSimulation = {
+  status: 0, chi_used: 500, chi_rate: "25", tx_fee_mode: "free_metered", max_tx_chi: 501, estimated_fee: "0"
+};
 const ORIGIN = "https://app.example";
 interface MemoryStore extends WalletControllerStore {
   current(): StoredWalletState | null;
@@ -1042,7 +1046,7 @@ describe("@xian-tech/wallet-core controller", () => {
     const store = createStore();
     const client = createClient();
     vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 312 });
-    client.getChiRate = vi.fn(async () => 20);
+    client.getFeePolicy = vi.fn(async () => sdkPolicy(20n));
     const controller = new WalletController({
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
       version: "0.1.0-test",
@@ -1080,7 +1084,7 @@ describe("@xian-tech/wallet-core controller", () => {
     const client = createClient();
     // 498 simulated + the 2-chi margin = 500 supplied.
     vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 498 });
-    client.getChiRate = vi.fn(async () => 25);
+    client.getFeePolicy = vi.fn(async () => sdkPolicy(25n));
     const controller = new WalletController({
       wallet: {
         id: "xian-wallet",
@@ -4439,6 +4443,38 @@ describe("wallet session cancellation", () => {
       expect(client.buildTx).not.toHaveBeenCalled();
     });
 
+    it("uses the simulation fee and chain cap without separate policy reads", async () => {
+      const client = createClient();
+      client.getFeePolicy = vi.fn(async () => sdkPolicy(25n));
+      vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 500, simulation: freeSimulation });
+      const controller = makeController(createStore(), client);
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+      const call = { contract: "currency", function: "transfer", kwargs: {} };
+      const estimate = await controller.estimateTransactionChi(call);
+      expect(JSON.parse(JSON.stringify(estimate))).toEqual({
+        estimated: 500, supply: 501, estimatedFee: "0",
+        feePolicy: { txFeeMode: "free_metered", maxTxChi: 501, chiRate: "25" }
+      });
+      vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 500, simulation: { ...freeSimulation, estimated_fee: "1" } });
+      await expect(controller.estimateTransactionChi(call)).rejects.toThrow("Inconsistent simulation fee");
+      expect(client.getFeePolicy).not.toHaveBeenCalled();
+    });
+
+    it("reads legacy fees with full precision and never guesses free mode", async () => {
+      const client = createClient();
+      client.getFeePolicy = vi.fn(async () => sdkPolicy(10n ** 25n, 500));
+      vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 500, simulation: { status: 0, chi_used: 500 } });
+      const controller = makeController(createStore(), client);
+      await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+      const call = { contract: "currency", function: "transfer", kwargs: {} };
+      expect(await controller.estimateTransactionChi(call)).toMatchObject({
+        supply: 500, estimatedFee: "0.00000000000000000000005",
+        feePolicy: { chiRate: "10000000000000000000000000", txFeeMode: "paid_metered" }
+      });
+      vi.mocked(client.getFeePolicy).mockRejectedValue(Error("offline"));
+      expect(await controller.estimateTransactionChi(call)).toMatchObject({ feePolicy: null, estimatedFee: null });
+    });
+
     it("reports the estimate and the chi to supply for wallet sends", async () => {
       const store = createStore();
       const client = createClient();
@@ -4448,10 +4484,10 @@ describe("wallet session cancellation", () => {
 
       await expect(
         controller.estimateTransactionChi({ contract: "currency", function: "transfer", kwargs: {} })
-      ).resolves.toEqual({ estimated: 500, supply: 502 });
+      ).resolves.toEqual({ estimated: 500, supply: 502, feePolicy: null, estimatedFee: null });
       await expect(
         controller.estimateTransactionChi({ contract: "validators", function: "claim_unbond", kwargs: {} })
-      ).resolves.toEqual({ estimated: 500, supply: 620 });
+      ).resolves.toEqual({ estimated: 500, supply: 620, feePolicy: null, estimatedFee: null });
     });
 
     it("refuses a wallet send whose estimate exceeds the transaction cap", async () => {
@@ -4620,6 +4656,25 @@ describe("approved provider requests", () => {
     const params = store.currentApprovals()[approvalId]!.record.request.params as Array<{ intent: Record<string, unknown> }>;
     return params[0]!.intent;
   };
+
+  it("uses one free simulation for the site approval and suppresses paid warnings", async () => {
+    const { controller, client } = await connectedController();
+    client.getFeePolicy = vi.fn(async () => sdkPolicy(10n));
+    vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 500, simulation: freeSimulation });
+    const intent = { contract: "currency", function: "transfer", kwargs: {} };
+    for (const [id, call] of [["auto", intent], ["manual", { ...intent, chi: 5_000 }]] as const) {
+      vi.mocked(client.estimateChi).mockResolvedValue({ estimated: 500, simulation: {
+        ...freeSimulation, max_tx_chi: id === "auto" ? 501 : 20_000
+      } });
+      const pending = await controller.startProviderRequest(id, ORIGIN, { method: "xian_sendCall", params: [{ intent: call }] });
+      if (pending.status !== "pending") throw Error("No approval");
+      const view = await controller.getApprovalView(pending.approvalId);
+      expect(view.details).toContainEqual(expect.objectContaining({ label: "Chi", value: id === "auto" ? "501 (0 XIAN)" : "5,000 (0 XIAN)" }));
+      expect(view.warnings.join(" ")).not.toContain("Half of unused");
+    }
+    expect(client.estimateChi).toHaveBeenCalledTimes(2);
+    expect(client.getFeePolicy).not.toHaveBeenCalled();
+  });
 
   it("keeps the chi a send-call already names (the simulation only informs the review)", async () => {
     const { controller, client, store } = await connectedController({ estimated: 500 });
@@ -4959,6 +5014,50 @@ describe("private payment fee policy", () => {
     expect(JSON.stringify(result)).not.toContain("secret node payload");
   });
 
+  it("hides private RPC failures from advanced calls, site preparation and approval", async () => {
+    const { client, controller, reviewedContext } = await setup();
+    const intent = { contract: "con_native_shielded_pool", function: "pay", kwargs: { record: "local" }, chi: 2000 };
+    vi.mocked(client.buildTx).mockRejectedValue(Error("secret node payload"));
+    await expect(controller.sendDirectTransaction({ ...intent, reviewedContext })).rejects.toThrow("Could not verify this private transaction");
+    const connect = await controller.startProviderRequest("connect", ORIGIN, {method: "xian_requestAccounts"});
+    if (connect.status !== "pending") throw Error("Missing connection review");
+    await controller.resolveApproval(connect.approvalId, true);
+    const refusal = { status: "rejected", error: { message: expect.stringMatching(/^Could not verify this private transaction/) } };
+    await expect(controller.startProviderRequest("prepare", ORIGIN, {
+      method: "xian_prepareTransaction", params: [{ intent }]
+    })).resolves.toMatchObject(refusal);
+    const pending = await controller.startProviderRequest("send", ORIGIN, {
+      method: "xian_sendCall", params: [{ intent }]
+    });
+    if (pending.status !== "pending") throw Error("Missing call review");
+    await controller.resolveApproval(pending.approvalId, true);
+    const result = await controller.getProviderRequestStatus("send");
+    expect(result).toMatchObject(refusal);
+    expect(JSON.stringify(result)).not.toContain("secret node payload");
+    expect(client.broadcastTx).not.toHaveBeenCalled();
+  });
+
+  it("keeps a site's private call pending after a handoff without a confirmed result", async () => {
+    const { client, controller } = await setup();
+    const connect = await controller.startProviderRequest("connect", ORIGIN, {method: "xian_requestAccounts"});
+    if (connect.status !== "pending") throw Error("Missing connection review");
+    await controller.resolveApproval(connect.approvalId, true);
+    client.broadcastTx = vi.fn(async tx => ({
+      txHash: prepareTransaction(tx).txHash, mode: "checktx", submitted: false, admission: "unknown",
+      finalized: false, nonce: tx.payload.nonce, chiSupplied: tx.payload.chi_supplied,
+      message: "secret node payload", response: { debug: "secret node payload" }
+    }));
+    const intent = { contract: "currency", function: "approve", kwargs: { to: "con_native_shielded_pool", amount: 1 }, chi: 2000 };
+    const pending = await controller.startProviderRequest("send", ORIGIN, { method: "xian_sendCall", params: [{ intent }] });
+    if (pending.status !== "pending") throw Error("Missing call review");
+    await controller.resolveApproval(pending.approvalId, true);
+    const result = await controller.getProviderRequestStatus("send");
+    expect(result).toMatchObject({ status: "fulfilled", result: {
+      status: "pending", admission: "unknown", message: expect.stringContaining("Check its status before trying again")
+    } });
+    expect(JSON.stringify(result)).not.toContain("secret node payload");
+  });
+
   it("does not expose node errors while reading the private fee limit", async () => {
     const { controller, feeCap } = await setup();
     feeCap.mockRejectedValue(Error("secret node payload"));
@@ -5024,12 +5123,12 @@ describe("private payment fee policy", () => {
 
   it("tells the fee in XIAN, reads the pool allowance and says when the public account is short", async () => {
     const { client, controller, execute, sender } = await setup();
-    client.getChiRate = vi.fn(async () => 100);
+    client.getFeePolicy = vi.fn(async () => sdkPolicy(100n));
     client.getState = vi.fn(async (_contract, variable) => ({ __fixed__: variable === "balances" ? "80" : "1.5" }));
     await expect(controller.privatePayments({ action: "allowance" })).resolves.toEqual({ allowance: "150000000" });
     expect(client.getState).toHaveBeenCalledWith("currency", "approvals", [sender, "con_native_shielded_pool"]);
     const allow = (amount: string) => controller.privatePayments({ action: "prepare", password: "", intent: { op: "allowance", amount, recipient: "", chi: 1000 } });
-    await expect(allow("1000000000")).resolves.toMatchObject({ review: { chiRate: 100 } });
+    await expect(allow("1000000000")).resolves.toMatchObject({ review: { chiRate: "100" } });
     await expect(allow("2000000000")).rejects.toThrow("Your public account has 80 XIAN. You need 20 XIAN, plus up to 66 XIAN for network fees");
     expect(execute).not.toHaveBeenCalled();
   });
@@ -5043,6 +5142,12 @@ describe("private payment fee policy", () => {
       createClient: () => createClient(), privateEngine: { discover, history, execute: vi.fn(), feeCap: vi.fn() }
     });
     await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+    discover.mockRejectedValueOnce(Error("This network has no private XIAN."));
+    await expect(controller.privatePayments({ action: "configure" })).rejects.toThrow("This network has no private XIAN.");
+    history.mockRejectedValueOnce(Error("native pool capability or scope mismatch"));
+    await expect(controller.privatePayments({ action: "configure" })).rejects.toThrow("profile mismatch");
+    history.mockRejectedValueOnce(Error("native pool capability or scope mismatch: private payload"));
+    await expect(controller.privatePayments({ action: "configure" })).rejects.toThrow(/^Could not verify private payment history with the validating node\.$/);
     await expect(controller.privatePayments({ action: "configure" })).resolves.toMatchObject({ configured: true });
     expect(discover).toHaveBeenCalledWith(store.current()!.rpcUrl);
     expect(store.current()!.privateProfiles?.[0]?.pin.pool_id).toBe("a".repeat(64));

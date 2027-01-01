@@ -24,7 +24,7 @@ function draw(step: StakingStep, change: Partial<StakingModel> = {}) {
 }
 
 function review(action: StakingAction, state: StakingOverview, change: Partial<StakingModel> = {}, supply = 3_000) {
-  const step: StakingStep = { at: "review", action, from: { at: "list" }, estimate: { estimated: supply, supply }, chiRate: 500, context: {} as ApprovalContext };
+  const step: StakingStep = { at: "review", action, from: { at: "list" }, estimate: { estimated: supply, supply, estimatedFee: String(supply/500), feePolicy: { txFeeMode: "paid_metered", chiRate: "500", maxTxChi: 200_000 } }, context: {} as ApprovalContext };
   return draw(step, { overview: state, ...change });
 }
 

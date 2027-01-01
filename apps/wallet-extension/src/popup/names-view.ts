@@ -1,6 +1,6 @@
 import { fixedUnits } from "@xian-tech/dex";
 import { nameCalls, namePrice, type NameCall, type NameOffer, type NameTerm, type NftPicture } from "@xian-tech/client";
-import { formatChiWithXianCost, type ApprovalContext, type WalletName, type WalletNames } from "@xian-tech/wallet-core";
+import { type WalletFeeEstimate, type ApprovalContext, type WalletName, type WalletNames } from "@xian-tech/wallet-core";
 
 import { renderAccountSeal } from "../shared/account-seal";
 import { renderSeal } from "../shared/brand";
@@ -10,7 +10,7 @@ import {
   renderAttributes,
   renderCard,
   renderEmpty,
-  renderFeeCard,
+  renderEstimatedFee,
   renderGroup,
   renderPageHeader,
   renderRow,
@@ -40,8 +40,7 @@ export type NamesStep =
       at: "review";
       change: NameChange;
       from: NamesStep;
-      estimate: { estimated: number; supply: number };
-      chiRate: number | null;
+      estimate: WalletFeeEstimate;
       context: ApprovalContext;
     }
   | { at: "sending"; label: string };
@@ -364,7 +363,7 @@ function renderPictureTiles(pictures: NftPicture[] | null, avatar: string | null
   return `<section class="group"><div class="group-head"><h2 class="group-title">Your NFTs</h2></div><div class="picture-tiles">${tiles.join("")}</div></section>`;
 }
 
-function renderReview(model: NamesModel, { change, estimate, chiRate }: Extract<NamesStep, { at: "review" }>): string {
+function renderReview(model: NamesModel, { change, estimate }: Extract<NamesStep, { at: "review" }>): string {
   const text = textOf(change);
   const call = callOf(change);
   const picture = change.kind === "picture" ? change.picture : null;
@@ -384,7 +383,7 @@ function renderReview(model: NamesModel, { change, estimate, chiRate }: Extract<
           renderSummaryRow("Contract", call.contract) +
           renderSummaryRow("Function", call.function)
       )}
-      ${renderFeeCard(formatChiWithXianCost(estimate.estimated, chiRate) ?? "Not available")}
+      ${renderEstimatedFee(estimate)}
       <footer class="page-actions">
         <button type="button" class="button secondary" data-names-back>Cancel</button>
         <button type="button" class="button sign" data-name-send>${text.send}</button>

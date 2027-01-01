@@ -42,6 +42,14 @@ describe("transaction final status", () => {
     });
   });
 
+  it("warns before retrying an uncertain private call without copying other pending replies", () => {
+    const message = "This private transaction may still complete. Check its status before trying again.";
+    const pending = { submitted: true, admission: "unknown", finalized: false, message } satisfies SendTransactionResult;
+    expect(transactionFinalStatus(pending)).toMatchObject({ message, tone: "info" });
+    expect(shouldCloseReview(pending)).toBe(true);
+    expect(transactionFinalStatus({ ...pending, message: message + " secret" })).toMatchObject({ message: "Transaction pending." });
+  });
+
   it("keeps the submission outcomes without a receipt", () => {
     expect(transactionFinalStatus({ ...sent, finalized: false }, { accepted: "Swap accepted." })).toMatchObject({
       message: "Swap accepted.",

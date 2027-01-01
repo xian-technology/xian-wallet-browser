@@ -11,9 +11,15 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 - Every network needs its expected chain ID before the wallet can sign. For
   an older network, enter it in **Settings → Networks**. The wallet verifies
   it against the node before signing, even if the URL has stayed the same.
+- In `@xian-tech/wallet-core`, replace `WalletController.getChiRate()` with
+  `getFeePolicy()`. The policy includes the fee mode, a decimal string for
+  the exact rate, and the per-transaction chi limit.
 
 ### Changed
 
+- Reviews use the network’s simulated fee and show the chi budget. XIAN
+  **Max** reserves the paid fee, spends the full balance on a free network,
+  and waits for a verified fee policy if the cost is unknown.
 - Private payments explain known refusals without showing raw node replies.
   If a payment might still complete, check its status before trying again.
 

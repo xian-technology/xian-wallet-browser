@@ -118,6 +118,14 @@ review. If another wallet page changes the account or network, the review must b
 done again. Advanced call arguments keep their exact values. Transfers and calls
 use `xian_vm_v2`; enter exact amounts as decimal text.
 
+**Transaction fees.** The review shows the simulated execution fee and, when
+different, the budget you need with the wallet’s extra chi. On a paid network
+half of unused chi is charged. **Max** leaves room for the budget. On a free
+network transactions still use chi and must fit the limit, but the XIAN fee
+is zero. If a node skips the simulation or omits fee details, the wallet checks
+its committed fee policy. While the policy is unavailable, XIAN **Max** is
+disabled. Check the cost before approving a manual chi limit.
+
 **Site approvals.** A retry of a pending request shares the original review.
 After a restart the wallet reopens only reviews still linked to a waiting
 request. If the wallet cannot remember your choice to trust a site, the
