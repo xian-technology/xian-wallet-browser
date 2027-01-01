@@ -5140,19 +5140,21 @@ describe("private payment fee policy", () => {
   it("turns private XIAN on for the selected node without a profile file", async () => {
     const discover = vi.fn(async () => ({ chain_id: LOCAL_CHAIN, pool_id: "a".repeat(64), first_block_hash: "b".repeat(64) }));
     const store = createStore();
+    const checkpoint = vi.fn(async () => "2");
     const history = vi.fn(async () => ({ height: "2", history: { height: 2, block_hash: "c".repeat(64), notes: [], spent: [] } }));
     const controller = new WalletController({
       wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" }, version: "test", store,
-      createClient: () => createClient(), privateEngine: { discover, history, execute: vi.fn(), feeCap: vi.fn() }
+      createClient: () => createClient(), privateEngine: { discover, checkpoint, history, execute: vi.fn(), feeCap: vi.fn() }
     });
     await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
     discover.mockRejectedValueOnce(Error("This network has no private XIAN."));
     await expect(controller.privatePayments({ action: "configure" })).rejects.toThrow("This network has no private XIAN.");
-    history.mockRejectedValueOnce(Error("native pool capability or scope mismatch"));
+    checkpoint.mockRejectedValueOnce(Error("native pool capability or scope mismatch"));
     await expect(controller.privatePayments({ action: "configure" })).rejects.toThrow("profile mismatch");
-    history.mockRejectedValueOnce(Error("native pool capability or scope mismatch: private payload"));
+    checkpoint.mockRejectedValueOnce(Error("native pool capability or scope mismatch: private payload"));
     await expect(controller.privatePayments({ action: "configure" })).rejects.toThrow(/^Could not verify private payment history with the validating node\.$/);
     await expect(controller.privatePayments({ action: "configure" })).resolves.toMatchObject({ configured: true });
+    expect(history).not.toHaveBeenCalled();
     expect(discover).toHaveBeenCalledWith(store.current()!.rpcUrl);
     expect(store.current()!.privateProfiles?.[0]?.pin.pool_id).toBe("a".repeat(64));
   });

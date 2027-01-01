@@ -6,6 +6,10 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+### Breaking
+
+- Use verified public pool ranges for private sync and binary deposits and withdrawals. A configured wallet can issue invoices locally.
+
 ## 0.10.0 - 2027-01-01
 
 ### Breaking

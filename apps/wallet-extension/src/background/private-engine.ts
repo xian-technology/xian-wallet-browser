@@ -2,13 +2,16 @@ import {
   createMatRiCTProver,
   discoverMatRiCTPool,
   executeMatRiCTWallet,
-  loadMatRiCTHistory,
+  createMatRiCTHistoryLoader,
+  loadMatRiCTCheckpoint,
   loadPrivatePaymentFeeCap,
 } from "@xian-tech/client/matrict";
 import {
   privateHistoryOptions,
   type PrivateWalletPlatform,
 } from "@xian-tech/client/matrict-product";
+
+const loadMatRiCTHistory = createMatRiCTHistoryLoader();
 
 let prover: ReturnType<typeof createMatRiCTProver> | undefined;
 async function localProver() {
@@ -27,12 +30,13 @@ async function localProver() {
   }
   return prover;
 }
-export const privateEngine: Pick<PrivateWalletPlatform, "execute" | "history" | "feeCap" | "discover"> =
+export const privateEngine: Pick<PrivateWalletPlatform, "execute" | "checkpoint" | "history" | "feeCap" | "discover"> =
   {
     execute: async (request) =>
       executeMatRiCTWallet(request, { prover: await localProver() }),
     discover: (rpcUrl) => discoverMatRiCTPool({ rpcUrl }),
     feeCap: (pin) => loadPrivatePaymentFeeCap(privateHistoryOptions(pin)),
+    checkpoint: async (pin) => String((await loadMatRiCTCheckpoint(privateHistoryOptions(pin))).height),
     history: async (pin) => {
       const history = await loadMatRiCTHistory(privateHistoryOptions(pin));
       return { history, height: String(history.height) };

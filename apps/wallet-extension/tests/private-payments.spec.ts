@@ -54,7 +54,7 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
       rpc_url: rpc.url,
     };
     await context.serviceWorkers()[0]!.evaluate(
-      ({ pin }) => {
+      ({ pin, root, proofs }) => {
         const original = globalThis.fetch.bind(globalThis);
         globalThis.fetch = (async (input, init) => {
           if (
@@ -66,25 +66,22 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
           const req = JSON.parse(String(init.body)),
             path = req.params.path;
           let result;
-          if (req.method === "block")
+          if (req.method === "commit")
             result = {
-              block_id: { hash: pin.first_block_hash },
-              block: {
-                header: {
-                  height: req.params.height,
-                  chain_id: pin.chain_id,
-                  app_hash: "d".repeat(64),
-                },
+              signed_header: {
+                commit: { height: req.params.height, block_id: { hash: pin.first_block_hash } },
+                header: { height: req.params.height, chain_id: pin.chain_id, app_hash: root },
               },
             };
-          else if (req.method === "abci_query" && path === "/matrict/status") {
+          else if (req.method === "abci_query" && ["/matrict/status", "/matrict/status/proof=1"].includes(path)) {
             const state = {
               enabled: !(globalThis as { noPool?: boolean }).noPool,
               suite: "xian-matrict-n50-v1",
               chain_id: pin.chain_id,
               pool_id: pin.pool_id,
               height: 2,
-              app_hash: "d".repeat(64),
+              app_hash: root,
+              proofs,
               note_count: 0,
               serial_count: 0,
             };
@@ -107,7 +104,12 @@ test("packaged private route requires a pinned pool, preserves its encrypted bac
           );
         }) as typeof fetch;
       },
-      { pin },
+      { pin, root: "91336857fade9708c878493662e718a3a16fd54495d4317a456ef9b702c3b9dc", proofs: [
+        "0kuJCKplOCBc6a63PbDqu0vWZR3HU2U09AWLOgB5+1JB4e/LbT61j9+ZC5TynjtAKkOQiTk9t9dQvf3WvHiRxQ==",
+        "dM0qJegty9c4S3/hjkF199LmTSHWjV4y0bCIxxhV8+Wq3SICEJAqyHVr0WEYwcnqjGyT1dH+9ZrRB7F0o6yOY7cUV7r1sZp0tLfj/Yuk8EpWhcPSFEWPMRRhn+XyGu8F",
+        "dM0qJegty9c4S3/hjkF199LmTSHWjV4y0bCIxxhV8+Wq3SICEJAqyHVr0WEYwcnqjGyT1dH+9ZrRB7F0o6yOYxexzoSLnqxN5SMfeDpu13CKYSA9HJCVdXy1XkIcx/Kj",
+        "0kuJCKplOCBc6a63PbDqu0vWZR3HU2U09AWLOgB5+1LsuE8EDIHov1QHGv7bVVAtlgWItQJ7hdPomX+gEh9AgQ=="
+      ] },
     );
     await page.getByText("Use a profile from the node operator").click();
     await page

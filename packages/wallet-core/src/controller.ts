@@ -300,7 +300,7 @@ export interface WalletNetworkClient {
 }
 
 export interface WalletControllerOptions {
-  privateEngine?: Pick<PrivateWalletPlatform, "execute" | "history" | "feeCap" | "discover">;
+  privateEngine?: Pick<PrivateWalletPlatform, "execute" | "checkpoint" | "history" | "feeCap" | "discover">;
   recordTransactionActivity?(activity: WalletTransactionActivity): Promise<void>;
   wallet: XianWalletDescriptor;
   version: string;
@@ -1212,6 +1212,12 @@ export class WalletController {
         await this.requireUnlockedSessionKey();
         return state;
       };
+      const unavailable = (error: unknown): never => {
+        if (error instanceof Error && error.message === "native pool capability or scope mismatch")
+          throw Error("Private network profile mismatch. Check the pool and chain ID.");
+        throw Error("Could not verify private payment history with the validating node.");
+      };
+      const engine = this.options.privateEngine;
       this.privateProduct = new PrivateWalletProduct({
         identity: async () => {
           const state = await current(),
@@ -1257,14 +1263,10 @@ export class WalletController {
           )
             throw Error("Private wallet changed before saving");
         },
+        checkpoint: engine?.checkpoint ? (pin) => engine.checkpoint!(pin).catch(unavailable) : undefined,
         history: async (pin) => {
-          if (!this.options.privateEngine)
-            throw Error("Private engine unavailable");
-          return this.options.privateEngine.history(pin).catch((error) => {
-            if (error instanceof Error && error.message === "native pool capability or scope mismatch")
-              throw Error("Private network profile mismatch. Check the pool and chain ID.");
-            throw Error("Could not verify private payment history with the validating node.");
-          });
+          if (!engine) throw Error("Private engine unavailable");
+          return engine.history(pin).catch(unavailable);
         },
         execute: async (req) => {
           if (!this.options.privateEngine)
