@@ -137,6 +137,10 @@ async function changeKeys(phrase: string, rpcUrl: string, cost: string): Promise
     await button(page, `Change keys for ${cost} XIAN`).click();
     await expect(heading(page)).toHaveText(/Your account (gets|has) its new keys/);
     await restart();
+    // A page that sees the change still pending shows the success screen when
+    // it lands. Reopen after confirmation to check the persisted account view.
+    await expect(heading(page)).toHaveText(/^(Your account has its new keys|This account has other keys)$/, { timeout: 30_000 });
+    await restart();
     await expect(heading(page)).toHaveText("This account has other keys", { timeout: 30_000 });
     await send(popup);
 
