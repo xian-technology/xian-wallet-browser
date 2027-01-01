@@ -1,5 +1,6 @@
 import {
   PrivateWalletProduct,
+  PrivatePaymentRefused,
   estimatePrivatePaymentChi,
   isPrivatePaymentCall,
   parsePrivateProfiles,
@@ -15,6 +16,7 @@ import { beginApprovalResolution, isApprovalResolutionActive } from "./approval-
 import {
   activityFromSubmission,
   publicTransactionActivity,
+  publicSubmission,
   type TransactionActivity
 } from "./transaction-activity.js";
 import { parseWatchedAsset } from "./watched-asset.js";
@@ -1169,6 +1171,13 @@ export class WalletController {
     return { state, pin, lease };
   }
 
+  private async privateFeeCap(pin: Parameters<PrivateWalletPlatform["feeCap"]>[0]): Promise<number> {
+    if (!this.options.privateEngine) throw Error("Private engine unavailable");
+    return this.options.privateEngine.feeCap(pin).catch(() => {
+      throw Error("Could not verify the private fee limit with the validating node.");
+    });
+  }
+
   async privatePayments(command: PrivateWalletCommand) {
     if (command.action === "prepare") {
       const state = this.requireStoredWallet(await this.loadWalletState());
@@ -1229,26 +1238,29 @@ export class WalletController {
         history: async (pin) => {
           if (!this.options.privateEngine)
             throw Error("Private engine unavailable");
-          return this.options.privateEngine.history(pin);
+          return this.options.privateEngine.history(pin).catch(() => {
+            throw Error("Could not verify private payment history with the validating node.");
+          });
         },
         execute: async (req) => {
           if (!this.options.privateEngine)
             throw Error("Private engine unavailable");
           return this.options.privateEngine.execute(req);
         },
-        feeCap: async (pin) => {
-          if (!this.options.privateEngine) throw Error("Private engine unavailable");
-          return this.options.privateEngine.feeCap(pin);
-        },
+        feeCap: (pin) => this.privateFeeCap(pin),
         discover: async (rpcUrl) => {
           if (!this.options.privateEngine?.discover) throw Error("Private engine unavailable");
-          return this.options.privateEngine.discover(rpcUrl);
+          return this.options.privateEngine.discover(rpcUrl).catch(() => {
+            throw Error("Could not verify the private pool on this network.");
+          });
         },
         chiRate: () => this.getChiRate(),
         funds: async (sender) => {
           const client = this.currentClient(await current());
           if (!client.getState) throw Error("Current RPC cannot read public balances");
-          return readPublicXian((...key) => client.getState!(...key), sender);
+          return readPublicXian((...key) => client.getState!(...key), sender).catch(() => {
+            throw Error("Could not verify the public balance and private pool permission.");
+          });
         },
         estimateChi: async (sender, call, pin, guard, maxTxChi) => {
           const state = await current();
@@ -1257,7 +1269,9 @@ export class WalletController {
           }
           const client = this.currentClient(state);
           await guard();
-          return estimatePrivatePaymentChi(client, sender, call, maxTxChi);
+          return estimatePrivatePaymentChi(client, sender, call, maxTxChi).catch(() => {
+            throw Error("Could not estimate the private pool permission fee.");
+          });
         },
         recover: async (pending, pin, sender, guard) => {
           const state = await current();
@@ -1272,7 +1286,12 @@ export class WalletController {
             (hash) => client.getTx!(hash),
             (tx) =>
               client.broadcastTx(tx, { mode: "checktx", waitForTx: true }),
-          );
+          ).catch(async error => {
+            if (error instanceof PrivatePaymentRefused && error.hash.toUpperCase() === pending.hash) {
+              await this.reportTransactionActivity(state, { txHash: pending.hash, status: "rejected", success: false });
+            }
+            throw error;
+          });
           await this.reportTransactionActivity(state, {
             txHash: receipt.hash,
             status: receipt.finalized ? "finalized" : "pending",
@@ -1315,8 +1334,13 @@ export class WalletController {
                 await guardReview();
               },
             },
-          );
-          return privatePaymentReceipt(await this.recordSubmissionActivity(state, call, result));
+          ).catch(() => {
+            // Once the signed transaction is saved the SDK reports an unknown
+            // outcome. Earlier transport failures must not expose RPC text either.
+            throw Error("Could not verify or send this private payment. Check its status before trying again.");
+          });
+          await this.recordSubmissionActivity(state, call, result);
+          return privatePaymentReceipt(result);
         },
       });
     }
@@ -2752,7 +2776,7 @@ export class WalletController {
             this.accountContext(current) !== this.accountContext(state)) {
           throw Error("Verify the current private network profile.");
         }
-        const cap = await this.options.privateEngine.feeCap(pin);
+        const cap = await this.privateFeeCap(pin);
         const chi = tx.payload.chi_supplied;
         requirePrivatePaymentChi(typeof chi === "bigint" ? Number(chi) : chi, cap);
         if ((await this.currentPrivateNetwork()).lease !== lease) {
@@ -2862,7 +2886,7 @@ export class WalletController {
   ): Promise<TransactionSubmission> {
     const activity = activityFromSubmission(call, result);
     if (activity) await this.reportTransactionActivity(state, activity);
-    return result;
+    return publicSubmission(call, result);
   }
 
   private async sendCallWithActivity(
@@ -2882,7 +2906,7 @@ export class WalletController {
   ): Promise<TransactionSubmission> {
     const client = this.currentClient(state);
     const waitForReceipt = options.waitForTx && client.waitForTx?.bind(client);
-    const submission = await submit({
+    const result = await submit({
       ...options,
       ...(waitForReceipt ? { waitForTx: false } : {}),
       onPreparedTransaction: async (prepared) => {
@@ -2891,7 +2915,7 @@ export class WalletController {
         await this.reportTransactionActivity(state, { txHash: prepared.txHash, status: "pending", success: false, call });
       }
     });
-    await this.recordSubmissionActivity(state, call, submission);
+    const submission = await this.recordSubmissionActivity(state, call, result);
     const { txHash } = submission;
     if (!waitForReceipt || rejectedSubmission(submission) || submission.finalized || !txHash) {
       return submission;

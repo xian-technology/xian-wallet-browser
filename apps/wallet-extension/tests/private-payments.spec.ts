@@ -333,7 +333,7 @@ test("reopening an approved payment keeps the receipt pending until the node rep
     await expect(page.locator("#prepare")).toBeHidden();
     await page.locator("#resume").click();
     await expect(page.locator("#status")).toContainText(
-      "not confirmed yet",
+      "Check its status before trying again",
     );
     await page.reload();
     await expect(page.locator("#pending-hash")).toHaveText("A".repeat(64));

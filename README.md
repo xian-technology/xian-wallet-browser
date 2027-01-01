@@ -139,6 +139,10 @@ are public, and the public account pays the fees. The
 [private wallet guide](https://docs.xian.technology/tools/xian-wallet-browser#private-xian)
 covers fees, funding and recovery.
 
+When the node refuses a payment, the wallet explains known causes without
+showing the node's raw reply. If it cannot confirm the outcome, check the
+saved transaction in **Private XIAN** before starting another payment.
+
 ### Accounts
 
 A new account is ready at once, on every network: its address is shown as soon as the

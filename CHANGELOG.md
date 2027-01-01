@@ -12,6 +12,11 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
   an older network, enter it in **Settings → Networks**. The wallet verifies
   it against the node before signing, even if the URL has stayed the same.
 
+### Changed
+
+- Private payments explain known refusals without showing raw node replies.
+  If a payment might still complete, check its status before trying again.
+
 ### Fixed
 
 - A site gets the transaction result even when the wallet cannot save a

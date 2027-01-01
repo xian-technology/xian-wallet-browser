@@ -8,6 +8,7 @@ import {
   PRIVATE_XIAN_ONE_PIECE,
   readPrivateXianInvoice,
   privateXianInvoiceFingerprint,
+  privatePaymentMessage,
   type PrivatePaymentIntent,
   type PrivatePaymentOperation,
   type PrivatePaymentReview,
@@ -201,7 +202,9 @@ function bind(id: string, fn: () => Promise<void>, progress?: string) {
         profile = {};
       });
       if (start === revision) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = (id === "approve" || id === "resume") && profile.pendingHash
+          ? privatePaymentMessage("unknown")
+          : error instanceof Error ? error.message : String(error);
         if (message === PRIVATE_XIAN_ONE_PIECE) onePiece = true;
         hint(message);
       }
@@ -466,7 +469,7 @@ function receiptText(receipt: NonNullable<PrivateWalletResult["receipt"]>) {
   if (receipt.failed)
     return "The transaction failed. No XIAN moved, but the network kept its fee.";
   if (!receipt.finalized)
-    return "Sent, but not confirmed yet. Do not send it again: check it below.";
+    return privatePaymentMessage("unknown");
   return submitted ? describePrivatePayment(submitted).done : "The transaction is confirmed.";
 }
 function takeReceipt(receipt: NonNullable<PrivateWalletResult["receipt"]>) {

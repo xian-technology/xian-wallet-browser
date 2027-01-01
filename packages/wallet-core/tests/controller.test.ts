@@ -4903,6 +4903,70 @@ describe("private payment fee policy", () => {
     return { client, controller, execute, feeCap, pin, recordTransactionActivity, sender: state.publicKey, reviewedContext: signingContextForPopup(created.popupState) };
   }
 
+  it.each([
+    ["rejected", "nonce is too low", "transaction number is no longer available"],
+    ["rejected", "secret node payload", "The node refused this transaction."],
+    ["unknown", "secret node payload", "Check its status before trying again"]
+  ] as const)("shows only a curated %s result for %s", async (admission, message, explanation) => {
+    const { client, controller, recordTransactionActivity } = await setup();
+    client.broadcastTx = vi.fn(async tx => ({
+      txHash: prepareTransaction(tx).txHash, mode: "checktx", submitted: false, admission, message,
+      finalized: false, nonce: tx.payload.nonce, chiSupplied: tx.payload.chi_supplied, response: { message }
+    }));
+    const command = { action: "prepare", password: "", intent: { op: "allowance", amount: "1", recipient: "", chi: 2000 } } as const;
+    const { review } = await controller.privatePayments(command);
+    const error = await controller.privatePayments({ action: "approve", id: review!.id }).catch(error => error);
+    expect(error.message).toContain(explanation);
+    expect(error.message).not.toContain(message);
+    const status = await controller.privatePayments({ action: "status" });
+    if (admission === "unknown") {
+      expect(status.pendingHash).toMatch(/^[a-f0-9]{64}$/i);
+      client.getTx = vi.fn(async () => { throw Error("secret node payload"); });
+      await expect(controller.privatePayments({ action: "resume" })).rejects.toThrow("Check its status before trying again");
+      expect((await controller.privatePayments({ action: "status" })).pendingHash).toBe(status.pendingHash);
+      await expect(controller.privatePayments(command)).rejects.toThrow("previously approved");
+    } else {
+      expect(status.pendingHash).toBeFalsy();
+    }
+    expect(recordTransactionActivity).toHaveBeenLastCalledWith(expect.objectContaining({
+      status: admission === "unknown" ? "pending" : "rejected"
+    }));
+    expect(JSON.stringify(recordTransactionActivity.mock.calls)).not.toContain(message);
+  });
+
+  it("hides transport details if the node stops before the private allowance is signed", async () => {
+    const { client, controller } = await setup();
+    const { review } = await controller.privatePayments({
+      action: "prepare", password: "", intent: { op: "allowance", amount: "1", recipient: "", chi: 2000 }
+    });
+    vi.mocked(client.getChainId).mockRejectedValue(Error("secret node payload"));
+    await expect(controller.privatePayments({ action: "approve", id: review!.id }))
+      .rejects.toThrow("Could not verify or send this private payment");
+    expect(client.broadcastTx).not.toHaveBeenCalled();
+  });
+
+  it("does not pass the node response to the popup for a direct private call", async () => {
+    const { client, controller, reviewedContext } = await setup();
+    client.broadcastTx = vi.fn(async tx => ({
+      txHash: prepareTransaction(tx).txHash, mode: "checktx", submitted: false, admission: "rejected",
+      finalized: false, nonce: tx.payload.nonce, chiSupplied: tx.payload.chi_supplied,
+      message: "transaction pool is full", response: { raw: "secret node payload" }
+    }));
+    const result = await controller.sendDirectTransaction({
+      contract: "con_native_shielded_pool", function: "pay", kwargs: { record: "local" }, chi: 2000, reviewedContext
+    });
+    expect(result).toMatchObject({ message: expect.stringContaining("The node is busy."), admission: "rejected" });
+    expect(JSON.stringify(result)).not.toContain("secret node payload");
+  });
+
+  it("does not expose node errors while reading the private fee limit", async () => {
+    const { controller, feeCap } = await setup();
+    feeCap.mockRejectedValue(Error("secret node payload"));
+    await expect(controller.privatePayments({
+      action: "prepare", password: "", intent: { op: "allowance", amount: "1", recipient: "", chi: 2000 }
+    })).rejects.toThrow("Could not verify the private fee limit");
+  });
+
   it("reports a private allowance and its recovered receipt using the original hash", async () => {
     const { client, controller, recordTransactionActivity, sender } = await setup();
     client.broadcastTx = vi.fn(async tx => ({

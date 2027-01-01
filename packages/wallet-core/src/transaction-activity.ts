@@ -1,6 +1,6 @@
 import type { TransactionSubmission as ProviderSubmission } from "@xian-tech/provider";
 import type { TransactionSubmission } from "@xian-tech/client";
-import { isPrivatePaymentCall } from "@xian-tech/client/matrict-product";
+import { isPrivatePaymentCall, privatePaymentMessage } from "@xian-tech/client/matrict-product";
 import type { WalletActivityCall, WalletTransactionActivity } from "./types.js";
 
 export type TransactionActivity = Omit<WalletTransactionActivity, "scope">;
@@ -19,8 +19,9 @@ export function activityFromSubmission(
   const { txHash: receiptHash, success, message, execution } = result.receipt ?? {};
   const txHash = (result.txHash ?? receiptHash)?.trim();
   if (!txHash) return null;
-  // A node that refuses a transaction does not always say so in `admission`.
-  const status = !result.submitted && !result.finalized ? "rejected" : transactionActivityStatus(result);
+  // A saved private transaction can be recovered until its outcome is known.
+  const refused = !result.submitted && !result.finalized && !isPrivatePaymentCall(call);
+  const status = refused ? "rejected" : transactionActivityStatus(result);
   return {
     txHash,
     status,
@@ -43,4 +44,16 @@ export function publicTransactionActivity(activity: TransactionActivity): Transa
       kwargs: contract === "currency" ? { to: kwargs.to, amount: kwargs.amount } : {}
     }
   };
+}
+
+/** Keep private node replies out of the popup and the result returned to a site. */
+export function publicSubmission(call: WalletActivityCall, result: TransactionSubmission): TransactionSubmission {
+  if (!isPrivatePaymentCall(call)) return result;
+  const { submitted, admission, finalized, txHash, mode, nonce, chiSupplied, receipt } = result;
+  const outcome = { submitted, admission, finalized, txHash, mode, nonce, chiSupplied, response: {} };
+  if (finalized && receipt) {
+    return { ...outcome, receipt: { success: receipt.success, txHash, response: {} } };
+  }
+  if (admission === "accepted") return outcome;
+  return { ...outcome, message: privatePaymentMessage(admission, result.message) };
 }
