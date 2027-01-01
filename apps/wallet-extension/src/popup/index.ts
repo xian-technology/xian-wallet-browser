@@ -1068,7 +1068,8 @@ function draftFromPreset(
   preset: PopupState["networkPresets"][number]
 ): NetworkDraft {
   return {
-    id: preset.builtin ? undefined : preset.id,
+    id: preset.id,
+    builtin: preset.builtin,
     name: preset.name,
     chainId: preset.chainId ?? "",
     rpcUrl: preset.rpcUrl,

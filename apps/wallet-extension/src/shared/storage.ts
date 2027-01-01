@@ -399,7 +399,8 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
 
   const localPreset: WalletNetworkPreset = DEFAULT_NETWORK_PRESETS[0]
     ? {
-        ...DEFAULT_NETWORK_PRESETS[0]
+        ...DEFAULT_NETWORK_PRESETS[0],
+        chainId: undefined
       }
     : {
         id: LOCAL_NETWORK_PRESET_ID,
@@ -435,10 +436,14 @@ function normalizeWalletState(value: unknown): StoredWalletState | null {
         ];
       })
     : [];
-  const networkPresets: WalletNetworkPreset[] =
-    rawPresets.length > 0
-      ? rawPresets
-      : [localPreset];
+  if (!rawPresets.length && typeof value.rpcUrl === "string" && value.rpcUrl !== localPreset.rpcUrl) {
+    // Older wallets had just an endpoint. Keep it editable without trusting any reported ID.
+    rawPresets.push({
+      id: "custom-network", name: "Custom network", rpcUrl: value.rpcUrl,
+      dashboardUrl: typeof value.dashboardUrl === "string" ? value.dashboardUrl : undefined
+    });
+  }
+  const networkPresets = rawPresets.length ? rawPresets : [localPreset];
   const activeNetworkId =
     typeof value.activeNetworkId === "string" &&
     networkPresets.some((preset) => preset.id === value.activeNetworkId)
@@ -929,10 +934,12 @@ export async function loadLocalActivityTxs(
   const store = await loadLocalActivityStore();
   const current = store[networkKey] ?? [];
   const oldKey = accountStorageKey(networkKey);
-  if (oldKey === networkKey || !store[oldKey]) return current;
-  // Keep the original data separate. Only indexed history can confirm its chain.
-  const older = store[oldKey].map(tx => ({ ...tx, chainUnknown: true }));
-  return [...current, ...older];
+  if (oldKey === networkKey) return current;
+  // Both the original journal and the later blank-ID bucket lack a confirmed chain.
+  const unknownKey = oldKey + "|chain:";
+  const older = [...(store[unknownKey] ?? []), ...(store[oldKey] ?? [])]
+    .map(tx => ({ ...tx, chainUnknown: true }));
+  return networkKey === unknownKey ? older : [...current, ...older];
 }
 
 const LOCAL_ACTIVITY_ORDER = ["pending", "rejected", "accepted", "finalized"] as const;

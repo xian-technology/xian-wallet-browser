@@ -249,6 +249,9 @@ test("a network is asked for while none answers, and a wrong address can be put 
   await wallet.says("Connect to a network");
   await wallet.type("#connect-rpc-url", "http://node.example");
   await wallet.press("Connect");
+  await expect(wallet.page.locator("#connect-chain-id:invalid")).toBeVisible();
+  await wallet.type("#connect-chain-id", node.chainId);
+  await wallet.press("Connect");
   await wallet.says("This address starts with http://");
   await wallet.type("#connect-rpc-url", "https://127.0.0.1:1");
   await wallet.press("Connect");

@@ -23,7 +23,7 @@ const state = {
   chainId: "xian-local-1",
   networkStatus: "ready",
   networkPresets: [
-    { id: "local", name: "Local node", rpcUrl: "http://127.0.0.1:26657", builtin: true },
+    { id: "local", name: "Local node", chainId: "xian-local-1", rpcUrl: "http://127.0.0.1:26657", builtin: true },
     { id: "mine", name: "<b>Mine</b>", rpcUrl: "http://10.0.0.2:26657", builtin: false, allowInsecureHttp: true }
   ]
 } as unknown as PopupRuntimeState;
@@ -79,8 +79,17 @@ describe("networks page", () => {
     expect(html).toContain("xian-local-1");
   });
 
+  it("lets a holder confirm an older built-in preset and never promises offline signing", () => {
+    const preset = { ...state.networkPresets[0]!, chainId: undefined };
+    const html = renderNetworksPage({ ...state, networkStatus: "unconfigured", networkPresets: [preset] });
+    expect(html).toContain('data-edit-network="local"');
+    expect(html).toContain("expected chain ID");
+    expect(renderNetworksPage({ ...state, networkStatus: "unreachable" })).toContain("Signing is unavailable");
+  });
+
   it("deletes only a network that was saved before", () => {
     const draft = { name: "Mine", chainId: "", rpcUrl: "", dashboardUrl: "", dollarToken: "con_usd", allowInsecureHttp: true, makeActive: false };
+    expect(renderNetworkForm(draft)).toMatch(/id="network-chain-id"[^>]*required/);
     expect(renderNetworkForm(draft)).not.toContain("data-delete-network");
     expect(renderNetworkForm({ ...draft, id: "mine" })).toContain('data-delete-network="mine"');
     expect(renderNetworkForm(draft)).toMatch(/id="network-allow-insecure-http"[^>]*checked/);

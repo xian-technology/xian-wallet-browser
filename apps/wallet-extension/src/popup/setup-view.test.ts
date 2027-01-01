@@ -71,11 +71,12 @@ describe("first run", () => {
 });
 
 describe("renderConnectScreen", () => {
-  it("asks for the one thing it needs, can wait, and folds the rest away", () => {
+  it("asks for the node and expected chain, can wait, and folds the rest away", () => {
     const [first, more] = renderConnectScreen().split("<details") as [string, string];
-    expect(first.match(/<input/g)).toHaveLength(1);
+    expect(first.match(/<input/g)).toHaveLength(2);
+    expect(first).toMatch(/id="connect-chain-id"[^>]*required/);
     expect(first).toMatch(/id="connect-rpc-url"[^>]*required/);
-    for (const id of ["connect-name", "connect-chain-id", "connect-dashboard-url", "connect-allow-insecure-http"]) expect(more).toContain(`id="${id}"`);
+    for (const id of ["connect-name", "connect-dashboard-url", "connect-allow-insecure-http"]) expect(more).toContain(`id="${id}"`);
     expect(more).toContain("data-connect-later");
     expect(first).toMatch(/id="connect-rpc-url"[^>]*value=""/);
   });

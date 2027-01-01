@@ -565,6 +565,7 @@ export function popupStateBanner(state: PopupState): string {
   if (!state.unlocked) {
     return "Wallet is locked.";
   }
+  if (state.networkStatus === "unconfigured") return "Enter the expected chain ID in Settings → Networks before signing.";
   if (state.networkStatus === "mismatch") {
     return `Wallet unlocked, but ${state.activeNetworkName ?? "the active preset"} does not match the resolved chain.`;
   }

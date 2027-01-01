@@ -500,6 +500,14 @@ describe("wallet-extension storage", () => {
     expect(approval?.windowId).toBe(42);
   });
 
+  it.each(["http://127.0.0.1:26657", "https://node.example"])("does not add an ID to a wallet predating presets at %s", async rpcUrl => {
+    const wallet = { rpcUrl, publicKey: "a".repeat(64), encryptedPrivateKey: "key", walletEncryptionSalt: "salt", walletEncryptionIterations: 600_000 };
+    storage[STORAGE_KEY] = { version: STORAGE_SCHEMA_VERSION, wallet };
+    const restored = await loadWalletState();
+    expect(restored?.rpcUrl).toBe(rpcUrl);
+    expect(restored?.networkPresets[0]?.chainId).toBeUndefined();
+  });
+
   it("isolates edits of the same network and keeps older submissions without guessing their chain", async () => {
     const tx = { tx_hash: "old", sender: "alice", contract: "currency", function: "transfer", success: true };
     const key = (configuredChainId: string) => activityNetworkKey({
@@ -515,6 +523,15 @@ describe("wallet-extension storage", () => {
     }
     expect((await loadLocalActivityTxs(key("a"))).map(row => row.tx_hash)).toEqual(["a", "old"]);
     expect(await loadLocalActivityTxs("local|http://node|alice")).toEqual([tx]);
+  });
+
+  it("marks the blank chain bucket unknown before and after the expected ID is set", async () => {
+    const tx = { tx_hash: "old", sender: "alice", contract: "currency", function: "transfer", success: true };
+    const key = "local|http://node|alice|chain:";
+    await saveLocalActivityTx(key, tx);
+    for (const chain of ["", "expected", "other"]) {
+      expect(await loadLocalActivityTxs(key + chain)).toEqual([{ ...tx, chainUnknown: true }]);
+    }
   });
 
   it("keeps earlier private entries visible but drops their raw details from the next saved journal", async () => {

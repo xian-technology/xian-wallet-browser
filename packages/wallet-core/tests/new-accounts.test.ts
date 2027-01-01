@@ -28,7 +28,7 @@ const ask = async (method: string, params?: unknown[]) => {
   const answer = await world.wallet.startProviderRequest(`${method}-${Math.random()}`, SITE, { method, params } as never);
   return answer.status === "fulfilled" ? answer.result : answer;
 };
-const OLD_NETWORK = { id: "old", name: "Old", rpcUrl: World.OLD_NODE };
+const OLD_NETWORK = { id: "old", name: "Old", chainId: "old-test", rpcUrl: World.OLD_NODE };
 
 it("shows no block explorer for a network that was saved without one", async () => {
   await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE });
@@ -37,10 +37,10 @@ it("shows no block explorer for a network that was saved without one", async () 
 }, 60_000);
 
 describe("the chain of the network in use", { timeout: 60_000 }, () => {
-  it("is known from the first contact on, also offline", async () => {
+  it("keeps the expected chain ID offline and distinguishes it from the resolved ID", async () => {
     world.down = true;
     await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE });
-    expect((await world.wallet.getPopupState()).knownChainId).toBeUndefined();
+    expect(await world.wallet.getPopupState()).toMatchObject({ knownChainId: world.chain, resolvedChainId: undefined });
     world.down = false;
     const { knownChainId, resolvedChainId } = await world.wallet.getPopupState();
     expect(knownChainId).toBe(resolvedChainId);
@@ -128,7 +128,7 @@ describe("a new account", { timeout: 60_000 }, () => {
     expect((await world.wallet.switchNetwork("local-node")).publicKey).toBe(NEW(0));
     expect(world.events).toContainEqual(["accountsChanged", [[NEW(0)]]]);
     // On a network nobody has spoken to yet, the holder sees the new address and sites see none.
-    const other = await world.wallet.saveNetworkPreset({ id: "third", name: "Third", rpcUrl: "http://127.0.0.1:8888", makeActive: true });
+    const other = await world.wallet.saveNetworkPreset({ id: "third", name: "Third", chainId: "third-test", rpcUrl: "http://127.0.0.1:8888", makeActive: true });
     expect(other).toMatchObject({ publicKey: NEW(0), missingAddress: undefined, addressUnchecked: true });
     expect(world.events.at(-1)).toEqual(["accountsChanged", [[]]]);
     expect(await ask("xian_accounts")).toEqual([]);
@@ -157,6 +157,10 @@ describe("a new account", { timeout: 60_000 }, () => {
     await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE });
     world.chain = "other-test"; world.policy = null;
     const wallet = world.wallet;
+    expect(await wallet.getPopupState()).toMatchObject({ publicKey: NEW(0), networkStatus: "mismatch" });
+    await expect(send(wallet)).rejects.toThrow("runs chain other-test");
+    expect(world.sent).toEqual([]);
+    await wallet.updateSettings({ expectedChainId: "other-test", rpcUrl: world.state!.rpcUrl });
     expect(await wallet.getPopupState()).toMatchObject({ publicKey: OLD(0), chainId: "other-test" });
     await send(wallet);
     expect(world.sent[0]!.payload).toMatchObject({ chain_id: "other-test", sender: OLD(0) });
@@ -183,7 +187,7 @@ describe("a new account", { timeout: 60_000 }, () => {
   });
 
   it("has no private key to show, but is in the backup file", async () => {
-    await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE, expectedChainId: "strict-test" });
+    await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE, expectedChainId: "xian-local-1" });
     await world.wallet.addAccount();
     await expect(world.wallet.revealPrivateKey(PASSWORD)).rejects.toThrow("recovery phrase");
     const file = await world.wallet.exportWallet(FILE_PASSWORD);
@@ -266,7 +270,7 @@ describe("a node of another network", { timeout: 60_000 }, () => {
   it("gives no address to sites and copies none, and the wallet says which chain it is", async () => {
     await world.wallet.createOrImportWallet({ password: PASSWORD, mnemonic: PHRASE, expectedChainId: "right-test" });
     expect(await world.wallet.getPopupState()).toMatchObject({ publicKey: NEW(0), addressUnchecked: true, networkStatus: "mismatch" });
-    const why = /runs chain strict-test, but the network is set to right-test/;
+    const why = /runs chain xian-local-1, but the network is set to right-test/;
     await expect(world.wallet.receiveAddress()).rejects.toThrow(why);
     expect(await ask("xian_requestAccounts")).toMatchObject({ status: "rejected", error: { message: expect.stringMatching(why) } });
   });

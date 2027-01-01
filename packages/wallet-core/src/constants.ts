@@ -19,6 +19,7 @@ export const DEFAULT_NETWORK_PRESETS: WalletNetworkPreset[] = [
   {
     id: LOCAL_NETWORK_PRESET_ID,
     name: LOCAL_NETWORK_PRESET_NAME,
+    chainId: "xian-local-1",
     rpcUrl: DEFAULT_RPC_URL,
     dashboardUrl: DEFAULT_DASHBOARD_URL,
     builtin: true

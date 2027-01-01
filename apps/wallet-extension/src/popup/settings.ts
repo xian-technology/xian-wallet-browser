@@ -45,6 +45,7 @@ export const SHELL_MODE_LABELS: Record<WalletShellMode, string> = { popup: "Popu
 const DOCS_URL = "https://docs.xian.technology/tools/xian-wallet-browser";
 const NETWORK_ATTENTION: Record<PopupState["networkStatus"], string | undefined> = {
   ready: undefined,
+  unconfigured: "Chain ID needed",
   unreachable: "Unreachable",
   mismatch: "Wrong chain"
 };

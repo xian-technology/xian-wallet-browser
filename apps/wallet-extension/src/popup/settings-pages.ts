@@ -26,6 +26,7 @@ export interface Contact {
 }
 
 export interface NetworkDraft {
+  builtin?: boolean;
   id?: string;
   name: string;
   chainId: string;
@@ -120,7 +121,7 @@ function renderNetwork(preset: PopupState["networkPresets"][number], active: boo
     leadHtml: rowIcon(ICONS.network),
     endHtml: active ? `<span class="row-check">${ICONS.check}</span>` : "",
     attributes: { "data-switch-network": preset.id, "aria-pressed": String(active) },
-    actionsHtml: preset.builtin
+    actionsHtml: preset.builtin && preset.chainId
       ? undefined
       : renderIconButton(`Edit ${preset.name}`, ICONS.pencil, { "data-edit-network": preset.id })
   });
@@ -128,9 +129,13 @@ function renderNetwork(preset: PopupState["networkPresets"][number], active: boo
 
 const NETWORK_STATUS: Record<PopupState["networkStatus"], { label: string; bannerHtml: string }> = {
   ready: { label: "Connected", bannerHtml: "" },
+  unconfigured: {
+    label: "Chain ID needed",
+    bannerHtml: `<div class="banner banner-warning">Edit this network and enter the expected chain ID before signing. Check it with the people who run the network.</div>`
+  },
   unreachable: {
     label: "RPC unreachable",
-    bannerHtml: `<div class="banner banner-warning">The RPC endpoint does not answer. Signing uses the chain ID saved here, without checking it against the node.</div>`
+    bannerHtml: `<div class="banner banner-warning">The RPC endpoint does not answer. Signing is unavailable until the wallet can verify the chain ID.</div>`
   },
   mismatch: {
     label: "Wrong chain",
@@ -149,7 +154,8 @@ export function renderNetworksPage(state: PopupRuntimeState): string {
       ${renderCard(
         "Current network",
         renderSummaryRow("Status", status.label) +
-          renderSummaryRow("Chain ID", state.chainId ?? "Unknown", { monospace: true }),
+          renderSummaryRow("Chain ID", state.resolvedChainId ?? state.chainId ?? "Unknown", { monospace: true }) +
+          (state.networkStatus === "mismatch" ? renderSummaryRow("Expected", state.configuredChainId ?? "Unknown", { monospace: true }) : ""),
         "current-network"
       )}
     `
@@ -162,34 +168,34 @@ export function renderNetworkForm(draft: NetworkDraft): string {
       ${renderPageHeader(draft.id ? "Edit network" : "Add network", { "data-cancel-network": true })}
       <label>
         Name
-        <input id="network-name" value="${escapeAttribute(draft.name)}" required />
+        <input id="network-name" ${draft.builtin ? "disabled" : ""} value="${escapeAttribute(draft.name)}" required />
       </label>
       <label>
         RPC URL
-        <input id="network-rpc-url" class="mono" value="${escapeAttribute(draft.rpcUrl)}" required spellcheck="false" />
+        <input id="network-rpc-url" ${draft.builtin ? "disabled" : ""} class="mono" value="${escapeAttribute(draft.rpcUrl)}" required spellcheck="false" />
       </label>
       <label>
         Chain ID
-        <input id="network-chain-id" class="mono" value="${escapeAttribute(draft.chainId)}" placeholder="Optional, e.g. xian-local-1" spellcheck="false" />
+        <input id="network-chain-id" class="mono" value="${escapeAttribute(draft.chainId)}" required placeholder="e.g. xian-local-1" spellcheck="false" />
       </label>
       <label>
         Dashboard URL
-        <input id="network-dashboard-url" class="mono" value="${escapeAttribute(draft.dashboardUrl)}" placeholder="Optional, for the block explorer" spellcheck="false" />
+        <input id="network-dashboard-url" ${draft.builtin ? "disabled" : ""} class="mono" value="${escapeAttribute(draft.dashboardUrl)}" placeholder="Optional, for the block explorer" spellcheck="false" />
       </label>
       <label>
         Dollar token
-        <input id="network-dollar-token" class="mono" value="${escapeAttribute(draft.dollarToken)}" placeholder="Optional, e.g. con_usd" spellcheck="false" />
+        <input id="network-dollar-token" ${draft.builtin ? "disabled" : ""} class="mono" value="${escapeAttribute(draft.dollarToken)}" placeholder="Optional, e.g. con_usd" spellcheck="false" />
         <span class="hint">The contract of a token worth one US dollar. Its DEX pool with XIAN gives the price of your balance, so only use a token you trust.</span>
       </label>
       <label class="check">
-        <input id="network-allow-insecure-http" type="checkbox" ${draft.allowInsecureHttp ? "checked" : ""} />
+        <input id="network-allow-insecure-http" ${draft.builtin ? "disabled" : ""} type="checkbox" ${draft.allowInsecureHttp ? "checked" : ""} />
         <span>Allow HTTP data transfers</span>
       </label>
       <label class="check">
         <input id="network-make-active" type="checkbox" ${draft.makeActive ? "checked" : ""} />
         <span>Use this network now</span>
       </label>
-      ${draft.id ? `<button type="button" class="button quiet danger-text" data-delete-network="${escapeAttribute(draft.id)}">Delete network</button>` : ""}
+      ${draft.id && !draft.builtin ? `<button type="button" class="button quiet danger-text" data-delete-network="${escapeAttribute(draft.id)}">Delete network</button>` : ""}
       <footer class="page-actions">
         <button type="button" class="button secondary" data-cancel-network>Cancel</button>
         <button type="submit" class="button">Save</button>

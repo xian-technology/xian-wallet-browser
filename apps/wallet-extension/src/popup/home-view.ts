@@ -98,6 +98,7 @@ function renderPendingApproval(approval: ApprovalView): string {
 
 const NETWORK_NOTICES: Record<PopupRuntimeState["networkStatus"], { title: string; note: string } | null> = {
   ready: null,
+  unconfigured: { title: "Chain ID needed", note: "Edit this network and enter the expected chain ID before signing." },
   unreachable: { title: "The network cannot be reached", note: "Balances may be out of date." },
   mismatch: { title: "This node runs a different chain", note: "Check the network before you approve anything." }
 };

@@ -5,7 +5,7 @@ import { signingContextForPopup } from "../src/index";
 import { ADDRESS, FILE_PASSWORD, KEY, PASSWORD, PHRASE, World } from "./world";
 
 const SITE = "https://app.example";
-const OTHER_RECORD = createAccountMaster("strict-test", ADDRESS, 0, "77".repeat(32), 2).record;
+const OTHER_RECORD = createAccountMaster("xian-local-1", ADDRESS, 0, "77".repeat(32), 2).record;
 const phraseKey = (account: number, scheme: number) => oldPhraseKeys(mnemonicToSeedSync(PHRASE), account)[scheme]!;
 
 async function imported(input: { privateKey?: string; mnemonic?: string } = { privateKey: KEY }, world = new World()): Promise<World> {
@@ -228,7 +228,7 @@ describe("the way of an old account to its new keys", { timeout: 60_000 }, () =>
     const connect = await world.wallet.startProviderRequest("connect", SITE, { method: "xian_requestAccounts" });
     await world.wallet.resolveApproval((connect as { approvalId: string }).approvalId, true);
     const intent = { contract: "currency", function: "transfer", kwargs: {}, chi: 100 };
-    const payload = { chain_id: "strict-test", contract: "currency", function: "transfer", kwargs: {}, nonce: 0, sender: ADDRESS, chi_supplied: 100 };
+    const payload = { chain_id: "xian-local-1", contract: "currency", function: "transfer", kwargs: {}, nonce: 0, sender: ADDRESS, chi_supplied: 100 };
     for (const request of [
       { method: "xian_sendCall", params: [{ intent }] },
       { method: "xian_signMessage", params: [{ message: "hello" }] },

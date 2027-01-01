@@ -8,7 +8,7 @@ import type {
 } from "@xian-tech/provider";
 
 export type WalletSeedSource = "privateKey" | "mnemonic";
-export type WalletNetworkStatus = "ready" | "unreachable" | "mismatch";
+export type WalletNetworkStatus = "ready" | "unreachable" | "mismatch" | "unconfigured";
 
 export interface WalletNetworkPreset {
   id: string;

@@ -923,7 +923,8 @@ function normalizePresetInputValue(
 }
 
 function normalizeStoredWalletNetworks(state: StoredWalletState): StoredWalletState {
-  const localPreset = createLocalNetworkPreset();
+  // A saved wallet predating presets has no confirmed ID, even at the local URL.
+  const localPreset = { ...createLocalNetworkPreset(), chainId: undefined };
   const rawPresets = Array.isArray(state.networkPresets) ? state.networkPresets : [];
   const assetNetworkStates = normalizeAssetNetworkStates(
     (state as { assetNetworkStates?: unknown }).assetNetworkStates
@@ -1159,7 +1160,7 @@ export class WalletController {
     const state = this.requireStoredWallet(await this.loadWalletState());
     const pin = state.privateProfiles?.find(p => p.network === state.activeNetworkId)?.pin;
     const preset = this.activeNetworkPreset(state);
-    if (!pin || new URL(state.rpcUrl).href !== pin.rpc_url || (preset.chainId && preset.chainId !== pin.chain_id)) {
+    if (!pin || new URL(state.rpcUrl).href !== pin.rpc_url || preset.chainId !== pin.chain_id) {
       throw Error("Verify the current private network profile.");
     }
     const lease = JSON.stringify([
@@ -1426,7 +1427,7 @@ export class WalletController {
       const chainId = await this.withTimeout(client.getChainId(), SAFE_CHAIN_ID_LOOKUP_TIMEOUT_MS).catch(() => undefined);
       const configured = this.activeNetworkPreset(state).chainId;
       const asked = this.contact?.key === key && this.contact.chainId === chainId && this.now() - this.contact.at < CONTACT_FRESH_MS;
-      if (asked || !chainId || (configured && configured !== chainId) || !client.getState) return { state, chainId };
+      if (asked || !chainId || configured !== chainId || !client.getState) return { state, chainId };
       const facts = await this.withTimeout(askNetwork({
         client: client as OldAccountClient, chainId, wallet: state,
         phraseSeed: () => phraseSeed(state), encrypt,
@@ -1830,6 +1831,7 @@ export class WalletController {
     assertRpcTransportAllowed(state.rpcUrl, activePreset.allowInsecureHttp);
     const cacheKey = JSON.stringify([
       activePreset.id,
+      activePreset.chainId,
       state.rpcUrl,
       state.dashboardUrl ?? null,
       activePreset.allowInsecureHttp === true
@@ -1996,14 +1998,14 @@ export class WalletController {
     return resolvedChainId ?? preset.chainId;
   }
 
-  /**
-   * The chain the active network's RPC serves, the one every signature is
-   * bound to; refused when the network was configured for another chain.
-   */
-  private async signingChainId(state: StoredWalletState, client = this.currentClient(state)): Promise<string> {
-    const chainId = await client.getChainId();
+  /** Use a fresh SDK client. A previous status answer can outlive a change of chain at the same URL. */
+  private async signingChainId(state: StoredWalletState, client = this.currentClient(state, { fresh: true })): Promise<string> {
     const configured = this.activeNetworkPreset(state).chainId;
-    if (configured && configured !== chainId) {
+    if (!configured) {
+      throw new ProviderChainMismatchError("Enter the expected chain ID in Settings → Networks before signing.");
+    }
+    const chainId = await client.getChainId();
+    if (configured !== chainId) {
       throw new ProviderChainMismatchError(
         `This node runs chain ${chainId}, but the network is set to ${configured}. Nothing was signed.`
       );
@@ -2118,10 +2120,11 @@ export class WalletController {
     preset: WalletNetworkPreset,
     resolvedChainId: string | undefined
   ): WalletNetworkStatus {
+    if (!preset.chainId) return "unconfigured";
     if (!resolvedChainId) {
       return "unreachable";
     }
-    if (preset.chainId && preset.chainId !== resolvedChainId) {
+    if (preset.chainId !== resolvedChainId) {
       return "mismatch";
     }
     return "ready";
@@ -2194,7 +2197,7 @@ export class WalletController {
     }
     try {
       return await this.withTimeout(
-        this.currentClient(state).getChainId(),
+        this.currentClient(state, { fresh: true }).getChainId(),
         SAFE_CHAIN_ID_LOOKUP_TIMEOUT_MS
       );
     } catch {
@@ -2462,11 +2465,13 @@ export class WalletController {
     }
     const allowInsecureHttp = input.allowInsecureHttp === true;
     assertRpcTransportAllowed(rpcUrl, allowInsecureHttp);
+    const chainId = trimOptionalString(input.chainId);
+    if (!chainId) throw new TypeError("Enter the expected chain ID.");
     return {
       ...input,
       id: trimOptionalString(input.id),
       name,
-      chainId: trimOptionalString(input.chainId),
+      chainId,
       rpcUrl,
       dashboardUrl: trimOptionalString(input.dashboardUrl),
       allowInsecureHttp,
@@ -2484,31 +2489,18 @@ export class WalletController {
     const existingPreset = normalized.networkPresets.find(
       (preset) => preset.id === presetId
     );
-    if (existingPreset?.builtin) {
+    if (existingPreset?.builtin && existingPreset.chainId) {
       throw new Error("built-in network presets cannot be edited");
     }
 
-    const nextPreset = normalizePresetInputValue(
-      {
-        id: presetId,
-        name: sanitized.name,
-        chainId: sanitized.chainId,
-        rpcUrl: sanitized.rpcUrl,
-        dashboardUrl: sanitized.dashboardUrl,
-        dollarToken: sanitized.dollarToken,
-        allowInsecureHttp: sanitized.allowInsecureHttp,
-        builtin: false,
-        strictAccounts: existingPreset?.strictAccounts
-      },
-      {
-        id: presetId,
-        name: sanitized.name,
-        rpcUrl: sanitized.rpcUrl,
-        dashboardUrl: sanitized.dashboardUrl,
-        allowInsecureHttp: sanitized.allowInsecureHttp,
-        builtin: false
-      }
-    );
+    // Only the ID can be confirmed on an older built-in preset. Keep its
+    // identity so that its journal and private recovery profile stay visible.
+    const nextPreset = existingPreset?.builtin
+      ? { ...existingPreset, chainId: sanitized.chainId }
+      : normalizePresetInputValue(
+          { ...sanitized, id: presetId, builtin: false, strictAccounts: existingPreset?.strictAccounts },
+          { id: presetId, name: sanitized.name, rpcUrl: sanitized.rpcUrl }
+        );
 
     const nextPresets = normalized.networkPresets.filter(
       (preset) => preset.id !== presetId
@@ -2743,18 +2735,17 @@ export class WalletController {
     tx: XianUnsignedTransaction
   ): Promise<XianSignedTransaction> {
     const signer = await this.requireSignerForState(state);
-    const activeChainId = await this.signingChainId(state);
-    if (tx.payload.sender !== signer.address) {
-      throw new ProviderUnauthorizedError(
-        "transaction sender does not match the active wallet"
-      );
-    }
-    if (tx.payload.chain_id !== activeChainId) {
-      throw new ProviderChainMismatchError(
-        "transaction chain does not match the active wallet chain"
-      );
-    }
     return this.runAutomaticSendExclusive("hybrid-vault", async () => {
+      const client = this.currentClient(state, { fresh: true });
+      const activeChainId = await this.signingChainId(state, client);
+      if (tx.payload.sender !== signer.address) {
+        throw new ProviderUnauthorizedError("transaction sender does not match the active wallet");
+      }
+      if (tx.payload.chain_id !== activeChainId) {
+        throw new ProviderChainMismatchError(
+          "transaction chain does not match the active wallet chain"
+        );
+      }
       if (isPrivatePaymentCall(tx.payload)) {
         const { state: current, pin, lease } = await this.currentPrivateNetwork();
         if (!this.options.privateEngine || pin.chain_id !== activeChainId ||
@@ -2768,7 +2759,7 @@ export class WalletController {
           throw Error("Wallet changed while checking the private fee budget.");
         }
       }
-      return (await this.accountVault(state)).sign(tx, signer);
+      return (await this.accountVault(state, client)).sign(tx, signer);
     });
   }
 
@@ -3022,8 +3013,8 @@ export class WalletController {
             "refusing to sign a transaction-like payload as a plain message"
           );
         }
-        const chainId = await this.signingChainId(state);
         await (await this.accountVault(state)).assertLegacyMessageSigning(state.publicKey);
+        const chainId = await this.signingChainId(state);
         return signer.signMessage(
           createXianMessageSigningPayload({
             account: state.publicKey,
@@ -4124,6 +4115,7 @@ export class WalletController {
       !chainId &&
       setupRpcUrl === localPreset.rpcUrl &&
       (setupDashboardUrl ?? "") === (localPreset.dashboardUrl ?? "");
+    if (!useLocalPreset && !chainId) throw new TypeError("Enter the expected chain ID.");
     const customPresetId = useLocalPreset ? undefined : this.createId();
     const activePreset = useLocalPreset
       ? localPreset
@@ -4264,7 +4256,7 @@ export class WalletController {
       accountVault: await this.storedVault(state, sessionKey) ?? undefined,
       activeAccountIndex: state.activeAccountIndex ?? accounts[0]?.index ?? 0,
       activeNetworkId: state.activeNetworkId,
-      networkPresets: state.networkPresets.filter((p) => !p.builtin),
+      networkPresets: state.networkPresets,
       watchedAssets: state.watchedAssets,
       assetNetworkStates: state.assetNetworkStates
     };
@@ -4336,7 +4328,11 @@ export class WalletController {
     }
 
     // Merge network presets
-    const presets = [...DEFAULT_NETWORK_PRESETS];
+    // Older backups omitted built-ins. Only restore their chain ID if it was saved.
+    const presets: WalletNetworkPreset[] = DEFAULT_NETWORK_PRESETS.map(preset => ({
+      ...preset,
+      chainId: trimOptionalString(decryptedBackup.networkPresets?.find(p => p.id === preset.id)?.chainId)
+    }));
     for (const p of decryptedBackup.networkPresets ?? []) {
       if (!presets.some((existing) => existing.id === p.id)) {
         assertRpcTransportAllowed(p.rpcUrl, p.allowInsecureHttp);
@@ -4509,8 +4505,7 @@ export class WalletController {
       name:
         trimOptionalString(input.networkName) ??
         (activePreset.builtin ? "Custom network" : activePreset.name),
-      chainId:
-        trimOptionalString(input.expectedChainId) ?? activePreset.chainId,
+      chainId: input.expectedChainId,
       rpcUrl: input.rpcUrl.trim() || DEFAULT_RPC_URL,
       dashboardUrl: input.dashboardUrl?.trim() || DEFAULT_DASHBOARD_URL,
       dollarToken: activePreset.dollarToken,

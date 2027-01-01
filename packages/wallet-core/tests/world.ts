@@ -12,7 +12,7 @@ export const PASSWORD = "wallet-password", FILE_PASSWORD = "password of the file
 /** A strict network with a list of old addresses, and the browser storage of one wallet. */
 export class World {
   /** The chain that the node at the usual address serves. */
-  chain = "strict-test";
+  chain = "xian-local-1";
   /** A second network, without strict accounts. */
   static readonly OLD_NODE = "http://127.0.0.1:9999";
   down = false;

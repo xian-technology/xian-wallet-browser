@@ -30,6 +30,7 @@ import {
 } from "../src/index";
 
 const PRIVATE_KEY = "11".repeat(32);
+const LOCAL_CHAIN = "xian-local-1";
 const ORIGIN = "https://app.example";
 interface MemoryStore extends WalletControllerStore {
   current(): StoredWalletState | null;
@@ -119,7 +120,7 @@ function createStore(): MemoryStore {
 function createClient(): WalletNetworkClient {
   let nonce = 7;
   return {
-    getChainId: vi.fn(async () => "xian-local"),
+    getChainId: vi.fn(async () => LOCAL_CHAIN),
     getState: vi.fn(async () => null),
     getBalance: vi.fn(async () => "12"),
     getTokenBalances: vi.fn(async () => ({
@@ -158,7 +159,7 @@ function createClient(): WalletNetworkClient {
     getContractMethods: vi.fn(async () => []),
     buildTx: vi.fn(async (intent) => ({
       payload: {
-        chain_id: intent.chainId ?? "xian-local",
+        chain_id: intent.chainId ?? LOCAL_CHAIN,
         contract: intent.contract,
         function: intent.function,
         kwargs: intent.kwargs,
@@ -244,9 +245,9 @@ describe("@xian-tech/wallet-core controller", () => {
     const secondary = (await controller.addAccount()).popupState;
     await controller.switchAccount(0);
     await controller.saveNetworkPreset({
-      id: "home", name: "Home", rpcUrl: "http://127.0.0.1:26658", chainId: "xian-local", makeActive: true
+      id: "home", name: "Home", rpcUrl: "http://127.0.0.1:26658", chainId: LOCAL_CHAIN, makeActive: true
     });
-    await controller.saveNetworkPreset({ id: "other", name: "Other", rpcUrl: "http://127.0.0.1:26659" });
+    await controller.saveNetworkPreset({ chainId: LOCAL_CHAIN, id: "other", name: "Other", rpcUrl: "http://127.0.0.1:26659" });
     const original = store.current()!;
     const reviewedContext = signingContextForPopup(await controller.getPopupState());
     const call = { contract: "currency", function: "transfer", kwargs: { to: "bob", amount: 1 }, chi: 500 };
@@ -274,7 +275,7 @@ describe("@xian-tech/wallet-core controller", () => {
     // The browser can end the wallet from here on: the journal already has what may have gone out.
     const txHash = prepareTransaction(vi.mocked(client.broadcastTx).mock.calls[0]![0], "xian_vm_v2").txHash;
     const entry = {
-      scope: { publicKey: original.publicKey, activeNetworkId: original.activeNetworkId, rpcUrl: original.rpcUrl, configuredChainId: "xian-local" },
+      scope: { publicKey: original.publicKey, activeNetworkId: original.activeNetworkId, rpcUrl: original.rpcUrl, configuredChainId: LOCAL_CHAIN },
       txHash,
       call: expect.objectContaining({ contract: call.contract, function: call.function, kwargs: call.kwargs })
     };
@@ -314,7 +315,7 @@ describe("@xian-tech/wallet-core controller", () => {
     });
     await started;
     await controller.switchAccount(second.activeAccountIndex);
-    finish("xian-local");
+    finish(LOCAL_CHAIN);
     await expect(sending).rejects.toThrow("account changed");
     expect(client.signTx).not.toHaveBeenCalled();
     expect(client.broadcastTx).not.toHaveBeenCalled();
@@ -376,7 +377,7 @@ describe("@xian-tech/wallet-core controller", () => {
         configuredChainId: state.configuredChainId, chainId: state.chainId
       }
     };
-    await controller.updateSettings({ rpcUrl: "http://127.0.0.1:27657" });
+    await controller.updateSettings({ expectedChainId: LOCAL_CHAIN, rpcUrl: "http://127.0.0.1:27657" });
     await expect(controller.sendDirectTransaction({
       contract: "currency", function: "transfer", kwargs: { to: "bob", amount: 1 },
       chi: 500, reviewedContext
@@ -440,7 +441,7 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(onProviderEvent).toHaveBeenNthCalledWith(
       1,
       "connect",
-      [{ chainId: "xian-local" }],
+      [{ chainId: LOCAL_CHAIN }],
       ORIGIN
     );
     expect(onProviderEvent).toHaveBeenNthCalledWith(
@@ -452,7 +453,7 @@ describe("@xian-tech/wallet-core controller", () => {
     expect(onProviderEvent).toHaveBeenNthCalledWith(
       3,
       "chainChanged",
-      ["xian-local"],
+      [LOCAL_CHAIN],
       ORIGIN
     );
   });
@@ -555,7 +556,7 @@ describe("@xian-tech/wallet-core controller", () => {
       account: store.current()?.publicKey,
       network: {
         presetId: "local-node",
-        chainId: "xian-local"
+        chainId: LOCAL_CHAIN
       }
     });
 
@@ -588,7 +589,7 @@ describe("@xian-tech/wallet-core controller", () => {
         contract: "currency",
         function: "transfer",
         kwargs: { to: "bob", amount: "5" },
-        chainId: "xian-local",
+        chainId: LOCAL_CHAIN,
         chi: 500
       })
     );
@@ -625,7 +626,7 @@ describe("@xian-tech/wallet-core controller", () => {
       chiSupplied: request.chiSupplied ?? request.chi ?? 50_000,
       response: {}
     }));
-    const createClientFactory = vi.fn(() => client);
+    const createClientFactory = vi.fn(() => ({ ...client }));
     const controller = new WalletController({
       wallet: {
         id: "xian-wallet",
@@ -682,7 +683,11 @@ describe("@xian-tech/wallet-core controller", () => {
 
     expect(client.sendTx).toHaveBeenCalledTimes(2);
     expect(client.buildTx).not.toHaveBeenCalled();
-    expect(createClientFactory).toHaveBeenCalledTimes(clientsBefore);
+    // Fresh status probes are separate from the SDK holding the nonce queue.
+    expect(createClientFactory.mock.calls.length).toBeGreaterThan(clientsBefore);
+    const [firstClient, secondClient] = vi.mocked(client.sendTx).mock.contexts;
+    expect(firstClient).toBeDefined();
+    expect(secondClient).toBe(firstClient);
     const [first, second] = await Promise.all([
       controller.getProviderRequestStatus("request-send-1"),
       controller.getProviderRequestStatus("request-send-2")
@@ -728,7 +733,7 @@ describe("@xian-tech/wallet-core controller", () => {
     // A restarted SDK can see either nonce while the transactions are pending.
     for (const nonce of [7, 8]) {
       nextNonce = nonce;
-      await sdk.resetNonceReservation(popupState.publicKey!, "xian-local");
+      await sdk.resetNonceReservation(popupState.publicKey!, LOCAL_CHAIN);
       await expect(send("carol")).rejects.toThrow("not confirmed yet");
     }
     expect(client.broadcastTx).toHaveBeenCalledTimes(2);
@@ -757,7 +762,7 @@ describe("@xian-tech/wallet-core controller", () => {
     const lost = await send();
     expect(lost).toMatchObject({ nonce: 7, admission: "unknown", finalized: false });
     await expect(send()).rejects.toThrow(/not confirmed yet.*10 minutes/);
-    await store.releaseSendNonce(JSON.stringify(["xian-local", popupState.publicKey, "7"]), lost.txHash!);
+    await store.releaseSendNonce(JSON.stringify([LOCAL_CHAIN, popupState.publicKey, "7"]), lost.txHash!);
     await expect(send()).resolves.toMatchObject({ nonce: 7, admission: "accepted" });
   });
 
@@ -796,7 +801,7 @@ describe("@xian-tech/wallet-core controller", () => {
     await controller.resolveApproval("approval-connect", true);
     const tx: XianUnsignedTransaction = {
       payload: {
-        chain_id: "xian-local",
+        chain_id: LOCAL_CHAIN,
         contract: "currency",
         function: "transfer",
         kwargs: { to: "bob", amount: "1" },
@@ -910,7 +915,7 @@ describe("@xian-tech/wallet-core controller", () => {
     vi.mocked(client.getChainId).mockImplementation(async () =>
       store.current()?.activeNetworkId === "test-preset"
         ? "xian-test"
-        : "xian-local"
+        : LOCAL_CHAIN
     );
     const options = {
       wallet: {
@@ -1281,7 +1286,7 @@ describe("@xian-tech/wallet-core controller", () => {
       expect.objectContaining({
         id: "policy-1",
         origin: ORIGIN,
-        chainId: "xian-local",
+        chainId: LOCAL_CHAIN,
         methods: ["xian_sendCall"],
         contract: "currency",
         function: "transfer",
@@ -1361,7 +1366,7 @@ describe("@xian-tech/wallet-core controller", () => {
     await controller.startProviderRequest("connect", ORIGIN, { method: "xian_requestAccounts" });
     await controller.resolveApproval(shown.mock.lastCall![0], true);
     await store.saveState({ ...store.current()!, trustedDappPolicies: [{
-      id: "old", origin: ORIGIN, account: store.current()!.publicKey, chainId: "xian-local", methods: ["xian_sendCall"],
+      id: "old", origin: ORIGIN, account: store.current()!.publicKey, chainId: LOCAL_CHAIN, methods: ["xian_sendCall"],
       contract: "dao", function: fn, maxChi: 10_000, argumentScope: "any", createdAt: 1
     }] });
 
@@ -1426,7 +1431,7 @@ describe("@xian-tech/wallet-core controller", () => {
       await controller.switchAccount(0);
       vi.mocked(client.getChainId).mockImplementationOnce(async () => {
         await controller.switchAccount(1);
-        return "xian-local";
+        return LOCAL_CHAIN;
       });
       const start = await controller.startProviderRequest("switched", ORIGIN, {
         method: "xian_sendCall", params: [{ intent: transfer("bob", "5") }]
@@ -1441,16 +1446,16 @@ describe("@xian-tech/wallet-core controller", () => {
       ["the popup loads token icons", "getTokenMetadata", (c: WalletController) => c.getPopupState()],
       ["a token is added", "getTokenMetadata", (c: WalletController) => c.trackAsset({ contract: "con_new" })],
       ["the network is switched", "getChainId", (c: WalletController) => c.switchNetwork("other")],
-      ["a network is saved", "getChainId", (c: WalletController) => c.saveNetworkPreset({ name: "n", rpcUrl: "http://127.0.0.1:1" })],
+      ["a network is saved", "getChainId", (c: WalletController) => c.saveNetworkPreset({ chainId: LOCAL_CHAIN, name: "n", rpcUrl: "http://127.0.0.1:1" })],
       ["a network is removed", "getChainId", (c: WalletController) => c.removeNetworkPreset("other")],
-      ["the settings are saved", "getChainId", (c: WalletController) => c.updateSettings({ rpcUrl: "http://127.0.0.1:1" })]
+      ["the settings are saved", "getChainId", (c: WalletController) => c.updateSettings({ expectedChainId: LOCAL_CHAIN, rpcUrl: "http://127.0.0.1:1" })]
     ] as const)("stays revoked when revoked while %s", async (_case, method, change) => {
       const { store, client, controller } = await trustedTransferSetup();
-      await controller.saveNetworkPreset({ id: "other", name: "other", rpcUrl: "http://127.0.0.1:2" });
+      await controller.saveNetworkPreset({ chainId: LOCAL_CHAIN, id: "other", name: "other", rpcUrl: "http://127.0.0.1:2" });
       let release!: () => void;
       const gate = new Promise<void>((resolve) => { release = resolve; });
       const answers = {
-        getChainId: "xian-local",
+        getChainId: LOCAL_CHAIN,
         getTokenMetadata: { contract: "currency", name: "Xian", symbol: "XIAN", logoUrl: "https://x.example/logo.png", logoSvg: null }
       };
       const slow = vi.fn(async () => { await gate; return answers[method]; });
@@ -1483,8 +1488,8 @@ describe("@xian-tech/wallet-core controller", () => {
     });
     await controller.createOrImportWallet({ password: "secret password", createWithMnemonic: true });
     const local = store.current()!.activeNetworkId;
-    await controller.saveNetworkPreset({ id: "mine", name: "mine", rpcUrl: "http://127.0.0.1:1", makeActive: true });
-    await controller.saveNetworkPreset({ id: "other", name: "other", rpcUrl: "http://127.0.0.1:2" });
+    await controller.saveNetworkPreset({ chainId: LOCAL_CHAIN, id: "mine", name: "mine", rpcUrl: "http://127.0.0.1:1", makeActive: true });
+    await controller.saveNetworkPreset({ chainId: LOCAL_CHAIN, id: "other", name: "other", rpcUrl: "http://127.0.0.1:2" });
 
     await controller.removeNetworkPreset("other");
     expect(store.current()).toMatchObject({ activeNetworkId: "mine", rpcUrl: "http://127.0.0.1:1" });
@@ -1964,7 +1969,7 @@ describe("@xian-tech/wallet-core controller", () => {
         createClient: () => client as unknown as WalletNetworkClient
       });
       await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
-      await controller.saveNetworkPreset({ name: "mine", rpcUrl: "http://127.0.0.1:1", dollarToken, makeActive: true });
+      await controller.saveNetworkPreset({ chainId: LOCAL_CHAIN, name: "mine", rpcUrl: "http://127.0.0.1:1", dollarToken, makeActive: true });
       return controller;
     };
     afterEach(() => vi.unstubAllGlobals());
@@ -2002,12 +2007,12 @@ describe("@xian-tech/wallet-core controller", () => {
       createClient: () => createClient() as unknown as WalletNetworkClient
     });
     await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
-    await controller.saveNetworkPreset({ id: "mine", name: "mine", rpcUrl: "http://127.0.0.1:1", dollarToken: "con_usd" });
+    await controller.saveNetworkPreset({ chainId: LOCAL_CHAIN, id: "mine", name: "mine", rpcUrl: "http://127.0.0.1:1", dollarToken: "con_usd" });
     const saved = async () => (await store.loadState())!.networkPresets.find(({ id }) => id === "mine")!;
     const state = (await store.loadState())!;
     await store.saveState({ ...state, networkPresets: state.networkPresets.map((preset) => preset.id === "mine" ? { ...preset, strictAccounts: true } : preset) });
 
-    await controller.saveNetworkPreset({ id: "mine", name: "ours", rpcUrl: "http://127.0.0.1:1", dollarToken: "" });
+    await controller.saveNetworkPreset({ chainId: LOCAL_CHAIN, id: "mine", name: "ours", rpcUrl: "http://127.0.0.1:1", dollarToken: "" });
     expect(await saved()).toMatchObject({ name: "ours", strictAccounts: true });
     expect((await saved()).dollarToken).toBeUndefined();
   });
@@ -2499,7 +2504,7 @@ def private_helper():
       store,
       createClient: (state) => ({
         getChainId: vi.fn(async () =>
-          state.activeNetworkId === "mainnet-preset" ? "xian-local-1" : "xian-local"
+          state.activeNetworkId === "mainnet-preset" ? "xian-other" : LOCAL_CHAIN
         ),
         getState: vi.fn(async () => null),
         getBalance: vi.fn(async () => "12"),
@@ -2524,7 +2529,7 @@ def private_helper():
         getContractMethods: vi.fn(async () => []),
         buildTx: vi.fn(async (intent) => ({
           payload: {
-            chain_id: intent.chainId ?? "xian-local",
+            chain_id: intent.chainId ?? LOCAL_CHAIN,
             contract: intent.contract,
             function: intent.function,
             kwargs: intent.kwargs,
@@ -2569,7 +2574,7 @@ def private_helper():
 
     const savedState = await controller.saveNetworkPreset({
       name: "Mainnet",
-      chainId: "xian-local-1",
+      chainId: "xian-other",
       rpcUrl: "https://rpc.mainnet.example",
       dashboardUrl: "https://dashboard.mainnet.example",
       makeActive: false
@@ -2580,7 +2585,7 @@ def private_helper():
         expect.objectContaining({
           id: "mainnet-preset",
           name: "Mainnet",
-          chainId: "xian-local-1"
+          chainId: "xian-other"
         })
       ])
     );
@@ -2588,7 +2593,7 @@ def private_helper():
 
     const switched = await controller.startProviderRequest("request-2", ORIGIN, {
       method: "xian_switchChain",
-      params: [{ chainId: "xian-local-1" }]
+      params: [{ chainId: "xian-other" }]
     });
 
     expect(switched).toEqual({
@@ -2597,7 +2602,7 @@ def private_helper():
     });
     expect(onProviderEvent).not.toHaveBeenCalledWith(
       "chainChanged",
-      ["xian-local-1"],
+      ["xian-other"],
       ORIGIN
     );
     await expect(
@@ -2606,21 +2611,21 @@ def private_helper():
       kind: "switchChain",
       title: "Switch network",
       account: store.current()?.publicKey,
-      chainId: "xian-local"
+      chainId: LOCAL_CHAIN
     });
     expect(store.currentApprovals()["approval-switch"]?.context).toEqual({
       account: store.current()?.publicKey,
       network: {
         presetId: "local-node",
         rpcUrl: "http://127.0.0.1:26657",
-        configuredChainId: undefined,
-        chainId: "xian-local"
+        configuredChainId: LOCAL_CHAIN,
+        chainId: LOCAL_CHAIN
       },
       targetNetwork: {
         presetId: "mainnet-preset",
         rpcUrl: "https://rpc.mainnet.example",
-        configuredChainId: "xian-local-1",
-        chainId: "xian-local-1"
+        configuredChainId: "xian-other",
+        chainId: "xian-other"
       }
     });
 
@@ -2635,10 +2640,10 @@ def private_helper():
     const popupState = await controller.getPopupState();
     expect(popupState.activeNetworkId).toBe("mainnet-preset");
     expect(popupState.activeNetworkName).toBe("Mainnet");
-    expect(popupState.chainId).toBe("xian-local-1");
+    expect(popupState.chainId).toBe("xian-other");
     expect(onProviderEvent).toHaveBeenLastCalledWith(
       "chainChanged",
-      ["xian-local-1"],
+      ["xian-other"],
       ORIGIN
     );
   });
@@ -2657,7 +2662,7 @@ def private_helper():
       createClient: (state) => ({
         ...createClient(),
         getChainId: vi.fn(async () =>
-          state.activeNetworkId === "test-preset" ? "xian-test" : "xian-local"
+          state.activeNetworkId === "test-preset" ? "xian-test" : LOCAL_CHAIN
         )
       }),
       onApprovalRequested: vi.fn(async () => undefined),
@@ -2898,7 +2903,7 @@ def private_helper():
     expect(onProviderEvent).toHaveBeenNthCalledWith(
       6,
       "connect",
-      [{ chainId: "xian-local" }],
+      [{ chainId: LOCAL_CHAIN }],
       ORIGIN
     );
     expect(onProviderEvent).toHaveBeenNthCalledWith(
@@ -2910,7 +2915,7 @@ def private_helper():
     expect(onProviderEvent).toHaveBeenNthCalledWith(
       8,
       "chainChanged",
-      ["xian-local"],
+      [LOCAL_CHAIN],
       ORIGIN
     );
   });
@@ -3354,7 +3359,7 @@ def private_helper():
 
     await controller.saveNetworkPreset({
       name: "Mainnet",
-      chainId: "xian-local",
+      chainId: LOCAL_CHAIN,
       rpcUrl: "https://rpc.mainnet.example",
       dashboardUrl: "https://dashboard.mainnet.example",
       makeActive: true
@@ -3466,6 +3471,7 @@ def private_helper():
 
     const updated = await controller.saveNetworkPreset({
       name: "LAN node",
+      chainId: LOCAL_CHAIN,
       rpcUrl: "http://192.168.1.10:26657",
       allowInsecureHttp: true,
       makeActive: true
@@ -3522,6 +3528,7 @@ def private_helper():
 
     const updated = await controller.saveNetworkPreset({
       name: "IPv6 loopback",
+      chainId: LOCAL_CHAIN,
       rpcUrl: "http://[::1]:26657",
       dashboardUrl: "http://[::1]:8080",
       makeActive: true
@@ -4191,7 +4198,7 @@ describe("wallet session cancellation", () => {
           id: "legacy",
           origin: ORIGIN,
           account: state.publicKey,
-          chainId: "xian-local",
+          chainId: LOCAL_CHAIN,
           methods: ["xian_sendCall"],
           contract: "currency",
           function: "transfer",
@@ -4496,7 +4503,7 @@ describe("approved provider requests", () => {
     const account = store.current()!.publicKey;
     expect(status.status).toBe("fulfilled");
     const signature = (status as { result: string }).result;
-    expect(verifyXianMessage(account, { account, chainId: "xian-local", message: "hello xian" }, signature)).toBe(true);
+    expect(verifyXianMessage(account, { account, chainId: LOCAL_CHAIN, message: "hello xian" }, signature)).toBe(true);
     expect(verifyXianMessage(account, { account, chainId: "xian-other", message: "hello xian" }, signature)).toBe(false);
   });
 
@@ -4521,7 +4528,7 @@ describe("approved provider requests", () => {
     const account = store.current()!.publicKey;
     expect(status.status).toBe("fulfilled");
     const signature = (status as { result: string }).result;
-    expect(verifyXianMessage(account, { account, chainId: "xian-local", message: "hello xian" }, signature)).toBe(true);
+    expect(verifyXianMessage(account, { account, chainId: LOCAL_CHAIN, message: "hello xian" }, signature)).toBe(true);
   });
 
   it("refuses an approved request once the wallet has locked", async () => {
@@ -4690,6 +4697,86 @@ describe("approved provider requests", () => {
 describe("signing on the configured chain only", () => {
   const MISMATCH = "This node runs chain xian-local, but the network is set to xian-expected. Nothing was signed.";
 
+  it("requires a holder-supplied ID for new or edited custom presets", async () => {
+    const store = createStore();
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store, createClient
+    });
+    const rpcUrl = "http://127.0.0.1:36657";
+    await expect(controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY, rpcUrl }))
+      .rejects.toThrow(/expected chain ID/);
+    expect(store.current()).toBeNull();
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+    await expect(controller.saveNetworkPreset({ name: "Unknown", chainId: "  ", rpcUrl })).rejects.toThrow(/expected chain ID/);
+    await expect(controller.updateSettings({ rpcUrl })).rejects.toThrow(/expected chain ID/);
+  });
+
+  it.each(["built-in", "custom", "no presets"])("leaves an older %s network unsigned until its ID is confirmed", async kind => {
+    const store = createStore(), client = createClient();
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store, createClient: () => client
+    });
+    await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
+    if (kind === "custom") await controller.saveNetworkPreset({
+      name: "Existing", id: "mine", rpcUrl: "http://127.0.0.1:36657", chainId: await client.getChainId(), makeActive: true
+    });
+    const saved = store.current()!;
+    saved.networkPresets = kind === "no presets" ? [] : saved.networkPresets.map(preset => ({ ...preset, chainId: undefined }));
+    await store.saveState(saved);
+    const before = await controller.getPopupState();
+    expect(before).toMatchObject({ configuredChainId: undefined, networkStatus: "unconfigured" });
+    const send = async () => controller.sendDirectTransaction({
+      reviewedContext: signingContextForPopup(await controller.getPopupState()),
+      contract: "currency", function: "transfer", kwargs: {}, chi: 500
+    });
+    await expect(send()).rejects.toThrow(/expected chain ID/);
+    expect(client.broadcastTx).not.toHaveBeenCalled();
+    const preset = before.networkPresets.find(p => p.id === before.activeNetworkId)!;
+    const confirmed = await controller.saveNetworkPreset({ ...preset, chainId: await client.getChainId() });
+    expect(confirmed).toMatchObject({ activeNetworkId: before.activeNetworkId, networkStatus: "ready" });
+    await send();
+    expect(client.broadcastTx).toHaveBeenCalledOnce();
+  });
+
+  it("restores a confirmed local chain but never infers it from an old backup", async () => {
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store: createStore(), createClient
+    });
+    const password = "secret password";
+    await controller.createOrImportWallet({ password, privateKey: PRIVATE_KEY });
+    const backup = await controller.exportWallet(password);
+    expect(await controller.importWalletBackup(backup, password)).toMatchObject({ configuredChainId: LOCAL_CHAIN });
+    const old = await decryptWalletBackup(backup, password);
+    const earlier = await encryptWalletBackupPayload({ ...old, networkPresets: [] }, password);
+    expect(await controller.importWalletBackup(earlier, password)).toMatchObject({ networkStatus: "unconfigured" });
+  });
+
+  it("rechecks the RPC after the SDK cached the chain ID and before signing", async () => {
+    let network = "xian-expected";
+    const controller = new WalletController({
+      wallet: { id: "xian-wallet", name: "Xian Wallet", rdns: "org.xian.wallet" },
+      version: "test", store: createStore(),
+      createClient: () => {
+        const sdk = new XianClient({ rpcUrl: "http://localhost" });
+        sdk.getStatus = async () => ({ result: { node_info: { network } } });
+        return { ...createClient(), getChainId: () => sdk.getChainId() };
+      }
+    });
+    const { popupState } = await controller.createOrImportWallet({
+      password: "secret password", privateKey: PRIVATE_KEY, expectedChainId: network
+    });
+    const send = () => controller.sendDirectTransaction({
+      reviewedContext: signingContextForPopup(popupState),
+      contract: "currency", function: "transfer", kwargs: {}, chi: 500
+    });
+    await send();
+    network = "different";
+    await expect(send()).rejects.toThrow(/chain|network changed/);
+  });
+
   async function mismatchedController(rpcUrl = "http://127.0.0.1:36657") {
     const store = createStore();
     const client = createClient();
@@ -4811,7 +4898,7 @@ describe("private payment fee policy", () => {
     const created = await controller.createOrImportWallet({ password: "secret password", privateKey: PRIVATE_KEY });
     const state = store.current()!;
     const pin = { version: 1, trust: "validating-node", rpc_url: new URL(state.rpcUrl).href,
-      chain_id: "xian-local", pool_id: "a".repeat(64), first_block_hash: "b".repeat(64) } as const;
+      chain_id: LOCAL_CHAIN, pool_id: "a".repeat(64), first_block_hash: "b".repeat(64) } as const;
     await store.saveState({ ...state, privateProfiles: [{ network: state.activeNetworkId, pin, backup: "{}" }] });
     return { client, controller, execute, feeCap, pin, recordTransactionActivity, sender: state.publicKey, reviewedContext: signingContextForPopup(created.popupState) };
   }
@@ -4884,7 +4971,7 @@ describe("private payment fee policy", () => {
   });
 
   it("turns private XIAN on for the selected node without a profile file", async () => {
-    const discover = vi.fn(async () => ({ chain_id: "xian-local", pool_id: "a".repeat(64), first_block_hash: "b".repeat(64) }));
+    const discover = vi.fn(async () => ({ chain_id: LOCAL_CHAIN, pool_id: "a".repeat(64), first_block_hash: "b".repeat(64) }));
     const store = createStore();
     const history = vi.fn(async () => ({ height: "2", history: { height: 2, block_hash: "c".repeat(64), notes: [], spent: [] } }));
     const controller = new WalletController({
@@ -4954,7 +5041,7 @@ describe("private payment fee policy", () => {
       method: "xian_sendCall", params: [{intent: call}]
     });
     expect(missingBudget).toMatchObject({status: "rejected", error: {message: expect.stringMatching(/explicit fee budget/)}});
-    const tx = {payload: {...call, sender, chain_id: "xian-local", nonce: 3, chi_supplied: 2001}};
+    const tx = {payload: {...call, sender, chain_id: LOCAL_CHAIN, nonce: 3, chi_supplied: 2001}};
     const prepared = await controller.startProviderRequest("prebuilt", ORIGIN, {
       method: "xian_signTransaction", params: [{tx}]
     });

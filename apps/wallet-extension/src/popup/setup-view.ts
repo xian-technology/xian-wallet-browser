@@ -175,10 +175,14 @@ export function renderConnectScreen(tried?: Pick<WalletNetworkPreset, "name" | "
   return `
     <form id="connect-form" class="page">
       <h1 class="page-title">Connect to a network</h1>
-      <p class="lead">Your wallet is ready, but no network answers yet. Enter the address of a node. You get it from the people who run the network.</p>
+      <p class="lead">Your wallet is ready. Ask the people who run the network for a node address and the expected chain ID.</p>
       <label>
         Node address
         <input id="connect-rpc-url" ${filled(tried?.rpcUrl)} type="url" class="mono" placeholder="https://…" required autocomplete="off" spellcheck="false" />
+      </label>
+      <label>
+        Chain ID
+        <input id="connect-chain-id" ${filled(tried?.chainId)} class="mono" placeholder="e.g. xian-local-1" required autocomplete="off" spellcheck="false" />
       </label>
       <details id="connect-more" class="disclosure">
         <summary>More settings</summary>
@@ -186,10 +190,6 @@ export function renderConnectScreen(tried?: Pick<WalletNetworkPreset, "name" | "
           <label>
             Name
             <input id="connect-name" ${filled(tried && tried.name !== nodeName(tried.rpcUrl) ? tried.name : "")} placeholder="How the wallet calls the network" />
-          </label>
-          <label>
-            Chain ID
-            <input id="connect-chain-id" ${filled(tried?.chainId)} class="mono" placeholder="Optional" autocomplete="off" spellcheck="false" />
           </label>
           <label>
             Block explorer

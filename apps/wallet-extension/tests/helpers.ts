@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { chromium, expect, type BrowserContext, type Page } from "@playwright/test";
 import type { mockStaking } from "./mock-staking";
-import { decodeSubmittedTransaction, type XianSignedTransaction } from "@xian-tech/client";
+import { XianClient, decodeSubmittedTransaction, type XianSignedTransaction } from "@xian-tech/client";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionDir = path.resolve(__dirname, "../dist");
@@ -225,7 +225,7 @@ export async function connect(popup: Page, node?: { url: string; chainId?: strin
     await popup.locator("#connect-rpc-url").fill(node.url);
     await popup.getByText("More settings").click();
     await popup.locator("#connect-name").fill("Test network");
-    await popup.getByLabel("Chain ID", { exact: true }).fill(node.chainId ?? "");
+    await popup.getByLabel("Chain ID", { exact: true }).fill(node.chainId ?? await new XianClient({ rpcUrl: node.url }).getChainId());
     await popup.locator("#connect-dashboard-url").fill(node.url);
     await popup.getByRole("button", { name: "Connect" }).click();
   }

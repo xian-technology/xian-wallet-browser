@@ -103,9 +103,15 @@ in extension messages needs Chromium 148 or newer.
 ## Behavior to Know
 
 **Networks.** RPC presets need an HTTP or HTTPS URL. A remote HTTP endpoint needs
-an explicit opt-in; loopback works without it. Set the expected chain ID even for
-a local RPC proxy, because account security and Receive check it before they use
-the network's account registry.
+an explicit opt-in. Loopback works without it. Enter the expected chain ID
+provided by the network operator. For older presets, use **Settings → Networks**
+and edit the network to confirm its ID. Signing requires an online node that
+reports that ID. A reset that reuses both the URL and ID cannot be distinguished
+by this check. Earlier Activity entries without an ID show **Chain unknown**
+and have no explorer links.
+
+New wallets expect `xian-local-1` at `http://127.0.0.1:26657`. For the default
+Malachite localnet, add `http://127.0.0.1:37000` and `xian-malachite-local-1` instead.
 
 **Reviews.** A simple send puts hex recipients into their lowercase form before the
 review. If another wallet page changes the account or network, the review must be

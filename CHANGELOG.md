@@ -6,6 +6,12 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+### Breaking
+
+- Every network needs its expected chain ID before the wallet can sign. For
+  an older network, enter it in **Settings → Networks**. The wallet verifies
+  it against the node before signing, even if the URL has stayed the same.
+
 ### Fixed
 
 - A site gets the transaction result even when the wallet cannot save a
