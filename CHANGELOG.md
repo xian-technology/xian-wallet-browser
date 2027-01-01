@@ -6,6 +6,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-wallet-
 
 ## Unreleased
 
+## 0.10.0 - 2027-01-01
+
 ### Breaking
 
 - Every network needs its expected chain ID before the wallet can sign. For
