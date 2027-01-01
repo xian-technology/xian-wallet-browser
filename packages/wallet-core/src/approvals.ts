@@ -84,6 +84,10 @@ export function formatNumber(
   return typeof value === "bigint" ? value.toLocaleString("en-US") : value.toLocaleString("en-US", options);
 }
 
+function missingDetail(value: unknown): boolean {
+  return value == null || value === "" || Number.isNaN(value);
+}
+
 function formatChiAmount(value: unknown, chi: number | null): string {
   const exactChi = exactIntegerValue(value);
   if (exactChi != null) {
@@ -96,13 +100,7 @@ export function formatChiWithXianCost(
   value: unknown,
   feePolicy: WalletFeePolicy | number | null | undefined
 ): string | null {
-  if (
-    value == null ||
-    value === "" ||
-    (typeof value === "number" && Number.isNaN(value))
-  ) {
-    return null;
-  }
+  if (missingDetail(value)) return null;
 
   const chi = numericValue(value);
   const formattedChi = formatChiAmount(value, chi);
@@ -195,13 +193,7 @@ function compactDetail(
     tone?: ApprovalDetail["tone"];
   }
 ): ApprovalDetail | null {
-  if (
-    value == null ||
-    value === "" ||
-    (typeof value === "number" && Number.isNaN(value))
-  ) {
-    return null;
-  }
+  if (missingDetail(value)) return null;
 
   return {
     label,

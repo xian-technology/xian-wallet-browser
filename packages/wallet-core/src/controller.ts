@@ -404,6 +404,11 @@ function sendCallTarget(request: XianProviderRequest): SendCallTarget | null {
   return { firstParam, intent: intent as SendCallTarget["intent"] };
 }
 
+/** Legacy estimates use the default cap. The SDK enforces a known chain's own cap. */
+function canQuoteChi(estimated: number, policy: WalletFeePolicy | null): boolean {
+  return Number.isSafeInteger(estimated) && estimated > 0 && (policy !== null || estimated <= MAX_TX_CHI);
+}
+
 /** Apply the margin only to automatically chosen budgets. */
 function quotedCall(
   request: XianProviderRequest, target: SendCallTarget,
@@ -416,8 +421,7 @@ function quotedCall(
   }
   assertSimulationSucceeds(estimate.simulation);
   const estimated = estimate.estimated;
-  if (!Number.isSafeInteger(estimated) || estimated <= 0) return { request, feePolicy };
-  if (!feePolicy && estimated > MAX_TX_CHI) return { request, feePolicy };
+  if (!canQuoteChi(estimated, feePolicy)) return { request, feePolicy };
   const chi = chiToSupply(estimated, feePolicy?.maxTxChi, intent);
   return { request: withSendCallIntent(request, firstParam, { ...intent, chi }), feePolicy, estimatedChi: estimated };
 }

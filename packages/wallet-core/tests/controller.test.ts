@@ -4640,15 +4640,19 @@ describe("approved provider requests", () => {
     expect(stored[0]!.intent.chi).toBeUndefined();
   });
 
-  it("supplies the simulated chi plus the margin to a send-call whose params are a single object", async () => {
-    const { controller, client, store } = await connectedController({ estimated: 550 });
+  it.each([
+    [1, 3],
+    [550, 552],
+    [200_000, 200_000]
+  ])("supplies the simulated chi (%i) plus the available margin for a single-object send-call", async (estimated, chi) => {
+    const { controller, client, store } = await connectedController({ estimated });
     await controller.startProviderRequest("request-send", ORIGIN, {
       method: "xian_sendCall",
       params: { intent: { contract: "currency", function: "transfer" } } as never
     });
 
     const stored = store.currentApprovals()["approval-2"]!.record.request.params as { intent: Record<string, unknown> };
-    expect(stored.intent).toEqual(expect.objectContaining({ chi: 552, kwargs: {} }));
+    expect(stored.intent).toEqual(expect.objectContaining({ chi, kwargs: {} }));
     expect(client.estimateChi).toHaveBeenCalledWith(expect.objectContaining({ kwargs: {} }));
   });
 
